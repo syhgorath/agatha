@@ -2,7 +2,7 @@
 
 Bu klasör, **Agatha** (Go tabanlı, tek ikili dosya / single-binary, yerel + bulut hibrit otonom ajan ve orkestrasyon platformu) projesinin tüm mimari tasarım, güvenlik, veri şeması, davranış spesifikasyonu ve faz bazlı uygulama dokümanlarını içerir.
 
-> Orijinal `.docx` ve `.xlsx` kaynak dosyaları değişiklik yapılmadan [`_archive/`](_archive/) dizininde arşivlenmiştir.
+> Orijinal `.docx` ve `.xlsx` kaynak dosyaları değişiklik yapılmadan [`_archive/`](_archive/) dizininde arşivlenmiştir. Arşiv güncellenmez; güncel kaynak bu Markdown belgeleridir.
 
 ---
 
