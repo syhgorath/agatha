@@ -50,6 +50,9 @@ var rules = []rule{
 	// Kaynak koddaki "apiKey := ..." gibi küçük harfli adlar bilerek dışarıda bırakılır.
 	{re: regexp.MustCompile(`(\b[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY|CREDENTIALS?)[A-Z0-9_]*[ \t]*[=:][ \t]*["']?)[^\s"'#]+`), keep: 1},
 
+	// AWS paylaşılan kimlik dosyası (~/.aws/credentials) küçük harfli anahtarlar kullanır.
+	{re: regexp.MustCompile(`(?i)(\baws_(?:secret_access_key|session_token)[ \t]*[=:][ \t]*)\S+`), keep: 1},
+
 	// JSON alanları: "password": "...".
 	{re: regexp.MustCompile(`(?i)("[a-z0-9_\-]*(?:secret|token|password|passwd|api_?key|private_key|access_key)[a-z0-9_\-]*"\s*:\s*")[^"]+`), keep: 1},
 }

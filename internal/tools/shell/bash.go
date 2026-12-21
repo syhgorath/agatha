@@ -1,0 +1,273 @@
+// Package shell, kabuk komutlarını kalıcı PTY oturumunda çalıştıran
+// bash_exec aracını içerir. Her komut önce internal/security izin motorundan
+// geçer.
+package shell
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/pty"
+	"github.com/syhgorath/agatha/internal/security"
+	"github.com/syhgorath/agatha/internal/tools/fs"
+)
+
+const (
+	DefaultTimeoutSec = 30
+	MaxTimeoutSec     = 300
+	// maxModelOutput, modele gönderilen çıktının en fazla uzunluğudur; aşılırsa
+	// baştan ve sondan yarısı gönderilir (tam log Faz 3'te dosyaya yazılacak).
+	maxModelOutput = 16 * 1024
+)
+
+// secretEnvRe, kabuğa aktarılmayan ortam değişkeni adlarıdır: ajanın
+// çalıştırdığı komutlar sağlayıcı anahtarlarını göremez.
+var secretEnvRe = regexp.MustCompile(`(?i)(SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY|CREDENTIAL)`)
+
+// highRiskPrefixes, onay kartında HIGH risk olarak işaretlenen komutlardır.
+var highRiskPrefixes = []string{"rm", "curl", "wget", "ssh", "scp", "rsync", "git push", "git reset", "git clean", "docker", "chmod", "chown", "kill", "pkill"}
+
+// BashTool, bash_exec aracıdır. Kabuk ilk çalıştırmada başlatılır.
+type BashTool struct {
+	Root   string
+	Policy *security.Engine
+
+	mu      sync.Mutex
+	session *pty.Session
+	closed  bool
+}
+
+// New, workspaceRoot'a bağlı bir bash_exec aracı döner.
+func New(workspaceRoot string) *BashTool {
+	return &BashTool{Root: workspaceRoot, Policy: security.NewEngine()}
+}
+
+type bashArgs struct {
+	Command    string `json:"command"`
+	TimeoutSec int    `json:"timeout_sec,omitempty"`
+	Workdir    string `json:"workdir,omitempty"`
+}
+
+func (t *BashTool) Definition() llm.ToolDef {
+	return llm.ToolDef{
+		Type: "function",
+		Function: llm.FunctionDef{
+			Name: "bash_exec",
+			Description: "Run a shell command in the workspace and return its exit code and output. " +
+				"Read-only commands (ls, cat, grep, git status, ...) run immediately; anything that changes the system needs the user's approval. " +
+				"Commands do not get interactive input. Environment variables persist between calls; the working directory is reset to the workspace (or workdir) every time. " +
+				"Do not call exit: it ends the shell session and resets the environment.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"command":     map[string]any{"type": "string", "description": "Shell command to run"},
+					"timeout_sec": map[string]any{"type": "integer", "description": fmt.Sprintf("Timeout in seconds (default %d, max %d)", DefaultTimeoutSec, MaxTimeoutSec)},
+					"workdir":     map[string]any{"type": "string", "description": "Working directory relative to the workspace root (default: workspace root)"},
+				},
+				"required": []string{"command"},
+			},
+		},
+	}
+}
+
+func (t *BashTool) parse(argsJSON string) (bashArgs, string, error) {
+	var a bashArgs
+	if err := json.Unmarshal([]byte(argsJSON), &a); err != nil {
+		return a, "", fmt.Errorf("INVALID_ARGS: %w", err)
+	}
+	a.Command = strings.TrimSpace(a.Command)
+	if a.Command == "" {
+		return a, "", fmt.Errorf("INVALID_ARGS: command is required")
+	}
+	if a.TimeoutSec < 0 || a.TimeoutSec > MaxTimeoutSec {
+		return a, "", fmt.Errorf("INVALID_ARGS: timeout_sec must be between 1 and %d", MaxTimeoutSec)
+	}
+	wd := a.Workdir
+	if wd == "" {
+		wd = "."
+	}
+	dir, err := fs.ResolveInRoot(t.Root, wd)
+	if err != nil {
+		return a, "", err
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return a, "", fmt.Errorf("INVALID_ARGS: workdir %s is not a directory", wd)
+	}
+	return a, dir, nil
+}
+
+// Assess, komutu izin motorundan geçirir ve onay kartını hazırlar.
+func (t *BashTool) Assess(argsJSON string) security.Assessment {
+	a, _, err := t.parse(argsJSON)
+	if err != nil {
+		return security.Assessment{Decision: security.PolicyRequiresApproval, Err: err}
+	}
+
+	decision := t.Policy.Evaluate(a.Command)
+	summary := "bash_exec: " + a.Command
+	if a.Workdir != "" && a.Workdir != "." {
+		summary += "   (dizin: " + a.Workdir + ")"
+	}
+	if decision == security.PolicyAllowed && touchesOutside(a.Command) {
+		// Salt okunur bir komut bile workspace dışını okumamalı (ör. cat ~/.aws/credentials).
+		decision = security.PolicyRequiresApproval
+		summary += "   [workspace dışı yol]"
+	}
+
+	as := security.Assessment{Decision: decision, Summary: summary, EditValue: a.Command}
+	switch {
+	case decision == security.PolicyBlocked:
+		as.Risk = security.RiskHigh
+	case decision == security.PolicyAllowed:
+		as.Risk = security.RiskLow
+	case isHighRisk(a.Command):
+		as.Risk = security.RiskHigh
+	default:
+		as.Risk = security.RiskMedium
+	}
+	if scope, ok := security.NewCommandScope(a.Command); ok {
+		as.Scope = &scope
+	} else {
+		as.OnceOnly = true
+	}
+	as.Edit = func(edited string) (string, error) {
+		edited = strings.TrimSpace(edited)
+		if edited == "" {
+			return "", fmt.Errorf("INVALID_ARGS: edited command is empty")
+		}
+		a2 := a
+		a2.Command = edited
+		b, err := json.Marshal(a2)
+		return string(b), err
+	}
+	return as
+}
+
+// Execute, komutu çalıştırır. Sıfırdan farklı çıkış kodunda çıktıyla birlikte
+// hata da döner; böylece motor aynı adımdaki bağımlı değişiklikleri iptal eder.
+func (t *BashTool) Execute(ctx context.Context, argsJSON string) (string, error) {
+	a, dir, err := t.parse(argsJSON)
+	if err != nil {
+		return "", err
+	}
+	// Derinlemesine savunma: motor engelli bir komutu buraya göndermemeli.
+	if t.Policy.Evaluate(a.Command) == security.PolicyBlocked {
+		return "", fmt.Errorf("PERMISSION_DENIED: blocked by the security policy")
+	}
+
+	sess, err := t.shell()
+	if err != nil {
+		return "", err
+	}
+	timeout := a.TimeoutSec
+	if timeout == 0 {
+		timeout = DefaultTimeoutSec
+	}
+	res, err := sess.Run(ctx, a.Command, dir, time.Duration(timeout)*time.Second)
+	if err != nil {
+		return "", err
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "exit_code: %d\n", res.ExitCode)
+	switch {
+	case res.TimedOut:
+		fmt.Fprintf(&b, "(komut %d sn sonra zaman aşımıyla kesildi)\n", timeout)
+	case res.Restarted:
+		b.WriteString("(kabuk sonlandı ve yeniden başlatılacak; ortam değişkenleri sıfırlandı)\n")
+	}
+	b.WriteString(limit(res.Output))
+
+	switch {
+	case res.TimedOut:
+		return b.String(), fmt.Errorf("command timed out after %ds", timeout)
+	case res.ExitCode != 0:
+		return b.String(), fmt.Errorf("command exited with code %d", res.ExitCode)
+	}
+	return b.String(), nil
+}
+
+func (t *BashTool) shell() (*pty.Session, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return nil, pty.ErrClosed
+	}
+	if t.session == nil {
+		s, err := pty.Start(pty.Options{Env: scrubEnv(os.Environ())})
+		if err != nil {
+			return nil, err
+		}
+		t.session = s
+	}
+	return t.session, nil
+}
+
+// Close, kabuk oturumunu sonlandırır.
+func (t *BashTool) Close() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.closed = true
+	if t.session != nil {
+		return t.session.Close()
+	}
+	return nil
+}
+
+func scrubEnv(env []string) []string {
+	out := env[:0:0]
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if !secretEnvRe.MatchString(name) {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// touchesOutside, komutun workspace dışına işaret eden bir yol argümanı
+// içerip içermediğini kaba biçimde söyler (mutlak yol, ~, ..).
+func touchesOutside(command string) bool {
+	fields := strings.Fields(command)
+	for _, f := range fields[1:] {
+		if _, v, ok := strings.Cut(f, "="); ok && strings.HasPrefix(f, "-") {
+			f = v
+		}
+		if strings.HasPrefix(f, "/") || strings.HasPrefix(f, "~") || f == ".." ||
+			strings.HasPrefix(f, "../") || strings.Contains(f, "/../") || strings.HasSuffix(f, "/..") {
+			return true
+		}
+	}
+	return false
+}
+
+func isHighRisk(command string) bool {
+	fields := strings.Fields(command)
+	if len(fields) == 0 {
+		return false
+	}
+	fields[0] = filepath.Base(fields[0])
+	for _, p := range highRiskPrefixes {
+		pf := strings.Fields(p)
+		if len(fields) >= len(pf) && strings.Join(fields[:len(pf)], " ") == p {
+			return true
+		}
+	}
+	return strings.ContainsAny(command, "|;&")
+}
+
+func limit(out string) string {
+	if len(out) <= maxModelOutput {
+		return out
+	}
+	half := maxModelOutput / 2
+	return fmt.Sprintf("%s\n… (%d bayt kırpıldı) …\n%s", out[:half], len(out)-2*half, out[len(out)-half:])
+}

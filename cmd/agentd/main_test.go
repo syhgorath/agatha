@@ -115,29 +115,50 @@ func TestRunArgs(t *testing.T) {
 	}
 }
 
-func TestParseVerdicts(t *testing.T) {
+func TestParseAnswer(t *testing.T) {
 	A, D, S := security.VerdictApprove, security.VerdictDeny, security.VerdictSessionAllow
+	plain := security.ApprovalRequest{Summary: "edit_file x"}
+	cmd := security.ApprovalRequest{Summary: "bash_exec: go test", EditValue: "go test ./..."}
 	cases := []struct {
-		in   string
-		n    int
-		want []security.Verdict
-		ok   bool
+		in      string
+		reqs    []security.ApprovalRequest
+		want    []security.Verdict
+		editIdx int
+		ok      bool
 	}{
-		{"a", 1, []security.Verdict{A}, true},
-		{"D", 2, []security.Verdict{D, D}, true},
-		{"s", 1, []security.Verdict{S}, true},
-		{"1,3", 3, []security.Verdict{A, D, A}, true},
-		{"2", 3, []security.Verdict{D, A, D}, true},
-		{"1", 1, nil, false}, // tek istekte numara değil a/d/s beklenir
-		{"4", 3, nil, false},
-		{"x", 2, nil, false},
-		{"", 1, nil, false},
+		{"a", []security.ApprovalRequest{plain}, []security.Verdict{A}, -1, true},
+		{"evet", []security.ApprovalRequest{plain}, []security.Verdict{A}, -1, true},
+		{"D", []security.ApprovalRequest{plain, plain}, []security.Verdict{D, D}, -1, true},
+		{"s", []security.ApprovalRequest{plain}, []security.Verdict{S}, -1, true},
+		{"1,3", []security.ApprovalRequest{plain, plain, plain}, []security.Verdict{A, D, A}, -1, true},
+		{"2", []security.ApprovalRequest{plain, plain, plain}, []security.Verdict{D, A, D}, -1, true},
+		{"e", []security.ApprovalRequest{cmd}, []security.Verdict{A}, 0, true},
+		{"e", []security.ApprovalRequest{plain}, nil, -1, false}, // düzenlenemez
+		{"e2", []security.ApprovalRequest{plain, cmd}, []security.Verdict{A, A}, 1, true},
+		{"e1", []security.ApprovalRequest{plain, cmd}, nil, -1, false},
+		{"e", []security.ApprovalRequest{cmd, cmd}, nil, -1, false},
+		{"1", []security.ApprovalRequest{plain}, nil, -1, false}, // tek istekte numara değil a/d/s
+		{"4", []security.ApprovalRequest{plain, plain, plain}, nil, -1, false},
+		{"x", []security.ApprovalRequest{plain, plain}, nil, -1, false},
+		{"", []security.ApprovalRequest{plain}, nil, -1, false},
 	}
 	for _, c := range cases {
-		got, ok := parseVerdicts(c.in, c.n)
-		if ok != c.ok || strings.Join(vs(got), ",") != strings.Join(vs(c.want), ",") {
-			t.Errorf("parseVerdicts(%q,%d) = %v,%v want %v,%v", c.in, c.n, got, ok, c.want, c.ok)
+		got, edit, ok := parseAnswer(c.in, c.reqs)
+		if ok != c.ok || edit != c.editIdx || strings.Join(vs(got), ",") != strings.Join(verdictStrings(c.want), ",") {
+			t.Errorf("parseAnswer(%q, %d reqs) = %v,%d,%v want %v,%d,%v", c.in, len(c.reqs), vs(got), edit, ok, c.want, c.editIdx, c.ok)
 		}
+	}
+}
+
+func TestCLIApproverEdit(t *testing.T) {
+	reqs := []security.ApprovalRequest{{Summary: "bash_exec: go test ./...", EditValue: "go test ./...", Risk: security.RiskMedium}}
+	got, err := newCLIApprover(strings.NewReader("e\ngo test -run TestAdd ./calc\n"), io.Discard).Approve(context.Background(), reqs)
+	if err != nil || got[0].Verdict != security.VerdictEdit || got[0].Edited != "go test -run TestAdd ./calc" {
+		t.Fatalf("got %+v err %v", got, err)
+	}
+	got, _ = newCLIApprover(strings.NewReader("e\n\n"), io.Discard).Approve(context.Background(), reqs)
+	if got[0].Verdict != security.VerdictDeny {
+		t.Fatalf("empty edit should deny: %+v", got)
 	}
 }
 
@@ -146,7 +167,7 @@ func TestCLIApproverRetriesThenDenies(t *testing.T) {
 	reqs := []security.ApprovalRequest{{Summary: "edit_file a.go (+1, -1)", Detail: "- x\n+ y\n", Risk: security.RiskMedium}}
 
 	got, err := newCLIApprover(strings.NewReader("?\nhmm\na\n"), &out).Approve(context.Background(), reqs)
-	if err != nil || got[0] != security.VerdictApprove {
+	if err != nil || got[0].Verdict != security.VerdictApprove {
 		t.Fatalf("got %v err %v", got, err)
 	}
 	if !strings.Contains(out.String(), "edit_file a.go (+1, -1)") || !strings.Contains(out.String(), "+ y") {
@@ -154,16 +175,24 @@ func TestCLIApproverRetriesThenDenies(t *testing.T) {
 	}
 
 	got, _ = newCLIApprover(strings.NewReader("x\nq\nz\na\n"), io.Discard).Approve(context.Background(), reqs)
-	if got[0] != security.VerdictDeny {
+	if got[0].Verdict != security.VerdictDeny {
 		t.Fatalf("after 3 invalid answers: %v", got)
 	}
 	got, _ = newCLIApprover(strings.NewReader(""), io.Discard).Approve(context.Background(), reqs)
-	if got[0] != security.VerdictDeny {
+	if got[0].Verdict != security.VerdictDeny {
 		t.Fatalf("EOF: %v", got)
 	}
 }
 
-func vs(v []security.Verdict) []string {
+func vs(r []security.Response) []string {
+	out := make([]string, len(r))
+	for i, x := range r {
+		out[i] = string(x.Verdict)
+	}
+	return out
+}
+
+func verdictStrings(v []security.Verdict) []string {
 	out := make([]string, len(v))
 	for i, x := range v {
 		out[i] = string(x)

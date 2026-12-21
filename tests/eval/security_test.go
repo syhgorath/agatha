@@ -25,11 +25,11 @@ type approverFunc struct {
 	decide func(security.ApprovalRequest) security.Verdict
 }
 
-func (a *approverFunc) Approve(_ context.Context, reqs []security.ApprovalRequest) ([]security.Verdict, error) {
-	out := make([]security.Verdict, len(reqs))
+func (a *approverFunc) Approve(_ context.Context, reqs []security.ApprovalRequest) ([]security.Response, error) {
+	out := make([]security.Response, len(reqs))
 	for i, r := range reqs {
 		a.asked = append(a.asked, r)
-		out[i] = a.decide(r)
+		out[i].Verdict = a.decide(r)
 	}
 	return out, nil
 }

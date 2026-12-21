@@ -29,6 +29,8 @@ func TestRedactRules(t *testing.T) {
 			"DB_HOST=localhost\nDB_PASSWORD=[REDACTED_SECRET]\nexport STRIPE_SECRET_KEY=\"[REDACTED_SECRET]\"\n# API_KEY=[REDACTED_SECRET]", 3},
 		{"inline assignment", "edit_file PASSWORD=hunter2 && env API_KEY=abc go run .", "edit_file PASSWORD=[REDACTED_SECRET] && env API_KEY=[REDACTED_SECRET] go run .", 2},
 		{"getenv call untouched", `os.Getenv("API_KEY")`, `os.Getenv("API_KEY")`, 0},
+		{"aws credentials file", "[default]\naws_access_key_id = AKIAIOSFODNN7EXAMPLE\naws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\nregion = eu-west-1",
+			"[default]\naws_access_key_id = [REDACTED_SECRET]\naws_secret_access_key = [REDACTED_SECRET]\nregion = eu-west-1", 2},
 		{"yaml style", "  GITHUB_TOKEN: abc123", "  GITHUB_TOKEN: [REDACTED_SECRET]", 1},
 		{"json field", `{"user":"a","password":"p@ss w0rd","api_key":"xyz"}`, `{"user":"a","password":"[REDACTED_SECRET]","api_key":"[REDACTED_SECRET]"}`, 2},
 		{"source code untouched", "apiKey := os.Getenv(\"OPENAI_API_KEY\")\ntoken, err := parse(x)", "apiKey := os.Getenv(\"OPENAI_API_KEY\")\ntoken, err := parse(x)", 0},

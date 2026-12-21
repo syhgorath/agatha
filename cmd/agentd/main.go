@@ -1,7 +1,8 @@
 // Command agentd, Agatha ajanının giriş noktasıdır.
 //
 // Tek seferlik ReAct ajanı: verilen isteği çalışma dizini içinde dosya
-// okuma/listeleme ve (kullanıcı onayıyla) düzenleme araçlarıyla yürütür.
+// okuma/listeleme, (kullanıcı onayıyla) düzenleme ve kabuk komutu
+// çalıştırma araçlarıyla yürütür.
 package main
 
 import (
@@ -26,6 +27,7 @@ import (
 	"github.com/syhgorath/agatha/internal/redact"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/tools"
+	"github.com/syhgorath/agatha/internal/tools/shell"
 )
 
 // Version, derleme sırasında -ldflags "-X main.Version=..." ile atanır.
@@ -66,7 +68,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	workspace := fl.String("workspace", ".", "ajanın erişebileceği çalışma dizini (workspace root)")
 	maxSteps := fl.Int("max-steps", engine.DefaultMaxSteps, "en fazla model çağrısı")
 	timeout := fl.Duration("timeout", 120*time.Second, "tek bir model çağrısının zaman aşımı")
-	readOnly := fl.Bool("read-only", false, "yalnızca okuma araçları (edit_file kapalı)")
+	readOnly := fl.Bool("read-only", false, "yalnızca okuma araçları (edit_file ve bash_exec kapalı)")
 	auditPath := fl.String("audit-log", defaultAuditPath(), "JSONL audit log dosyası (boş: kapalı)")
 	logLevel := fl.String("log-level", envOr("AGENTD_LOG_LEVEL", "info"), "log seviyesi: debug|info|warn|error (env AGENTD_LOG_LEVEL)")
 	showVersion := fl.Bool("version", false, "sürümü yazdır ve çık")
@@ -119,9 +121,12 @@ func run(ctx context.Context, args []string, env runEnv) int {
 		defer auditLog.Close()
 	}
 
-	registry := tools.NewWorkspaceRegistry(root)
-	if *readOnly {
-		registry = tools.NewReadOnlyRegistry(root)
+	registry := tools.NewReadOnlyRegistry(root)
+	if !*readOnly {
+		registry = tools.NewWorkspaceRegistry(root)
+		bash := shell.New(root)
+		defer bash.Close()
+		registry.Register(bash)
 	}
 
 	var approver security.Approver = security.DenyAll{}
