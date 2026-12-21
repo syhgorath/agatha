@@ -124,7 +124,7 @@ Yapraklara eklenen ham materyaller (büyük ekran görüntüleri, binlerce satı
 3. **Teknik Özet Üretimi (**`reference_digest`**):** Ham içerik silinmez veya saklı tutulur, ancak kodlayıcı ajanın bağlam dilimine sadece oluşturulan `reference_digest` aktarılır. Bu yaklaşım token kullanımını %85-90 oranında düşürür.
 ### MVP ve Faz Ayrımı Notu
 
-Çekirdek DAG grafı (`PlanGraph`), 3 halkalı bağlam dilimleme ve `STALE` dalgalanma motoru erken fazlarda (Faz 3-4) devreye alınırken; çok modlu ekran görüntüsü/URL otomatik damıtma hattı ve görsel Web UI paneli Faz 6'da uygulanır.
+Çekirdek DAG grafı (`PlanGraph`), 3 halkalı bağlam dilimleme ve `STALE` dalgalanma motoru Faz 4'te (`internal/planner`, E09 kapısı) devreye alınırken; çok modlu ekran görüntüsü/URL otomatik damıtma hattı ve görsel Web UI paneli Faz 6'da uygulanır.
 
 ## 5. Tam Çalışan Go Kod İskeleti (`internal/planner/graph.go`)
 

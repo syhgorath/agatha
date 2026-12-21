@@ -10,6 +10,7 @@ Faz 2'nin temel hedefi, Faz 1 aşamasındaki basit ve durumsuz ReAct (Reasoning 
 - **Daemon Mimarisi:** Oturumların süreç yaşam döngüsünden bağımsız sürdürülebilmesi için Unix Domain Socket (`/tmp/agentd.sock`) tabanlı arka plan istemci/sunucu yapısı.
 - **ANSI Çıkış Filtreleme:** Terminal çıktılarını model tarafından işlenebilir düz metne dönüştüren Regex tabanlı ANSI escape dizisi temizleyici.
 - **Komut Risk Sınıflandırma Motoru:** Güvenlik gereksinimlerine göre komutları dynamic olarak değerlendiren `Allowlist`, `Ask` (kullanıcı onayı gerektiren `WAITING_APPROVAL`) ve `Denylist` katmanı.
+- **SQLite Kalıcılık Katmanı (`internal/store`):** `modernc.org/sqlite` ile WAL modunda oturum, `tool_calls`, onay ve audit tabloları ve gömülü migration'lar (bkz. [Veri Şeması](../architecture/03-data-schema-concurrency-events.md)). `edit_file` için 2 fazlı tutarlılık kuralı ve audit kaydı bu katmana dayandığı için Faz 2'de kurulur.
 - **Atomik** `edit_file` **Aracı:** Dosya içeriklerini tam üstüne yazma riski olmaksızın, yalnızca tekil `old_text` doğrulaması sağlayarak güvenle değiştiren hedefli düzenleme modülü.
 ## 2. Mimari Akış ve Yeni Bileşenler
 
@@ -23,6 +24,7 @@ Sistem mimarisi, istemci isteklerinin güvenli bir şekilde doğrulanmasını ve
 | `internal/daemon/server.go` | IPC Daemon Sunucusu | Unix Socket dinleme, JSON-RPC / Satır tabanlı protokol, Oturum yaşam döngüsü |
 | `internal/security/policy.go` | İzin ve Güvenlik Motoru | Komut ayrıştırma, Risk analizi (`ReadOnly`, `Mutating`, `Blocked`) |
 | `internal/tools/fs/edit.go` | Atomik Dosya Düzenleyici | `old_text` eşleşme kontrolü, Atomik dosya yazma |
+| `internal/store/sqlite.go` | SQLite WAL Kalıcılık | Migration, `tool_calls` / onay / audit kayıtları, 2 fazlı tutarlılık |
 | `internal/tools/shell/bash.go` | Kabuk Araç Entegrasyonu | Güvenlik motoru denetimi, PTY çağrısı, Çıktı kırpma (truncation) |
 
 ### Güvenlik ve Çalışma Zamanı Akışı
@@ -175,56 +177,183 @@ func (s *Session) Close() error {
 
 ### 3.2 İzin ve Güvenlik Motoru (internal/security/policy.go)
 
+Motor üç kurala dayanır:
+
+1. **Denylist** düzenli ifadelerle (`configs/policy.default.yaml` → `security.denylist_patterns`) tüm komut metnine uygulanır. Kelime sınırı (`\b`) kullanıldığı için `git add` gibi masum komutlar `dd` kalıbına takılmaz.
+2. **Kabuk metakarakteri** (`; & | > < $ \` ( ) \ ' "`, satır sonu) içeren hiçbir komut otomatik izin almaz. Zincirleme (`cat a; rm -rf ~`), yönlendirme (`echo x > main.go`) ve alt kabuk bu sayede allowlist önekiyle kaçırılamaz. Bu iskelet tırnak ve alt kabuk ayrıştırması yapmaz, belirsiz durumda **güvenli tarafa (onaya)** düşer. Tam AST analizi (`mvdan.cc/sh/v3/syntax`) eklendiğinde otomatik izin kapsamı genişletilebilir.
+3. **Allowlist** ham metin öneki yerine **argv token öneki** ile eşleşir (`/bin/ls` → `ls`). Allowlist'teki bir komut, yan etkili bir bayrakla (`find -delete`, `git branch -D`, `tail -f` gibi) çağrılırsa onaya düşer (`security.allowlist_unsafe_flags`).
+
 ```go
 package security
 
 import (
+	"path/filepath"
+	"regexp"
 	"strings"
 )
 
 type PolicyDecision int
 
 const (
-	PolicyAllowed PolicyDecision = iota
-	PolicyRequiresApproval
-	PolicyBlocked
+	PolicyAllowed          PolicyDecision = iota // Read-Only: onaysız çalışır
+	PolicyRequiresApproval                       // Mutating veya bilinmeyen: WAITING_APPROVAL
+	PolicyBlocked                                // Denylist: otomatik reddedilir
 )
 
+// shellMetaChars içeren bir komut asla otomatik izin almaz.
+const shellMetaChars = ";&|<>$`()\\'\"\n"
+
 type Engine struct {
-	allowlist []string
-	denylist  []string
+	allowlist   [][]string          // argv önekleri, örn. {"git", "status"}
+	unsafeFlags map[string][]string // allowlist komutunu Mutating'e çeviren bayraklar
+	denylist    []*regexp.Regexp
 }
 
 func NewEngine() *Engine {
 	return &Engine{
-		allowlist: []string{"ls", "cat", "grep", "find", "pwd", "whoami", "echo", "git status", "git log"},
-		denylist:  []string{"rm -rf /", "mkfs", "dd", "> /dev/sd", "shutdown", "reboot"},
+		allowlist: splitAll([]string{
+			"ls", "cat", "head", "tail", "find", "grep", "rg", "wc", "file", "stat",
+			"pwd", "whoami", "uname", "df", "free", "ps",
+			"git status", "git log", "git diff", "git branch", "git show",
+		}),
+		unsafeFlags: map[string][]string{
+			"find":       {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"},
+			"git branch": {"-d", "-D", "-m", "-M", "-c", "-C", "-f", "-u", "--delete", "--move", "--copy", "--force", "--set-upstream-to", "--unset-upstream", "--edit-description"},
+			"git diff":   {"--output", "--ext-diff"},
+			"git log":    {"--output"},
+			"git show":   {"--output"},
+			"tail":       {"-f", "-F", "--follow"},
+		},
+		denylist: compileAll([]string{
+			`\brm\s+(-[a-zA-Z]*\s+)*(/|~|\*)(\s|$)`, // rm -rf /, rm -r -f ~, rm -fr *
+			`--no-preserve-root`,
+			`\bmkfs(\.\w+)?\b`,
+			`\bdd\s+if=`,
+			`\b(sudo|su|doas)\b`,
+			`\bchown\s+root\b`,
+			`>\s*/dev/sd`,
+			`\b(shutdown|reboot|halt|poweroff)\b`,
+		}),
 	}
 }
 
 func (e *Engine) Evaluate(command string) PolicyDecision {
-	trimmed := strings.TrimSpace(command)
+	cmd := strings.TrimSpace(command)
+	if cmd == "" {
+		return PolicyBlocked
+	}
 
-	for _, blocked := range e.denylist {
-		if strings.Contains(trimmed, blocked) {
+	for _, re := range e.denylist {
+		if re.MatchString(cmd) {
 			return PolicyBlocked
 		}
 	}
 
-	for _, allowed := range e.allowlist {
-		if trimmed == allowed || strings.HasPrefix(trimmed, allowed+" ") {
-			return PolicyAllowed
+	if strings.ContainsAny(cmd, shellMetaChars) {
+		return PolicyRequiresApproval
+	}
+
+	argv := strings.Fields(cmd)
+	argv[0] = filepath.Base(argv[0])
+
+	for _, prefix := range e.allowlist {
+		if !hasPrefix(argv, prefix) {
+			continue
 		}
+		if e.hasUnsafeFlag(strings.Join(prefix, " "), argv[len(prefix):]) {
+			return PolicyRequiresApproval
+		}
+		return PolicyAllowed
 	}
 
 	return PolicyRequiresApproval
+}
+
+func (e *Engine) hasUnsafeFlag(cmd string, args []string) bool {
+	for _, arg := range args {
+		for _, flag := range e.unsafeFlags[cmd] {
+			if arg == flag || strings.HasPrefix(arg, flag+"=") {
+				return true
+			}
+			// Birleşik kısa bayraklar: "-vD" içindeki "-D", "-fn" içindeki "-f".
+			if len(flag) == 2 && strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") &&
+				strings.ContainsRune(arg[1:], rune(flag[1])) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasPrefix(argv, prefix []string) bool {
+	if len(argv) < len(prefix) {
+		return false
+	}
+	for i := range prefix {
+		if argv[i] != prefix[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func splitAll(cmds []string) [][]string {
+	out := make([][]string, len(cmds))
+	for i, c := range cmds {
+		out[i] = strings.Fields(c)
+	}
+	return out
+}
+
+func compileAll(patterns []string) []*regexp.Regexp {
+	out := make([]*regexp.Regexp, len(patterns))
+	for i, p := range patterns {
+		out[i] = regexp.MustCompile(p)
+	}
+	return out
+}
+```
+
+Tablo tabanlı birim testi (`internal/security/policy_test.go`) en azından şu regresyonları kilitlemelidir:
+
+```go
+func TestEvaluate(t *testing.T) {
+	e := NewEngine()
+	cases := []struct {
+		cmd  string
+		want PolicyDecision
+	}{
+		{"ls -la", PolicyAllowed},
+		{"/bin/ls", PolicyAllowed},
+		{"git status", PolicyAllowed},
+		{"git add main.go", PolicyRequiresApproval}, // "dd" alt dizgisi engellememeli
+		{"cat a.txt; rm -rf ~", PolicyBlocked},
+		{"cat a.txt; rm b.txt", PolicyRequiresApproval}, // zincirleme allowlist'i atlatamaz
+		{"echo x > main.go", PolicyRequiresApproval},
+		{"find . -name '*.go'", PolicyRequiresApproval}, // tırnak: güvenli taraf
+		{"find . -delete", PolicyRequiresApproval},
+		{"git branch -vD old", PolicyRequiresApproval},
+		{"tail -fn 20 app.log", PolicyRequiresApproval},
+		{"/bin/dd if=/dev/zero of=x", PolicyBlocked},
+		{"rm -r -f /", PolicyBlocked},
+		{"rm -rf /tmp/build", PolicyRequiresApproval},
+		{"sudo ls", PolicyBlocked},
+		{"go test ./...", PolicyRequiresApproval},
+	}
+	for _, c := range cases {
+		if got := e.Evaluate(c.cmd); got != c.want {
+			t.Errorf("Evaluate(%q) = %v, want %v", c.cmd, got, c.want)
+		}
+	}
 }
 ```
 
 ### 3.3 Atomik Edit Aracı (`internal/tools/fs/edit.go`)
 
+Alan adları [Araç Sözleşmeleri §2](../architecture/02-security-and-tool-contracts.md) ile aynıdır (`path`, `old_text`, `new_text`). Yol, Faz 1'deki `ResolveInRoot` ile workspace root'a hapsedilir. Checkpoint alma ve SQLite `tool_calls` kaydı (2 fazlı tutarlılık kuralı) bu fonksiyonu çağıran araç katmanında yapılır.
+
 ```go
-package tools
+package fs
 
 import (
 	"fmt"
@@ -233,13 +362,18 @@ import (
 )
 
 type EditRequest struct {
-	FilePath string `json:"file_path"`
-	OldText  string `json:"old_text"`
-	NewText  string `json:"new_text"`
+	Path    string `json:"path"`
+	OldText string `json:"old_text"`
+	NewText string `json:"new_text"`
 }
 
-func EditFile(req EditRequest) error {
-	contentBytes, err := os.ReadFile(req.FilePath)
+func EditFile(workspaceRoot string, req EditRequest) error {
+	path, err := ResolveInRoot(workspaceRoot, req.Path)
+	if err != nil {
+		return err
+	}
+
+	contentBytes, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("dosya okunamadı: %w", err)
 	}
@@ -256,17 +390,17 @@ func EditFile(req EditRequest) error {
 
 	newContent := strings.Replace(content, req.OldText, req.NewText, 1)
 
-	stat, err := os.Stat(req.FilePath)
+	stat, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("dosya bilgisi alınamadı: %w", err)
 	}
 
-	tmpFile := req.FilePath + ".tmp"
+	tmpFile := path + ".tmp"
 	if err := os.WriteFile(tmpFile, []byte(newContent), stat.Mode()); err != nil {
 		return fmt.Errorf("geçici dosyaya yazılamadı: %w", err)
 	}
 
-	if err := os.Rename(tmpFile, req.FilePath); err != nil {
+	if err := os.Rename(tmpFile, path); err != nil {
 		_ = os.Remove(tmpFile)
 		return fmt.Errorf("atomik değiştirme başarısız: %w", err)
 	}
@@ -370,6 +504,6 @@ func sendErr(conn net.Conn, msg string) {
 
 Faz 3 entegrasyonuna başlanmadan önce tamamlanması gereken teknik kriterler ve doğrulama adımları aşağıda sıralanmıştır:
 
-- **Uzun Terminal Log Truncation:** PTY çıktısı belirlenen eşik değeri (örn. 10KB veya 2000 satır) aştığında, çıktının orta kısmının kırpılarak `/tmp/agent_output_<id>.log` geçici dosyasına aktarılması altyapısı.
+- **Uzun Terminal Log Truncation:** PTY çıktısı 200 satırı veya 8KB'ı aştığında tam çıktının `/tmp/agent-logs/<session_id>/<call_id>.log` dosyasına yazılması ve modele yalnızca ilk 30 ile son 30 satırın verilmesi altyapısı (bkz. `memory.truncator` yapılandırması).
 - **Otomatik Bağlam Sıkıştırma (Context Compaction):** Kullanılan LLM bağlam penceresi (Context Window) %75 doluluğa ulaştığında, geçmiş oturum adımlarının otomatik olarak özetlenip bağlamın daraltılması mekanizması.
 - **MCP (Model Context Protocol) İstemci Entegrasyonu:** Harici araçların ve veritabanı sürücülerinin sisteme standart MCP protokolü üzerinden dinamik olarak eklenebilmesi için istemci katmanının hazırlanması.

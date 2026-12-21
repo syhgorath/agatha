@@ -32,7 +32,7 @@ Token tüketim tahmini (karakter sayısı / 4) + güvenlik marjı formülü ile 
 ### Kalıcı Proje Hafızası (`AGENT.md` + SQLite)
 
 - `AGENT.md`**:** Projeye özel stil rehberleri, mimari kararlar ve direktiflerin saklandığı statik/dinamik Markdown dosyası.
-- **SQLite Deposu:** Oturumlar boyunca ajanın öğrendiği hata çözümleri, bağımlılık haritaları ve dinamik çalışma zamanı notlarının saklandığı ilişkisel veritabanı.
+- **SQLite Deposu:** Faz 2'de kurulan `internal/store` katmanı üzerinde; oturumlar boyunca ajanın öğrendiği hata çözümleri, bağımlılık haritaları ve dinamik çalışma zamanı notlarının saklandığı ilişkisel veritabanı.
 ### MCP İstemci Yöneticisi (`internal/mcp/client.go`)
 
 Model Context Protocol (MCP) standartlarına uygun olarak harici MCP sunucu süreçleri `stdio` üzerinden başlatılır. `initialize`, `tools/list` ve `tools/call` JSON-RPC 2.0 çağrıları ile harici araçlar çalışma zamanında keşfedilir ve ajanın merkezi tools.Registry yapısına kaydolur.

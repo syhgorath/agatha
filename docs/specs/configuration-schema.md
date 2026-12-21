@@ -45,7 +45,7 @@ daemon:
   orphan_stale_min: 30                  # Crash recovery orphan eşiği
 
 # ------------------------------------------------------------------------------
-# 2. Kalıcılık (SQLite WAL) ve Checkpoint Saklama (Faz 2-3)
+# 2. Kalıcılık (SQLite WAL) ve Checkpoint Saklama (Faz 2)
 # ------------------------------------------------------------------------------
 store:
   db_path: "~/.agentd/agatha.db"
@@ -135,12 +135,22 @@ security:
     - "curl"
     - "wget"
     - "ssh"
-  denylist_patterns:
-    - 'rm\s+-rf\s+(/|~|\*)'
-    - '\bmkfs\b'
+  allowlist_unsafe_flags:               # Allowlist komutunu onaya düşüren yan etkili bayraklar
+    "find": ["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"]
+    "git branch": ["-d", "-D", "-m", "-M", "-c", "-C", "-f", "-u", "--delete", "--move", "--copy", "--force", "--set-upstream-to", "--unset-upstream", "--edit-description"]
+    "git diff": ["--output", "--ext-diff"]
+    "git log": ["--output"]
+    "git show": ["--output"]
+    "tail": ["-f", "-F", "--follow"]
+  denylist_patterns:                    # Tüm komut metnine uygulanır; \b kelime sınırı zorunlu
+    - '\brm\s+(-[a-zA-Z]*\s+)*(/|~|\*)(\s|$)'
+    - '--no-preserve-root'
+    - '\bmkfs(\.\w+)?\b'
     - '\bdd\s+if='
-    - '\b(sudo|su)\b'
-    - 'chown\s+root'
+    - '\b(sudo|su|doas)\b'
+    - '\bchown\s+root\b'
+    - '>\s*/dev/sd'
+    - '\b(shutdown|reboot|halt|poweroff)\b'
   redaction:
     enabled: true
     sliding_buffer_bytes: 4096          # Çok satırlı PRIVATE KEY blokları için min 4KB

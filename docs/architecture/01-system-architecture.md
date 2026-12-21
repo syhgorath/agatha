@@ -93,4 +93,4 @@ Projenin net sınırlarını belirlemek ve odak noktasını korumak adına aşa�
 
 - **Genel Amaçlı Bulut SaaS Platformu:** Sistem bir multi-tenant bulut SaaS hizmeti değildir; yerel odaklı, geliştirici ve sistem mühendisi öncelikli bir CLI/daemon aracıdır.
 - **Tarayıcı Otomasyonu ve RPA:** Web tarayıcısı üzerinden görsel otomasyon veya RPA işlemleri yerine doğrudan sistem seviyesi mühendislik, PTY ve kod tabanı müdahalesine odaklanır.
-- **MVP Aşamasında Birincil Web GUI:** İlk aşamada (MVP) birincil arayüz TUI kokpitidir; Web tabanlı arayüz ikincil bir denetim ve izleme aracı olarak konumlandırılır.
+- **MVP Aşamasında Birincil Web GUI:** Faz 1–3'te arayüz CLI'dır, Faz 4'ten itibaren birincil arayüz TUI kokpitidir; Web tabanlı arayüz (Faz 6) ikincil bir denetim ve izleme aracı olarak konumlandırılır.

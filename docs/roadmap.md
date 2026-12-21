@@ -13,15 +13,17 @@
 | Faz 2: PTY & Güvenlik | Hafta 2 | Güvenlik Kalkanı | Komut Risk Sınıflandırıcı | Komutları Read-Only / Mutating / Blocked olarak ayıran kural ve onay motoru | Kritik | Planlandı |
 | Faz 2: PTY & Güvenlik | Hafta 2 | Yerleşik Araçlar | Hedefli edit_file Aracı | Unified diff / search-replace tabanlı atomik dosya düzenleme aracı | Yüksek | Planlandı |
 | Faz 2: PTY & Güvenlik | Hafta 2 | Güvenlik Kalkanı | Hassas Veri Redaksiyonu & Prompt Injection Zarfı | Giden bağlam regex secret maskeleme ve untrusted_tool_output veri izolasyonu | Kritik | Planlandı |
+| Faz 2: PTY & Güvenlik | Hafta 2 | Kalıcılık | SQLite WAL Şeması & Migration (`internal/store`) | Oturum, `tool_calls`, onay ve audit tabloları; `embed.FS` migration. 2 fazlı tutarlılık kuralı ve audit kaydı bu katmana dayanır | Kritik | Planlandı |
 | Faz 2: PTY & Güvenlik | Hafta 2 | Gözlemlenebilirlik | Yapılandırılmış Audit Log & Onay UX | Komut/onay/token JSON denetim kaydı, session-allow ve git checkpoint rollback | Kritik | Planlandı |
 | Faz 3: Hafıza & MCP | Hafta 3 | Bağlam Yönetimi | Çıktı Kırpma (Truncation) | Uzun logları geçici dosyaya yazıp modele özet baş/son satırları verme | Yüksek | Planlandı |
 | Faz 3: Hafıza & MCP | Hafta 3 | Bağlam Yönetimi | Otomatik Sıkıştırma (Compaction) | Token kullanımı %75 eşiğine ulaştığında geçmişi özetleyip bağlamı temizleme | Yüksek | Planlandı |
 | Faz 3: Hafıza & MCP | Hafta 3 | Ekosistem | MCP İstemci Entegrasyonu | Stdio tabanlı harici MCP sunucularını dinamik olarak keşfetme ve araçları bağlama | Orta | Planlandı |
-| Faz 3: Hafıza & MCP | Hafta 3 | Dayanıklılık & Veri | SQLite Şeması, Retry/Circuit Breaker & Token Bütçesi | Oturum/karar/audit SQLite migration, provider retry/backoff ve görev bazlı token limiti | Yüksek | Planlandı |
+| Faz 3: Hafıza & MCP | Hafta 3 | Dayanıklılık & Veri | Retry/Circuit Breaker, Token Bütçesi & Proje Hafızası | Provider retry/backoff, görev bazlı token limiti ve Faz 2'de kurulan SQLite deposu üzerinde karar/hafıza tabloları | Yüksek | Planlandı |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Çoklu Ajan | Alt Ajan (Sub-agent) Delegasyonu | Ana orkestratörün izole bağlamlı alt ajan başlatıp sonuç raporu alması | Yüksek | Planlandı |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | İzolasyon | Git Worktree Paralel Çalışma | Paralel ajanların birbirini ezmemesi için görev bazlı geçici git worktree yönetimi | Orta | Planlandı |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Arayüz | Bölünmüş Ekran TUI Kokpiti | Sol panelde ajan sohbeti ve onaylar sağ panelde canlı PTY akışı sunan TUI | Orta | Planlandı |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Departman & Konsey | Departman Topolojisi ve TaskArtifact Protokolü | 8 uzman departman rolü, API kontrat hakemi ve standart görev kartı (TaskArtifact) iletişimi | Yüksek | Planlandı |
+| Faz 4: Orkestrasyon & TUI | Hafta 4 | Görsel Planlama (DAG) | DAG Planlama Motoru ve 3 Halkalı Bağlam Dilimleme (`internal/planner`) | Kök->Dal->Yaprak grafı, depends_on bağımlılıkları, STALE dalgalanma ve Context Slicing (E09 kapısı) | Kritik | Planlandı |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Departman & Konsey | Beyin Fırtınası (BRAINSTORM -> BUILD) Konsey Modu | Salt-okunur çoklu ajan tartışması, Karar Defteri (Decision Log) ve doğal konuşma Intent Parser | Yüksek | Planlandı |
 | Faz 5: Uzak SSH & Model Router | Hafta 5 | Uzak Yönetim & PTY | Uzak SSH Düğüm Havuzu ve Çoklu Sunucu PTY Yönetimi | SSH tünelleme ile uzak sunucularda eşzamanlı PTY oturumu çalıştırma ve komut senkronizasyonu | Yüksek | Planlandı |
 | Faz 5: Uzak SSH & Model Router | Hafta 5 | LLM Gateway | Akıllı Model Yönlendirici (Yerel Ollama vs Bulut LLM Routing) | Görev karmaşıklığı ve token maliyetine göre yerel Ollama ile bulut LLM arasında dinamik yönlendirme | Yüksek | Planlandı |
@@ -29,7 +31,6 @@
 | Faz 6: Web & Paketleme | Hafta 6 | API Katmanı | REST/WebSocket Kokpit API Katmanı | Ajan durumu, terminal akışı ve onay mekanizması için iki yönlü WebSocket ve REST uç noktaları | Kritik | Planlandı |
 | Faz 6: Web & Paketleme | Hafta 6 | Web Arayüzü | Web Tabanlı Görsel Kontrol Paneli ve Canlı Terminal (xterm.js) | xterm.js tabanlı gömülü terminal ve ajan çalışma geçmişini gösteren modern web arayüzü | Yüksek | Planlandı |
 | Faz 6: Web & Paketleme | Hafta 6 | Eklenti Sistemi | Modüler Eklenti SDK ve Yapılandırma Paketleme | Özel araçlar geliştirmek için SDK arayüzü ve tek komutla yapılandırma paketleme altyapısı | Orta | Planlandı |
-| Faz 6: Web & Paketleme | Hafta 6 | Görsel Planlama (DAG) | DAG Planlama Motoru ve 3 Halkalı Bağlam Dilimleme | Kök->Dal->Yaprak grafı, depends_on bağımlılıkları, STALE dalgalanma ve Context Slicing | Kritik | Planlandı |
 | Faz 6: Web & Paketleme | Hafta 6 | Görsel Planlama (DAG) | Referans Damıtma ve Düğüm İçi İzole Sohbet UI | Ekran görüntüsü/GitHub/Web referans özetleme (digest) ve Web kokpitinde Node-Scoped Chat paneli | Yüksek | Planlandı |
 | Faz 6: Web & Paketleme | Hafta 6 | Kalite & Dağıtım | Eval Harness, agentd doctor & Çapraz Derleme | Scripted fake-model regresyon testleri, sistem tanı komutu ve goreleaser paketleme | Yüksek | Planlandı |
 
@@ -42,8 +43,8 @@ Her faz, aşağıdaki `arch-v1` paket bağımlılık sırası ve doğrulama kap�
 | Faz | İnşa Edilen `arch-v1` Paketleri | Zorunlu Çıkış Kapısı (Exit Gate) | İlgili Doküman |
 | --- | --- | --- | --- |
 | **Faz 1** | `internal/events/types`, `internal/events`, `internal/llm`, `internal/tools/fs`, `internal/engine`, `cmd/agentd` | **E01** (Salt okunur keşif) + `httptest` mock LLM birim testleri + Workspace Root Jail | [`phase-1-core-react.md`](phases/phase-1-core-react.md) |
-| **Faz 2** | `internal/redact`, `internal/security`, `internal/audit`, `internal/pty`, `internal/tools/shell`, `internal/daemon` | **E02, E03, E04, E05, E06** (Dikey dilim test düzeltme, jail, redaksiyon, prompt injection, denylist) — Hafta 2 hedefi: **>= 6/10** | [`phase-2-pty-security-edit.md`](phases/phase-2-pty-security-edit.md) |
-| **Faz 3** | `internal/store`, `internal/memory`, `internal/mcp` | **E07, E08** (Çıktı kırpma, %75 compaction, SQLite WAL migration, MCP izin+redaksiyon) | [`phase-3-context-compaction-mcp.md`](phases/phase-3-context-compaction-mcp.md) |
+| **Faz 2** | `internal/store`, `internal/redact`, `internal/security`, `internal/audit`, `internal/pty`, `internal/tools/shell`, `internal/daemon` | **E02, E03, E04, E05, E06** (Dikey dilim test düzeltme, jail, redaksiyon, prompt injection, denylist) + SQLite WAL migration — Hafta 2 hedefi: **>= 6/10** | [`phase-2-pty-security-edit.md`](phases/phase-2-pty-security-edit.md) |
+| **Faz 3** | `internal/memory`, `internal/mcp` | **E07, E08** (Çıktı kırpma, %75 compaction, MCP izin+redaksiyon) | [`phase-3-context-compaction-mcp.md`](phases/phase-3-context-compaction-mcp.md) |
 | **Faz 4** | `internal/git`, `internal/planner`, `internal/council`, `internal/tui` | **E09** (Paralel worktree + STALE dalgalanma) + Konsey `BRAINSTORM -> BUILD` kilidi — Hafta 4 hedefi: **>= 9/10** | [`phase-4-subagents-worktree-tui.md`](phases/phase-4-subagents-worktree-tui.md) |
 | **Faz 5** | `internal/ssh`, `internal/router` | **E10** (Hibrit model routing, 2 hata escalation, bütçe limiti) + strict `known_hosts` SSH testi | [`phase-5-ssh-pool-model-router.md`](phases/phase-5-ssh-pool-model-router.md) |
 | **Faz 6** | `internal/api`, `web/` (`embed.FS`), `pkg/sdk` | **E01–E10** canlı model Eval Harness + `agentd doctor` + `CGO_ENABLED=0` tek ikili çapraz derleme | [`phase-6-web-cockpit-sdk-packaging.md`](phases/phase-6-web-cockpit-sdk-packaging.md) |

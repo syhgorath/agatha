@@ -1,6 +1,6 @@
 # Ürün Katmanı Davranış Spesifikasyonu ve Dikey Dilim Eval Planı (v1)
 
-Bu doküman, sistemin tüm katmanlarındaki davranış spesifikasyonlarını, dikey dilim doğrulama hedeflerini ve mimari kuralları tanımlar. DeepSeek öncelik sıralaması doğrultusunda yapılandırılmıştır.
+Bu doküman, sistemin tüm katmanlarındaki davranış spesifikasyonlarını, dikey dilim doğrulama hedeflerini ve mimari kuralları tanımlar. Bölümler uygulama önceliği sırasıyla dizilmiştir.
 
 ---
 
@@ -8,7 +8,7 @@ Bu doküman, sistemin tüm katmanlarındaki davranış spesifikasyonlarını, di
 
 ### İlk Gerçek Görev Senaryosu
 
-**Senaryo:** Go projesinde başarısız olan bir birim testi (`go test ./...`) tespit et, ilgili dosyaları `read_file` ile oku, kök nedeni analiz et, edit_file ile minimal yamayı uygula, kullanıcı onayıyla go test ./... komutunu yeniden koşup testi geçir ve commit öncesi özet raporu üret. E02 dikey dilim akışı MVP'de Müdür delegasyonuyla başlatılır.
+**Senaryo:** Go projesinde başarısız olan bir birim testi (`go test ./...`) tespit et, ilgili dosyaları `read_file` ile oku, kök nedeni analiz et, edit_file ile minimal yamayı uygula, kullanıcı onayıyla go test ./... komutunu yeniden koşup testi geçir ve commit öncesi özet raporu üret. E02, Faz 2 kapısında tek ajanlı ReAct döngüsüyle (`coder` izin profili, alt ajan yok) koşar. Faz 4'te departman katmanı açıldığında aynı senaryo Müdür (`orchestrator`) delegasyonuyla yeniden koşulur.
 
 ### Kabul ve Başarı Kriterleri
 
@@ -51,7 +51,7 @@ Bu doküman, sistemin tüm katmanlarındaki davranış spesifikasyonlarını, di
 
 - **E02 Onay Sayısı ve Zaman Sınırı (Ç1):** E02 senaryosundaki `edit_file` ve `go test ./...` adımları tek bir Toplu Onay Kartı (Batch Approval) altında birleştirilerek kullanıcıya sunulur (toplam 1 UX etkileşimi). Kabul kriterlerindeki <3 dakika hedefi soft SLO uyarısı olup, hard fail zaman aşımı sınırı 5 dakikadır.
 - **Regression Harness vs Eval Harness Ayrımı (Ç4 / A5 & D5):** PR ve CI/CD süreçlerinde İki Katmanlı Regression Harness (MVP) kullanılır: (a) Altyapı testleri (izin, redaksiyon, DAG) `httptest` mock sunucusuyla, (b) Prompt davranış testleri kayıtlı altın transkriptlerle (recorded golden transcripts — başlangıçta 3 senaryo) koşar. PR'larda yalnızca hızlı smoke alt kümesi (`E02 + E03 + E05`) zorunlu koşar; tam E01–E10 seti nightly/merge öncesi çalışır. Canlı modellerle yapılan ölçüm seti ise Eval Harness (Faz 5–6) olarak tanımlanmıştır.
-- **MVP Departman Kapsamı (Ç5):** MVP (Faz 1–3) çekirdeğinde Müdür (`orchestrator`), Geliştirici (`coder`), Kontrolcü (`reviewer`) ve Araştırmacı (`researcher`) aktif olarak çalışır. Sistem Mimarı (`architect`), Frontend (`frontend`), DevOps (`devops`) ve Yazar (`writer`) rolleri Faz 4+ aşamasında çoklu departman iş akışlarıyla (E11) devreye alınır.
+- **MVP Departman Kapsamı (Ç5):** Faz 1–3 tek ajanlıdır: departman rolü yoktur, tek bir ReAct ajanı `coder` izin profiliyle çalışır. Alt ajan delegasyonu ve konsey Faz 4'te geldiği için departman katmanı da Faz 4'te iki adımda açılır: önce **çekirdek rol seti** — Müdür (`orchestrator`), Geliştirici (`coder`, tek dizinli `backend` karşılığı), Kontrolcü (`reviewer`) ve Araştırmacı (`researcher`); ardından Sistem Mimarı (`architect`), Frontend (`frontend`), DevOps (`devops`) ve Yazar (`writer`) çoklu departman iş akışlarıyla (E11).
 ### Karar Önerisi
 
 - Hafta 2 sonunda 6/10, Hafta 4 sonunda 9/10 başarı hedefi tutturulmadan yeni dikey dilim özelliklerinin eklenmemesi.
@@ -71,7 +71,7 @@ docs/specs/product-behavior-and-eval-plan.md
 ## BÖLÜM 2 — 8 UZMAN DEPARTMAN ROLÜ + TASKARTIFACT PROTOKOLÜ (Öncelik 2)
 
 ### 8 Rol ve Tek Cümlelik Görevleri
-1. **Müdür (`orchestrator`):** Kullanıcı talebini DAG görev ağacına böler, hazır yaprakları ilgili departmanlara dağıtır ve süreci yönetir. MVP'de Mimar aktif olmadığından API/veri kontratı hakemliğ yapmaktadır.
+1. **Müdür (`orchestrator`):** Kullanıcı talebini DAG görev ağacına böler, hazır yaprakları ilgili departmanlara dağıtır ve süreci yönetir. Çekirdek rol setinde (Mimar devreye girene kadar) API/veri kontratı hakemliğini de üstlenir.
 2. **Sistem Mimarı (`architect`):** Kod yazılmadan önce veri modellerini, klasör yapısını ve API sözleşmelerini (OpenAPI/JSON Schema/Go Struct) kilitler.
 3. **Araştırmacı (`researcher`):** Harici dokümantasyon, kütüphane lisans ve teknik fizibilite araştırması yapıp damıtılmış özet rapor üretir.
 4. **Backend Geliştirici (`backend`):** Kilitlenen API kontratına uygun sunucu iş mantığı, API uç noktaları ve veritabanı katmanını yazar.
@@ -331,14 +331,14 @@ configs/policy.default.yaml
 | --- | --- | --- | --- | --- |
 | **Orchestrator & Architect** | Kullanıcı doğal dilde yeni bir özellik, sistem tasarımı veya karmaşık bir görev başlattığında. | Konsey Oturumu Kuralı: Maksimum 6 tur (round) tartışma. Her turda `architect` tasarım sunar, `reviewer` en az 2 risk senaryosu (Şeytanın Avukatı) üretir. | `DecisionLog` kaydı ve onaylanmış mimari taslak. | Tur sınırı (6 tur) aşılırsa veya açık sorular kapanmazsa oturum durdurulur ve kullanıcıya eskalasyon yapılır. |
 | **Intent Parser** | Kullanıcı girdisi `TaskArtifact` yapısına dönüştürülürken belirsizlik tespit edildiğinde. | Muğlaklık Algılama Kuralı: Dosya yolları, bağımlılıklar veya hedef bileşenler eksikse varsayım yapılmaz. | Tek cümlelik netleştirici soru (`ask_user`). | Kullanıcı yanıt vermezse veya işlem zaman aşımına uğrarsa (30 dk) oturum `PAUSED` durumuna geçer. |
-| **Orchestrator** | Geri döndürülemez (irreversible) kararlar (DB şeması, API kontratı, güvenlik politikası) netleştiğinde. MVP'de Konsey oturumu `researcher` + `reviewer` ikilisiyle yürütülür. | Açık Onay Kuralı: Kritik kararlar otomatik onaylanamaz, kullanıcının `DECIDED` statüsünü vermesi şarttır. | `DecisionLog` tablosunda `status=DECIDED` durumu. | Kullanıcı kararı reddederse konsey alternatif tasarımlar üretmek üzere bir önceki tura döner. |
+| **Orchestrator** | Geri döndürülemez (irreversible) kararlar (DB şeması, API kontratı, güvenlik politikası) netleştiğinde. Çekirdek rol setinde Konsey oturumu `researcher` + `reviewer` ikilisiyle yürütülür. | Açık Onay Kuralı: Kritik kararlar otomatik onaylanamaz, kullanıcının `DECIDED` statüsünü vermesi şarttır. | `DecisionLog` tablosunda `status=DECIDED` durumu. | Kullanıcı kararı reddederse konsey alternatif tasarımlar üretmek üzere bir önceki tura döner. |
 | **Brainstorm Engine** | Konsey modunda kullanıcı veya ajanlar araç (tool) çalıştırmak istediğinde. | Salt-Okunur Araç Kuralı: Yalnızca `read_file`, `list_dir`, `grep_search` ve `researcher` sorguları çalıştırılabilir. | Araç çıktı verisi (read-only). | Yazma/mutasyon içeren bir araç (`edit_file`, `shell_exec`) çağrılmaya çalışılırsa işlem anında reddedilir ve `PERMISSION_DENIED` döner. |
 | **Orchestrator** | Konsey oturumu olgunlaştığında ve kullanıcı geçiş komutu verdiğinde. | Geçiş Kuralı: En az 1 `DECIDED` karar bulunmalı ve kullanıcı açıkça `"planı kilitle"` komutu vermelidir. | DAG Görev Ağacı ve ilk `TaskArtifact` paketleri. | Olgunluk kriterleri karşılanmadan geçiş tetiklenirse sistem eksik maddeleri listeleyerek geçişi reddeder. |
 
 ### Mevcut Varsayımlar
 
 - Fikir aşamasından kodlama aşamasına geçişte kullanıcının tam kontrol sahibi olduğu ve kritik mimari kararları manuel olarak onayladığı varsayılır.
-- Konsey tartışmalarının en fazla 6 turda optimum olgunluğa ulaşacağı kabul edilir. MVP (Faz 1–3) aşamasında Sistem Mimarı (`architect`) aktif olmadığı için API/veri kontratı hakemliği görevi Müdür (`orchestrator`) rolü tarafından üstlenilir.
+- Konsey tartışmalarının en fazla 6 turda optimum olgunluğa ulaşacağı kabul edilir. Faz 4 çekirdek rol setinde Sistem Mimarı (`architect`) henüz aktif olmadığı için API/veri kontratı hakemliği görevi Müdür (`orchestrator`) rolü tarafından üstlenilir.
 ### Karar Önerisi
 
 - Konsey oturumlarında `architect` ve `reviewer` rolleri arasındaki çapraz denetimin sıkı bir biçimde uygulanması, mutasyon araçlarının kodlama aşaması (`BUILD`) başlayana kadar donanımsal/yazılımsal olarak kilitlenmesi.

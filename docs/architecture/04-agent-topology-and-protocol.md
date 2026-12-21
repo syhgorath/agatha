@@ -89,10 +89,9 @@ Kontrolcü veya Test Runner aşamasında bir hata tespit edildiğinde ham loglar
 ## 4. Departman İletişim Akış Şeması
 
 ```
-+-------------------+
-
++---------+---------+
 |     KULLANICI     |
-|---|+---------+---------+
++---------+---------+
           |
           v
 +---------+---------+
@@ -146,8 +145,8 @@ Aşağıdaki tablo, her departman rolünün güvenlik ilkeleri gereği hangi ara
 | **Müdür (Orchestrator)** | `none (Sadece spawn/status)` | Bulut LLM (Yüksek Akıl Yürütme) | Kod ve dosya sistemine erişim yok |
 | **Sistem Mimarı** | `workspace-write (Sadece .json/.md)` | Bulut LLM (Geniş Bağlam) | `docs/schemas/`, `architecture/` |
 | **Araştırmacı** | `read-only + Web Search` | Yerel LLM / Hızlı Bulut LLM | Salt-okunur web & yerel dokümanlar |
-| **Backend Geliştirici**`workspace-write` | `workspace-write` | Yerel LLM (Kod Modeli) | `src/backend/` (İzole Worktree) |
-| **Frontend Geliştirici** |  | Yerel LLM (Kod Modeli) | `src/frontend/` (İzole Worktree) |
+| **Backend Geliştirici** | `workspace-write` | Yerel LLM (Kod Modeli) | `src/backend/` (İzole Worktree) |
+| **Frontend Geliştirici** | `workspace-write` | Yerel LLM (Kod Modeli) | `src/frontend/` (İzole Worktree) |
 | **Kontrolcü & Güvenlik** | `read-only + Code Analyzer` | Bulut LLM (Güvenlik Odaklı) | Tüm depoya salt-okunur erişim |
 | **DevOps & Test Runner** | `infra-exec` | Yerel LLM (Hızlı/Hafif) | Sandbox Docker / Terminal Ortamı |
 | **Yazar / Editör** | `workspace-write (Sadece .md)` | Yerel LLM (Metin Odaklı) | `README.md`, `CHANGELOG.md` |

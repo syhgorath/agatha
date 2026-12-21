@@ -4,7 +4,7 @@ Bu doküman, ajanların işletim sistemi üzerinde güvenli biçimde çalışmas
 
 ### 1. Komut İzin Politikası (Permission Engine)
 
-Ajan tarafından üretilen her `bash_exec` çağrısı çalıştırılmadan önce ayrıştırılır (AST / token analizi) ve aşağıdaki 3 katmandan birine atanır:
+Ajan tarafından üretilen her `bash_exec` çağrısı çalıştırılmadan önce ayrıştırılır (Faz 2'de argv token analizi, sonrasında AST) ve aşağıdaki 3 katmandan birine atanır. Kabuk metakarakteri (`;`, `&&`, `|`, `>`, `$()`, tırnak vb.) içeren komutlar allowlist'te olsa bile otomatik izin almaz, onaya düşer. Allowlist komutları yan etkili bayraklarla (`find -delete`, `git branch -D`, `tail -f`) çağrıldığında da onay gerekir.
 
 #### A. Otomatik İzinli (Allowlist — Onay Gerektirmez)
 
@@ -40,7 +40,7 @@ Geri döndürülemez hasar veya veri sızıntısı riski taşıyan kalıplar:
 #### `read_file`
 
 - **Girdi:**
-  - `path` (string, zorunlu): Göreli veya mutlak dosya yolu.
+  - `path` (string, zorunlu): Workspace root'a göre göreli yol. Mutlak yol yalnızca çözümlendikten sonra root içinde kalıyorsa kabul edilir.
   - `start_line` (integer, opsiyonel): Başlangıç satırı (1-tabanlı).
   - `end_line` (integer, opsiyonel): Bitiş satırı.
 - **Çıktı:** Satır numaraları eklenmiş metin içeriği ve toplam satır sayısı.
@@ -74,7 +74,7 @@ Repo dosyaları, web çıktıları, MCP araç yanıtları ve terminal logları "
 
 Dosya erişimi ve geri alma mekanizmaları için aşağıdaki güvenlik standartları uygulanır:
 
-- `read_file` ve `edit_file` araçları `filepath.EvalSymlinks` ve `filepath.Rel` ile proje çalışma dizini (workspace root) içine hapsedilir; dışarı çıkan sembolik linkler ve mutlak yollar reddedilir.
+- `read_file` ve `edit_file` araçları `filepath.EvalSymlinks` ve `filepath.Rel` ile proje çalışma dizini (workspace root) içine hapsedilir; root dışına çıkan sembolik linkler ve mutlak yollar reddedilir (`PERMISSION_DENIED`).
 - Çoklu dosya değişikliklerinden önce otomatik `git stash` / hafif checkpoint alınarak geri alma (rollback) olanağı sağlanır.
 - **İki-Fazlı Tutarlılık (2-Phase Consistency) Kuralı:** `edit_file` ve mutating araçlarda önce checkpoint alınır ve dosya diske atomik yazılır, ardından SQLite `tool_calls` kaydı işlenir. DB yazımı başarısız olursa dosya değişikliği otomatik checkpoint rollback ile geri alınır ve JSON audit log dosyasına `db_write_failed` olayı yazılır.
 - Çoklu dosya (batch) düzenlemelerinde atomiklik; dosya başına `.tmp + rename` ve batch başında alınan izole git checkpoint (`refs/agentd/checkpoints/<session_id>/<ts>`) kombinasyonuyla sağlanır — herhangi bir dosya yazımı veya DB kaydı başarısız olursa tüm batch checkpoint'e geri alınır (rollback).

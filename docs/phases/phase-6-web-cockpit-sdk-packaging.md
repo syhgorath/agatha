@@ -46,7 +46,7 @@ Bu fazın temel amacı, arka planda çalışan sistem daemon'ını modern, yüks
 - **Yaşam Döngüsü Kancaları:** Görev başlangıcı, komut öncesi denetim, hata durumları ve oturum sonlanması gibi kritik anlarda çalışan olay dinleyicileri.
 ### 2.4 Tek İkili Derleme ve Dağıtım (`Makefile` / `goreleaser`)
 
-- **Sıfır Bağımlılık:** `CGO_ENABLED=0` ile statik bağlama yapılarak Linux (amd64/arm64), macOS (Apple Silicon/Intel) ve Windows mimarilerine tek komutla çapraz derleme.
+- **Sıfır Bağımlılık:** `CGO_ENABLED=0` ile statik bağlama yapılarak Linux (amd64/arm64) ve macOS (Apple Silicon/Intel) mimarilerine tek komutla çapraz derleme. Windows, ConPTY adaptörü gelene kadar WSL2 üzerinden desteklenir.
 - **Servis Entegrasyonları:** Üretim ortamlarında arka plan servisi olarak çalıştırmak üzere hazır `systemd` unit dosyaları ve macOS `launchd` plist şablonları.
 ## 3. Tam Çalışan Go Kod İskeletleri
 
@@ -231,37 +231,39 @@ func (s *Server) handlePTYWebSocket(w http.ResponseWriter, r *http.Request) {
 
 ### 3.3 Otomasyon ve Derleme Betiği (Makefile)
 
-e
-BINARY_NAME=agent-cockpit
+Windows hedefi bilerek yoktur: PTY katmanı (`creack/pty`) Unix'e özgüdür. Windows kullanıcıları WSL2 içinde `linux-amd64` ikilisini çalıştırır; yerel ConPTY adaptörü yazılana kadar `GOOS=windows` derlemesi yayınlanmaz (bkz. [Sistem Mimarisi §3](../architecture/01-system-architecture.md)).
+
+```makefile
+BINARY_NAME=agentd
 VERSION=1.0.0
 BUILD_DIR=bin
 CGO_ENABLED=0
+LDFLAGS=-s -w -X main.Version=$(VERSION)
 
 .PHONY: all build clean cross-compile
 
 all: clean build
 
 build:
-@echo "==> Tek ikili paket yazılımı derleniyor..."
-@mkdir -p $(BUILD_DIR)
-CGO_ENABLED=$(CGO_ENABLED) go build -ldflags="-s -w -X main.Version=$(VERSION)" -o $(BUILD_DIR)/$(BINARY_NAME) ./cmd/agent
+	@echo "==> Tek ikili paket derleniyor..."
+	@mkdir -p $(BUILD_DIR)
+	CGO_ENABLED=$(CGO_ENABLED) go build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME) ./cmd/agentd
 
 cross-compile:
-@echo "==> Çapraz platform derlemeleri başlatılıyor..."
-@mkdir -p $(BUILD_DIR)
-# Linux 64-bit
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o $(BUILD_DIR)/$(BINARY_NAME)-linux-amd64 ./cmd/agent
-# Linux ARM64
-GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w" -o $(BUILD_DIR)/$(BINARY_NAME)-linux-arm64 ./cmd/agent
-# macOS Apple Silicon (M1/M2/M3)
-GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w" -o $(BUILD_DIR)/$(BINARY_NAME)-darwin-arm64 ./cmd/agent
-# Windows 64-bit
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o $(BUILD_DIR)/$(BINARY_NAME)-windows-amd64.exe ./cmd/agent
+	@echo "==> Çapraz platform derlemeleri başlatılıyor..."
+	@mkdir -p $(BUILD_DIR)
+	# Linux 64-bit (Windows'ta WSL2 içinde de bu ikili kullanılır)
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME)-linux-amd64 ./cmd/agentd
+	# Linux ARM64
+	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME)-linux-arm64 ./cmd/agentd
+	# macOS Apple Silicon
+	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME)-darwin-arm64 ./cmd/agentd
+	# macOS Intel
+	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME)-darwin-amd64 ./cmd/agentd
 
 clean:
-@echo "==> Derleme dizini temizleniyor..."
-@rm -rf $(BUILD_DIR)
-
+	@echo "==> Derleme dizini temizleniyor..."
+	@rm -rf $(BUILD_DIR)
 ```
 ---
 
@@ -275,5 +277,4 @@ clean:
 | **Performans** | PTY Akış Limiti | WebSocket başı bant genişliği ve tampon (buffer) bellek sınırları. | [ ] |
 | **Telemetri** | Token ve Maliyet Takibi | Metriklerin Prometheus / OpenTelemetry formatında dışa aktarımı. | [ ] |
 | **Dağıtım** | Servis Yapılandırması | `systemd` ve `launchd` servislerinin otomatik başlatma doğrulması. | [ ] |
-| **Dağıtım** | Cross-Compile İkili Testi | Linux, macOS ve Windows çıktılarının bağımsız ortamlarda çalıştırılması. | [ ] |
-```
+| **Dağıtım** | Cross-Compile İkili Testi | Linux ve macOS çıktılarının (Windows için WSL2 içinde Linux ikilisinin) bağımsız ortamlarda çalıştırılması. | [ ] |
