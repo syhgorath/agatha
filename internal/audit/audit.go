@@ -24,6 +24,7 @@ const (
 	EventApproval     = "approval"
 	EventCheckpoint   = "checkpoint"
 	EventRollback     = "rollback"
+	EventCompaction   = "context_compacted"
 	// EventDBWriteFailed, SQLite kaydı başarısız olduğunda yerel JSON audit'e düşülür.
 	EventDBWriteFailed = "db_write_failed"
 )
@@ -44,8 +45,10 @@ type Record struct {
 	Outcome  string `json:"outcome,omitempty"`  // ok | error | denied | blocked | cancelled
 	Error    string `json:"error,omitempty"`
 
-	DurationMS int64 `json:"duration_ms,omitempty"`
-	Redactions int   `json:"redactions,omitempty"`
+	DurationMS int64  `json:"duration_ms,omitempty"`
+	Redactions int    `json:"redactions,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	LogPath    string `json:"log_path,omitempty"`
 
 	Model            string `json:"model,omitempty"`
 	PromptTokens     int    `json:"prompt_tokens,omitempty"`

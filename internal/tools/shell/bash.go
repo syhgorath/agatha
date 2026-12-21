@@ -23,9 +23,6 @@ import (
 const (
 	DefaultTimeoutSec = 30
 	MaxTimeoutSec     = 300
-	// maxModelOutput, modele gönderilen çıktının en fazla uzunluğudur; aşılırsa
-	// baştan ve sondan yarısı gönderilir (tam log Faz 3'te dosyaya yazılacak).
-	maxModelOutput = 16 * 1024
 )
 
 // secretEnvRe, kabuğa aktarılmayan ortam değişkeni adlarıdır: ajanın
@@ -184,7 +181,9 @@ func (t *BashTool) Execute(ctx context.Context, argsJSON string) (string, error)
 	case res.Restarted:
 		b.WriteString("(kabuk sonlandı ve yeniden başlatılacak; ortam değişkenleri sıfırlandı)\n")
 	}
-	b.WriteString(limit(res.Output))
+	// Modele gidecek kırpma motorda yapılır (memory.Truncator); burada tam
+	// çıktı döner ki kırpılan kısım log dosyasına eksiksiz yazılabilsin.
+	b.WriteString(res.Output)
 
 	switch {
 	case res.TimedOut:
@@ -262,12 +261,4 @@ func isHighRisk(command string) bool {
 		}
 	}
 	return strings.ContainsAny(command, "|;&")
-}
-
-func limit(out string) string {
-	if len(out) <= maxModelOutput {
-		return out
-	}
-	half := maxModelOutput / 2
-	return fmt.Sprintf("%s\n… (%d bayt kırpıldı) …\n%s", out[:half], len(out)-2*half, out[len(out)-half:])
 }

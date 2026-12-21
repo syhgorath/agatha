@@ -39,6 +39,16 @@ Model Context Protocol (MCP) standartlarına uygun olarak harici MCP sunucu sür
 
 ## 3. Tam Çalışan Go Kod İskeletleri
 
+> **Uygulama notu (Faz 3a):** Çıktı kırpma ve bağlam sıkıştırma [`internal/memory`](../../internal/memory) olarak uygulandı; güncel kaynak oradadır. İskeletten bilinçli farklar ve düzeltilen hatalar:
+> - **Log yeri ve izinleri:** `/tmp/agent-logs` (0755/0644) herkesçe okunabilir olduğu için loglar `~/.agentd/logs/<oturum>/` altına 0700/0600 izinle yazılır. Çıktı diske yazılmadan **önce** redakte edilir.
+> - **Kuyruk sınırı:** "Son 4 mesaj" bir araç yanıtında başlarsa çağrısından ayrılır ve OpenAI uyumlu API isteği reddeder; kesme noktası çağrının başına geri çekilir.
+> - **Özetin rolü:** Özet güvenilmeyen araç çıktılarından üretildiği için `system` rolüyle değil, veri olduğu belirtilmiş `<conversation_summary>` zarflı bir `user` mesajı olarak eklenir.
+> - **Asıl istek korunur:** Sistem mesajıyla birlikte kullanıcının ilk isteği de hiçbir zaman özetlenmez.
+> - **Token tahmini:** Sağlayıcı `usage.prompt_tokens` döndürdüyse o değer esas alınır, yalnızca sonradan eklenen mesajlar `chars/4 × 1.2` ile tahmin edilir.
+> - **Fallback:** Özetleme başarısız olursa en eski adımlar (çağrı + yanıtları birlikte) eşiğin altına inene kadar atılır ve audit'e yazılır.
+> - Kabuk aracının 16 KB'lık kendi kesmesi kaldırıldı (tam log eksik kalıyordu); `read_file` aralıksız okumada 200 satır döner (kırpma eşiğiyle aynı).
+> - Bağlam penceresi `--context-tokens` (varsayılan 8192) ile verilir. Ollama'nın OpenAI uyumlu uç noktası pencereyi istek başına ayarlamaz; sunucuda `OLLAMA_CONTEXT_LENGTH` aynı değere ayarlanmalıdır.
+
 ### 3.1. Akıllı Çıktı Kırpma (`internal/memory/truncator.go`)
 
 ```go

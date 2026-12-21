@@ -158,14 +158,17 @@ func TestExecuteRefusesBlockedCommand(t *testing.T) {
 	}
 }
 
-func TestExecuteLimitsModelOutput(t *testing.T) {
+// Kabuk aracı tam çıktıyı döner: modele gidecek kırpma motorda yapılır ve
+// kırpılan kısım log dosyasına eksiksiz yazılır. (Önceden burada ortası atılan
+// 16 KB'lık bir kesme vardı; tam log eksik kalırdı.)
+func TestExecuteReturnsFullOutput(t *testing.T) {
 	tool, _ := newTestTool(t)
 	out, err := tool.Execute(context.Background(), args("seq 1 20000"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out) > maxModelOutput+200 || !strings.Contains(out, "bayt kırpıldı") || !strings.HasSuffix(out, "20000\n") {
-		t.Fatalf("len=%d tail=%q", len(out), out[len(out)-30:])
+	if !strings.Contains(out, "\n10000\n") || !strings.HasSuffix(out, "20000\n") {
+		t.Fatalf("output not complete: len=%d", len(out))
 	}
 }
 

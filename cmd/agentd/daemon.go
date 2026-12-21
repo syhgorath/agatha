@@ -34,6 +34,8 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	timeout := fl.Duration("timeout", 120*time.Second, "tek bir model çağrısının zaman aşımı")
 	auditPath := fl.String("audit-log", dataPath("audit.jsonl"), "JSONL audit log dosyası (boş: kapalı)")
 	dbPath := fl.String("db", envOr("AGENTD_DB_PATH", dataPath("agatha.db")), "SQLite veritabanı (boş: kapalı)")
+	contextTokens := fl.Int("context-tokens", envInt("AGENTD_CONTEXT_TOKENS", defaultContextTokens), "modelin bağlam penceresi (token); %75'inde eski adımlar özetlenir, 0: kapalı (env AGENTD_CONTEXT_TOKENS)")
+	logDir := fl.String("log-dir", dataPath("logs"), "kırpılan araç çıktılarının tam halinin yazıldığı dizin (boş: yazılmaz)")
 	logLevel := fl.String("log-level", envOr("AGENTD_LOG_LEVEL", "info"), "log seviyesi")
 	if err := fl.Parse(args); err != nil {
 		return 2
@@ -77,6 +79,7 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 		sess, err := agent.Build(ctx, agent.Options{
 			SessionID: id, Workspace: req.Workspace, BaseURL: *baseURL, APIKey: apiKey, Model: m,
 			Timeout: *timeout, MaxSteps: req.MaxSteps, ReadOnly: req.ReadOnly,
+			ContextTokens: *contextTokens, LogDir: *logDir,
 			Store: st, Audit: auditLog, Approver: ap, Bus: bus, Logger: logger.With("session", id),
 		})
 		if err != nil {

@@ -18,8 +18,10 @@ import (
 var readOnly = security.Assessment{Decision: security.PolicyAllowed, Risk: security.RiskLow}
 
 const (
-	// MaxReadLines, aralık verilmeden okunan bir dosyadan döndürülecek en fazla satırdır.
-	MaxReadLines = 2000
+	// MaxReadLines, aralık verilmeden okunan bir dosyadan döndürülecek en fazla
+	// satırdır. Motorun çıktı kırpma eşiğiyle (memory.DefaultMaxLines) aynıdır:
+	// model büyük dosyaları ortası kırpılmadan start_line ile sayfa sayfa okur.
+	MaxReadLines = 200
 	// MaxLineBytes, tek bir satırın kırpılmadan döndürülecek en fazla uzunluğudur.
 	MaxLineBytes = 2000
 	// MaxListEntries, list_dir'in döndüreceği en fazla girdi sayısıdır.
