@@ -266,3 +266,106 @@ func containsState(states []types.State, s types.State) bool {
 	}
 	return false
 }
+
+func TestEditedCommandIsExecutedAndReported(t *testing.T) {
+	p := &scriptedProvider{replies: []llm.Message{calls([2]string{"cmd", "go test ./..."}), final("ok")}}
+	tools := &fakeTools{outputs: map[string]string{"cmd": "PASS"}}
+	ap := &scriptedApprover{answers: [][]security.Verdict{{security.VerdictEdit}}, edits: [][]string{{"go test ./calc"}}}
+	var log bytes.Buffer
+	if _, err := New(p, tools, nil, Config{Approver: ap, Audit: audit.New(&log)}).Run(context.Background(), "x"); err != nil {
+		t.Fatal(err)
+	}
+	if ap.asked[0][0].EditValue != "go test ./..." {
+		t.Fatalf("edit value not offered: %+v", ap.asked[0][0])
+	}
+	if strings.Join(tools.executed, "|") != "cmd go test ./calc" {
+		t.Fatalf("executed = %v", tools.executed)
+	}
+	if r := toolReplies(p, 1); !strings.HasPrefix(r[0], "<untrusted_tool_output tool=\"cmd\">\nNOTE: the user edited this call before approving it. It was executed as: go test ./calc\nPASS") {
+		t.Fatalf("reply = %q", r[0])
+	}
+	// Audit: düzenlenen ve özgün argüman yan yana.
+	if !strings.Contains(log.String(), `"verdict":"user_edited"`) || !strings.Contains(log.String(), `"args":"go test ./calc"`) ||
+		!strings.Contains(log.String(), `"detail":"original: go test ./..."`) {
+		t.Fatalf("audit = %s", log.String())
+	}
+}
+
+func TestEditCannotUnblockCommand(t *testing.T) {
+	// Kullanıcı düzenleyerek onaylasa bile düzenlenen komut yeniden denetlenir.
+	p := &scriptedProvider{replies: []llm.Message{calls([2]string{"cmd", "make"}), final("ok")}}
+	tools := &fakeTools{outputs: map[string]string{"cmd": "x"}}
+	ap := &scriptedApprover{answers: [][]security.Verdict{{security.VerdictEdit}}, edits: [][]string{{"forbidden thing"}}}
+	if _, err := New(p, tools, nil, Config{Approver: ap}).Run(context.Background(), "x"); err != nil {
+		t.Fatal(err)
+	}
+	if len(tools.executed) != 0 || !strings.Contains(toolReplies(p, 1)[0], "blocked by the security policy") {
+		t.Fatalf("executed=%v reply=%q", tools.executed, toolReplies(p, 1))
+	}
+}
+
+func TestEditOnNonEditableToolDenies(t *testing.T) {
+	p := &scriptedProvider{replies: []llm.Message{calls([2]string{"edit_file", "A"}), final("ok")}}
+	tools := &fakeTools{outputs: map[string]string{"edit_file": "done"}}
+	ap := &scriptedApprover{answers: [][]security.Verdict{{security.VerdictEdit}}, edits: [][]string{{"B"}}}
+	if _, err := New(p, tools, nil, Config{Approver: ap}).Run(context.Background(), "x"); err != nil {
+		t.Fatal(err)
+	}
+	if len(tools.executed) != 0 {
+		t.Fatalf("executed = %v", tools.executed)
+	}
+}
+
+func TestScopedSessionAllow(t *testing.T) {
+	// "go test ./..." için oturum izni: alt paket testleri sorulmaz; yeni bayrak
+	// ya da başka bir komut yine sorulur.
+	p := &scriptedProvider{replies: []llm.Message{
+		calls([2]string{"cmd", "go test ./..."}),
+		calls([2]string{"cmd", "go test ./internal/..."}),
+		calls([2]string{"cmd", "go test -v ./..."}),
+		calls([2]string{"cmd", "go build ./..."}),
+		final("ok"),
+	}}
+	tools := &fakeTools{outputs: map[string]string{"cmd": "ok"}}
+	ap := &scriptedApprover{answers: [][]security.Verdict{{session}, {approve}, {approve}}}
+	if _, err := New(p, tools, nil, Config{Approver: ap}).Run(context.Background(), "x"); err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	for _, a := range ap.asked {
+		asked = append(asked, a[0].Summary)
+	}
+	if strings.Join(asked, "|") != "cmd go test ./...|cmd go test -v ./...|cmd go build ./..." {
+		t.Fatalf("asked = %v", asked)
+	}
+	if len(tools.executed) != 4 {
+		t.Fatalf("executed = %v", tools.executed)
+	}
+}
+
+func TestSessionAllowOnMetacharCommandIsOnceOnly(t *testing.T) {
+	p := &scriptedProvider{replies: []llm.Message{
+		calls([2]string{"cmd", "make | tee log"}),
+		calls([2]string{"cmd", "make | tee log"}),
+		final("ok"),
+	}}
+	tools := &fakeTools{outputs: map[string]string{"cmd": "ok"}}
+	ap := &scriptedApprover{answers: [][]security.Verdict{{session}, {approve}}}
+	if _, err := New(p, tools, nil, Config{Approver: ap}).Run(context.Background(), "x"); err != nil {
+		t.Fatal(err)
+	}
+	if len(ap.asked) != 2 {
+		t.Fatalf("metachar command must be asked again, asked %d times", len(ap.asked))
+	}
+}
+
+func TestToolErrorKeepsOutput(t *testing.T) {
+	p := &scriptedProvider{replies: []llm.Message{calls([2]string{"read_file", "fail"}), final("ok")}}
+	tools := &fakeTools{outputs: map[string]string{"read_file": "x"}}
+	if _, err := New(p, tools, nil, Config{}).Run(context.Background(), "x"); err != nil {
+		t.Fatal(err)
+	}
+	if r := toolReplies(p, 1)[0]; !strings.Contains(r, "partial output\nERROR: disk full") {
+		t.Fatalf("reply = %q", r)
+	}
+}

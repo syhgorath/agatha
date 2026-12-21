@@ -47,6 +47,18 @@ func (f *fakeTools) Assess(name, args string) security.Assessment {
 		return security.Assessment{Decision: security.PolicyAllowed}
 	case "nuke":
 		return security.Assessment{Decision: security.PolicyBlocked}
+	case "cmd": // bash_exec benzeri: argüman komutun kendisidir, hiçbir şey çalıştırılmaz
+		if strings.Contains(args, "forbidden") {
+			return security.Assessment{Decision: security.PolicyBlocked}
+		}
+		as := security.Assessment{Decision: security.PolicyRequiresApproval, Summary: "cmd " + args, EditValue: args,
+			Edit: func(edited string) (string, error) { return edited, nil }}
+		if scope, ok := security.NewCommandScope(args); ok {
+			as.Scope = &scope
+		} else {
+			as.OnceOnly = true
+		}
+		return as
 	case "edit_file":
 		if args == "bad" {
 			return security.Assessment{Decision: security.PolicyRequiresApproval, Err: errors.New("INVALID_ARGS: old_text not found")}
@@ -59,7 +71,7 @@ func (f *fakeTools) Assess(name, args string) security.Assessment {
 func (f *fakeTools) Execute(_ context.Context, name, args string) (string, error) {
 	f.executed = append(f.executed, name+" "+args)
 	if args == "fail" {
-		return "", errors.New("disk full")
+		return "partial output", errors.New("disk full")
 	}
 	out, ok := f.outputs[name]
 	if !ok {
@@ -69,21 +81,31 @@ func (f *fakeTools) Execute(_ context.Context, name, args string) (string, error
 }
 
 // scriptedApprover, her çağrıda sıradaki kararları döner ve istekleri kaydeder.
+// edits doluysa, karşılık gelen VerdictEdit yanıtının düzenlenmiş değeridir.
 type scriptedApprover struct {
 	answers [][]security.Verdict
+	edits   [][]string
 	asked   [][]security.ApprovalRequest
 	err     error
 }
 
-func (a *scriptedApprover) Approve(_ context.Context, reqs []security.ApprovalRequest) ([]security.Verdict, error) {
+func (a *scriptedApprover) Approve(_ context.Context, reqs []security.ApprovalRequest) ([]security.Response, error) {
 	a.asked = append(a.asked, reqs)
 	if a.err != nil {
 		return nil, a.err
 	}
-	if len(a.asked) > len(a.answers) {
+	n := len(a.asked) - 1
+	if n >= len(a.answers) {
 		return nil, errors.New("approver script exhausted")
 	}
-	return a.answers[len(a.asked)-1], nil
+	out := make([]security.Response, len(a.answers[n]))
+	for i, v := range a.answers[n] {
+		out[i].Verdict = v
+		if n < len(a.edits) && i < len(a.edits[n]) {
+			out[i].Edited = a.edits[n][i]
+		}
+	}
+	return out, nil
 }
 
 func toolCall(id, name, args string) llm.Message {

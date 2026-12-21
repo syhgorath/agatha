@@ -26,16 +26,19 @@ func newCLIApprover(in io.Reader, out io.Writer) *cliApprover {
 	return &cliApprover{in: bufio.NewReader(in), out: out}
 }
 
-func (a *cliApprover) Approve(ctx context.Context, reqs []security.ApprovalRequest) ([]security.Verdict, error) {
+func (a *cliApprover) Approve(ctx context.Context, reqs []security.ApprovalRequest) ([]security.Response, error) {
 	a.printCard(reqs)
 	for attempt := 0; attempt < maxPromptAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		fmt.Fprint(a.out, a.prompt(len(reqs)))
+		fmt.Fprint(a.out, prompt(reqs))
 		line, err := a.in.ReadString('\n')
-		if v, ok := parseVerdicts(strings.TrimSpace(line), len(reqs)); ok {
-			return v, nil
+		if resp, edit, ok := parseAnswer(strings.TrimSpace(line), reqs); ok {
+			if edit >= 0 {
+				resp[edit] = a.readEdit(reqs[edit])
+			}
+			return resp, nil
 		}
 		if err != nil { // EOF: kimse yanıt vermeyecek
 			fmt.Fprintln(a.out, "\nYanıt alınamadı; tümü reddedildi.")
@@ -45,6 +48,16 @@ func (a *cliApprover) Approve(ctx context.Context, reqs []security.ApprovalReque
 	}
 	fmt.Fprintln(a.out, "Geçerli yanıt alınamadı; tümü reddedildi.")
 	return security.DenyAll{}.Approve(ctx, reqs)
+}
+
+// readEdit, düzenlenecek değerin yeni halini okur. Boş yanıt reddetmek demektir.
+func (a *cliApprover) readEdit(r security.ApprovalRequest) security.Response {
+	fmt.Fprintf(a.out, "Şu an: %s\nYeni hali (boş: reddet) > ", r.EditValue)
+	line, _ := a.in.ReadString('\n')
+	if line = strings.TrimSpace(line); line == "" {
+		return security.Response{Verdict: security.VerdictDeny}
+	}
+	return security.Response{Verdict: security.VerdictEdit, Edited: line}
 }
 
 func (a *cliApprover) printCard(reqs []security.ApprovalRequest) {
@@ -60,45 +73,61 @@ func (a *cliApprover) printCard(reqs []security.ApprovalRequest) {
 	fmt.Fprintln(a.out, "└──────────────────────────────────────────────────────────────")
 }
 
-func (a *cliApprover) prompt(n int) string {
-	if n == 1 {
-		return "[a] onayla  [d] reddet  [s] bu oturumda bu araca hep izin ver > "
+func prompt(reqs []security.ApprovalRequest) string {
+	edit := ""
+	if len(reqs) == 1 {
+		if reqs[0].EditValue != "" {
+			edit = "  [e] düzenleyip onayla"
+		}
+		return "[a] onayla  [d] reddet  [s] oturum boyu izin" + edit + " > "
 	}
-	return "[a] hepsini onayla  [d] hepsini reddet  [s] hepsine oturum boyu izin  ya da onaylananların numaraları (ör. 1,3) > "
+	for _, r := range reqs {
+		if r.EditValue != "" {
+			edit = "  eN: N'yi düzenle, kalanları onayla"
+		}
+	}
+	return "[a] hepsini onayla  [d] hepsini reddet  [s] hepsine oturum boyu izin  ya da onaylananların numaraları (ör. 1,3)" + edit + " > "
 }
 
-// parseVerdicts, kullanıcının yanıtını isteklerle aynı sırada kararlara çevirir.
-// Numara listesinde yer almayan istekler reddedilir.
-func parseVerdicts(s string, n int) ([]security.Verdict, bool) {
-	all := func(v security.Verdict) []security.Verdict {
-		out := make([]security.Verdict, n)
-		for i := range out {
-			out[i] = v
-		}
-		return out
-	}
+// parseAnswer, kullanıcının yanıtını isteklerle aynı sırada kararlara çevirir.
+// Numara listesinde yer almayan istekler reddedilir. Düzenleme istendiyse
+// düzenlenecek isteğin indeksi döner (yoksa -1).
+func parseAnswer(s string, reqs []security.ApprovalRequest) ([]security.Response, int, bool) {
+	n := len(reqs)
 	switch strings.ToLower(s) {
-	case "a", "e", "evet", "y", "yes":
-		return all(security.VerdictApprove), true
+	case "a", "evet", "y", "yes":
+		return security.All(n, security.VerdictApprove), -1, true
+	case "e": // tek istekte düzenle; toplu kartta "eN" kullanılır
+		if n == 1 && reqs[0].EditValue != "" {
+			return security.All(n, security.VerdictApprove), 0, true
+		}
+		return nil, -1, false
 	case "d", "h", "hayır", "n", "no":
-		return all(security.VerdictDeny), true
+		return security.All(n, security.VerdictDeny), -1, true
 	case "s":
-		return all(security.VerdictSessionAllow), true
+		return security.All(n, security.VerdictSessionAllow), -1, true
 	case "":
-		return nil, false
+		return nil, -1, false
 	}
 	if n == 1 {
-		return nil, false
+		return nil, -1, false
 	}
-	out := all(security.VerdictDeny)
+	if rest, ok := strings.CutPrefix(strings.ToLower(s), "e"); ok {
+		i, err := strconv.Atoi(rest)
+		if err != nil || i < 1 || i > n || reqs[i-1].EditValue == "" {
+			return nil, -1, false
+		}
+		return security.All(n, security.VerdictApprove), i - 1, true
+	}
+	out := security.All(n, security.VerdictDeny)
 	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' }) {
 		i, err := strconv.Atoi(f)
 		if err != nil || i < 1 || i > n {
-			return nil, false
+			return nil, -1, false
 		}
-		out[i-1] = security.VerdictApprove
+		out[i-1].Verdict = security.VerdictApprove
 	}
-	return out, true
+	return out, -1, true
 }
 
 // isTerminal, f'nin etkileşimli bir terminal olup olmadığını söyler.

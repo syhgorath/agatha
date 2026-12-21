@@ -35,6 +35,9 @@ type ApprovalRequest struct {
 	Summary string `json:"summary"` // insan için tek satırlık açıklama, ör. "edit_file main.go (+3, -1)"
 	Detail  string `json:"detail"`  // isteğe bağlı ayrıntı, ör. önizleme diff'i
 	Risk    Risk   `json:"risk"`
+	// EditValue doluysa kullanıcı onaylamadan önce bu değeri (ör. kabuk
+	// komutunu) düzenleyebilir.
+	EditValue string `json:"edit_value,omitempty"`
 }
 
 // Verdict, kullanıcının tek bir istek için verdiği karardır.
@@ -43,26 +46,38 @@ type Verdict string
 const (
 	VerdictApprove      Verdict = "approve"
 	VerdictDeny         Verdict = "deny"
-	VerdictSessionAllow Verdict = "session_allow" // onayla ve bu oturumda aynı aracı bir daha sorma
+	VerdictSessionAllow Verdict = "session_allow" // onayla ve bu oturumda kapsamdaki benzerlerini sorma
+	VerdictEdit         Verdict = "user_edited"   // kullanıcı düzenleyip onayladı (Response.Edited)
 )
 
+// Response, kullanıcının tek bir istek için yanıtıdır.
+type Response struct {
+	Verdict Verdict
+	Edited  string // yalnızca VerdictEdit için: EditValue'nun yeni hali
+}
+
 // Approver, onay bekleyen araç çağrılarını kullanıcıya tek bir etkileşimde
-// (toplu onay kartı) sunar ve her istek için bir karar döner. Dönen dilim
+// (toplu onay kartı) sunar ve her istek için bir yanıt döner. Dönen dilim
 // isteklerle aynı sırada ve aynı uzunlukta olmalıdır.
 type Approver interface {
-	Approve(ctx context.Context, reqs []ApprovalRequest) ([]Verdict, error)
+	Approve(ctx context.Context, reqs []ApprovalRequest) ([]Response, error)
+}
+
+// All, n istek için aynı kararı içeren bir yanıt dilimi döner.
+func All(n int, v Verdict) []Response {
+	out := make([]Response, n)
+	for i := range out {
+		out[i] = Response{Verdict: v}
+	}
+	return out
 }
 
 // DenyAll, etkileşimli bir kullanıcı olmadığında kullanılan ve her isteği
 // reddeden onaylayıcıdır.
 type DenyAll struct{}
 
-func (DenyAll) Approve(_ context.Context, reqs []ApprovalRequest) ([]Verdict, error) {
-	out := make([]Verdict, len(reqs))
-	for i := range out {
-		out[i] = VerdictDeny
-	}
-	return out, nil
+func (DenyAll) Approve(_ context.Context, reqs []ApprovalRequest) ([]Response, error) {
+	return All(len(reqs), VerdictDeny), nil
 }
 
 // Assessment, bir araç çağrısının çalıştırılmadan önceki değerlendirmesidir.
@@ -74,4 +89,16 @@ type Assessment struct {
 	// Err doluysa çağrı hiç çalıştırılmaz ve kullanıcıya sorulmaz; hata
 	// doğrudan modele bildirilir (ör. old_text dosyada bulunamadı).
 	Err error
+
+	// Oturum boyu izin (VerdictSessionAllow) kapsamı:
+	//   Scope nil ve OnceOnly false: aracın tüm çağrıları (ör. edit_file),
+	//   Scope dolu: yalnızca Scope'un kapsadığı komutlar,
+	//   OnceOnly true: oturum izni verilemez, karar yalnızca bu çağrıyı onaylar.
+	Scope    *CommandScope
+	OnceOnly bool
+
+	// EditValue ve Edit doluysa kullanıcı onay sırasında değeri düzenleyebilir;
+	// Edit, düzenlenmiş değerden yeni argüman JSON'unu üretir.
+	EditValue string
+	Edit      func(edited string) (argsJSON string, err error)
 }

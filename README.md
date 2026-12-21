@@ -2,7 +2,7 @@
 
 Go ile yazılan, tek ikili dosya (single binary) olarak dağıtılan, yerel ve bulut modelleri birlikte kullanabilen otonom kodlama ajanı ve orkestrasyon platformu.
 
-> **Durum: Faz 2a.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir` ve `edit_file` araçlarıyla çalışır. Her dosya değişikliği terminalde onay ister; araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Komut çalıştırma (PTY, `bash_exec`) Faz 2b'de gelecek.
+> **Durum: Faz 2b.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Kalıcılık (SQLite), checkpoint/rollback ve daemon Faz 2c'de gelecek.
 
 ## Hızlı başlangıç
 
@@ -19,7 +19,7 @@ Başka bir model veya OpenAI uyumlu bulut uç noktası için:
 AGENTD_OLLAMA_URL=https://api.openai.com/v1 OPENAI_API_KEY=... ./bin/agentd --model gpt-4o "Ana giriş noktası nerede?"
 ```
 
-Dosya değişiklikleri için onay kartı terminalde açılır: `a` onayla, `d` reddet, `s` bu oturumda bu araca hep izin ver; birden çok değişiklikte onaylananların numaraları da yazılabilir (ör. `1,3`). Terminal yoksa (ör. bir betikten çalıştırılınca) her değişiklik reddedilir; yalnızca okuma için `--read-only` kullanın.
+Onay kartı terminalde açılır: `a` onayla, `d` reddet, `e` komutu düzenleyip onayla, `s` oturum boyu izin ver. Birden çok değişiklikte onaylananların numaraları (ör. `1,3`) ya da `e2` (2'yi düzenle, kalanları onayla) yazılabilir. Bir komut için verilen oturum izni yalnızca aynı program ve alt komutu, aynı ya da daha dar argümanlarla kapsar (`go test ./...` → `go test ./internal/...`); `|`, `;`, `>` gibi işaretler içeren komutlara oturum izni verilmez. Terminal yoksa (ör. bir betikten çalıştırılınca) onay gerektiren her işlem reddedilir; yalnızca okuma için `--read-only` kullanın.
 
 Tüm bayraklar için `./bin/agentd -h`. Testler, gerçek model yerine `httptest` ile senaryo yazılmış sahte bir model kullanır:
 
