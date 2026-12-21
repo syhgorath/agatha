@@ -57,10 +57,11 @@ func (t *EditFileTool) Assess(argsJSON string) security.Assessment {
 	rel, _ := filepath.Rel(t.realRoot(), path)
 	added, removed := lineCount(args.NewText), lineCount(args.OldText)
 	return security.Assessment{
-		Decision: security.PolicyRequiresApproval,
-		Risk:     security.RiskMedium,
-		Summary:  fmt.Sprintf("edit_file %s (+%d, -%d)", filepath.ToSlash(rel), added, removed),
-		Detail:   preview(args.OldText, args.NewText),
+		Decision:      security.PolicyRequiresApproval,
+		Transactional: true,
+		Risk:          security.RiskMedium,
+		Summary:       fmt.Sprintf("edit_file %s (+%d, -%d)", filepath.ToSlash(rel), added, removed),
+		Detail:        preview(args.OldText, args.NewText),
 	}
 }
 

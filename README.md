@@ -2,11 +2,11 @@
 
 Go ile yazılan, tek ikili dosya (single binary) olarak dağıtılan, yerel ve bulut modelleri birlikte kullanabilen otonom kodlama ajanı ve orkestrasyon platformu.
 
-> **Durum: Faz 2b.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Kalıcılık (SQLite), checkpoint/rollback ve daemon Faz 2c'de gelecek.
+> **Durum: Faz 2c-1.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Daemon kipi Faz 2c-2'de gelecek.
 
 ## Hızlı başlangıç
 
-Go 1.24+ ve OpenAI uyumlu bir uç nokta gerekir (varsayılan: yerel [Ollama](https://ollama.com), `qwen2.5-coder:7b`).
+Go 1.26+ ve OpenAI uyumlu bir uç nokta gerekir (varsayılan: yerel [Ollama](https://ollama.com), `qwen2.5-coder:7b`).
 
 ```bash
 go build -o bin/agentd ./cmd/agentd
@@ -20,6 +20,15 @@ AGENTD_OLLAMA_URL=https://api.openai.com/v1 OPENAI_API_KEY=... ./bin/agentd --mo
 ```
 
 Onay kartı terminalde açılır: `a` onayla, `d` reddet, `e` komutu düzenleyip onayla, `s` oturum boyu izin ver. Birden çok değişiklikte onaylananların numaraları (ör. `1,3`) ya da `e2` (2'yi düzenle, kalanları onayla) yazılabilir. Bir komut için verilen oturum izni yalnızca aynı program ve alt komutu, aynı ya da daha dar argümanlarla kapsar (`go test ./...` → `go test ./internal/...`); `|`, `;`, `>` gibi işaretler içeren komutlara oturum izni verilmez. Terminal yoksa (ör. bir betikten çalıştırılınca) onay gerektiren her işlem reddedilir; yalnızca okuma için `--read-only` kullanın.
+
+Değişiklikleri sonradan geri almak için:
+
+```bash
+./bin/agentd checkpoints --workspace /path/to/project
+./bin/agentd rollback --workspace /path/to/project refs/agentd/checkpoints/<oturum>/<zaman>
+```
+
+Geri almadan önce mevcut hal de yedeklenir; geri almanın kendisi de aynı yolla geri alınabilir. `.gitignore`'daki dosyalar checkpoint'e girmez.
 
 Tüm bayraklar için `./bin/agentd -h`. Testler, gerçek model yerine `httptest` ile senaryo yazılmış sahte bir model kullanır:
 

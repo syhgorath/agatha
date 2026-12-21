@@ -78,7 +78,7 @@ agatha/
 
 ### 3. Kritik Tasarım Kararları
 
-- **Minimal ve Denetlenmiş Bağımlılık:** Çekirdek sistem standart Go kütüphanesi üzerine kurulur; ancak işletim sistemi PTY emülasyonu (`creack/pty`), TUI (`bubbletea`) ve gömülü web terminali (`xterm.js`) gibi düşük seviyeli zorunlu alanlar için lisansı denetlenmiş (MIT/Apache-2.0) minimal kütüphaneler istisna olarak kullanılacaktır.
+- **Minimal ve Denetlenmiş Bağımlılık:** Çekirdek sistem standart Go kütüphanesi üzerine kurulur; ancak işletim sistemi PTY emülasyonu (`creack/pty`), TUI (`bubbletea`) ve gömülü web terminali (`xterm.js`) gibi düşük seviyeli zorunlu alanlar için lisansı denetlenmiş (MIT, BSD-2/3 veya Apache-2.0) minimal kütüphaneler istisna olarak kullanılacaktır. Saf Go SQLite sürücüsü `modernc.org/sqlite` ve bağımlılıkları BSD-3 / MIT lisanslıdır.
 - **İzolasyon:** Paralel çalışan ajanların birbirinin dosya değişikliklerini ezmemesi için her paralel görev otomatik oluşturulan bir `git worktree` dizininde izole edilecektir.
 - **Hibrit Model Yönlendirme (Model Routing):** Basit komutlar ve yerel işlemler için düşük gecikmeli yerel Ollama modelleri kullanılırken, yüksek akıl yürütme gerektiren karmaşık kod analizleri otomatize edilmiş yönlendirici kuralları ile bulut API modellerine (örn. Claude/GPT) aktarılacaktır.
 - **Soyut LLM Sağlayıcı (Provider) ve Adaptör Mimarisi:** Yerel Ollama, OpenAI-uyumlu API'ler ve Anthropic Messages API gibi farklı veri şemalarına sahip bulut sağlayıcıları tek bir soyut `Provider` arayüzü altında toplanacak; çağrı bazlı retry/backoff, circuit-breaker ve dinamik token bütçeleme mekanizmaları ile desteklenecektir.

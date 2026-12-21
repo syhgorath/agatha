@@ -97,6 +97,12 @@ type Assessment struct {
 	Scope    *CommandScope
 	OnceOnly bool
 
+	// Transactional, aracın başarısızlığının bir dosya yazımı hatası olduğunu
+	// söyler (ör. edit_file): o zaman aynı adımdaki önceki değişiklikler de
+	// checkpoint'e geri alınır. Kabuk komutunun sıfırdan farklı çıkış kodu
+	// böyle sayılmaz.
+	Transactional bool
+
 	// EditValue ve Edit doluysa kullanıcı onay sırasında değeri düzenleyebilir;
 	// Edit, düzenlenmiş değerden yeni argüman JSON'unu üretir.
 	EditValue string

@@ -22,6 +22,10 @@ const (
 	EventLLMCall      = "llm_call"
 	EventToolCall     = "tool_call"
 	EventApproval     = "approval"
+	EventCheckpoint   = "checkpoint"
+	EventRollback     = "rollback"
+	// EventDBWriteFailed, SQLite kaydı başarısız olduğunda yerel JSON audit'e düşülür.
+	EventDBWriteFailed = "db_write_failed"
 )
 
 // Record, audit logundaki tek bir satırdır. Argümanlar ve hata metinleri

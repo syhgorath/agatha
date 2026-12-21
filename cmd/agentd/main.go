@@ -7,6 +7,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -23,9 +25,11 @@ import (
 	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/events"
 	"github.com/syhgorath/agatha/internal/events/types"
+	gitpkg "github.com/syhgorath/agatha/internal/git"
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/redact"
 	"github.com/syhgorath/agatha/internal/security"
+	"github.com/syhgorath/agatha/internal/store"
 	"github.com/syhgorath/agatha/internal/tools"
 	"github.com/syhgorath/agatha/internal/tools/shell"
 )
@@ -54,11 +58,21 @@ type runEnv struct {
 }
 
 func run(ctx context.Context, args []string, env runEnv) int {
+	if len(args) > 0 {
+		switch args[0] {
+		case "checkpoints":
+			return runCheckpoints(ctx, args[1:], env)
+		case "rollback":
+			return runRollback(ctx, args[1:], env)
+		}
+	}
 	stdout, stderr := env.stdout, env.stderr
 	fl := flag.NewFlagSet("agentd", flag.ContinueOnError)
 	fl.SetOutput(stderr)
 	fl.Usage = func() {
-		fmt.Fprintf(stderr, "Kullanım: agentd [bayraklar] \"<istek>\"\n\nBayraklar:\n")
+		fmt.Fprintf(stderr, "Kullanım: agentd [bayraklar] \"<istek>\"\n"+
+			"         agentd checkpoints [--workspace dizin]\n"+
+			"         agentd rollback [--workspace dizin] [--yes] <ref>\n\nBayraklar:\n")
 		fl.PrintDefaults()
 	}
 
@@ -69,7 +83,8 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	maxSteps := fl.Int("max-steps", engine.DefaultMaxSteps, "en fazla model çağrısı")
 	timeout := fl.Duration("timeout", 120*time.Second, "tek bir model çağrısının zaman aşımı")
 	readOnly := fl.Bool("read-only", false, "yalnızca okuma araçları (edit_file ve bash_exec kapalı)")
-	auditPath := fl.String("audit-log", defaultAuditPath(), "JSONL audit log dosyası (boş: kapalı)")
+	auditPath := fl.String("audit-log", dataPath("audit.jsonl"), "JSONL audit log dosyası (boş: kapalı)")
+	dbPath := fl.String("db", envOr("AGENTD_DB_PATH", dataPath("agatha.db")), "SQLite veritabanı (boş: kapalı; env AGENTD_DB_PATH)")
 	logLevel := fl.String("log-level", envOr("AGENTD_LOG_LEVEL", "info"), "log seviyesi: debug|info|warn|error (env AGENTD_LOG_LEVEL)")
 	showVersion := fl.Bool("version", false, "sürümü yazdır ve çık")
 
@@ -121,8 +136,32 @@ func run(ctx context.Context, args []string, env runEnv) int {
 		defer auditLog.Close()
 	}
 
+	sessionID := newSessionID()
+	cfg := engine.Config{SessionID: sessionID, Workspace: root, Provider: "openai-compatible"}
+
+	if *dbPath != "" {
+		st, err := store.Open(ctx, *dbPath)
+		if err != nil {
+			logger.Error("veritabanı açılamadı", "path", *dbPath, "err", err)
+			return 1
+		}
+		defer st.Close()
+		cfg.Store = st
+	}
+
 	registry := tools.NewReadOnlyRegistry(root)
 	if !*readOnly {
+		switch cp, err := gitpkg.New(ctx, root, sessionID); {
+		case errors.Is(err, gitpkg.ErrNotRepo):
+			logger.Warn("workspace bir git deposunda değil; checkpoint ve geri alma kapalı")
+		case err != nil:
+			logger.Warn("checkpoint kullanılamıyor", "err", err)
+		default:
+			cfg.Checkpointer = cp
+			if n, err := cp.Prune(ctx, checkpointRetention); err == nil && n > 0 {
+				logger.Debug("eski checkpoint'ler temizlendi", "count", n)
+			}
+		}
 		registry = tools.NewWorkspaceRegistry(root)
 		bash := shell.New(root)
 		defer bash.Close()
@@ -140,15 +179,14 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	subscribeLogs(bus, logger)
 
 	client := llm.NewClient(*baseURL, apiKey, *model, *timeout)
-	eng := engine.New(client, registry, bus, engine.Config{
-		MaxSteps: *maxSteps,
-		Model:    *model,
-		Approver: approver,
-		Redactor: redact.New(apiKey, os.Getenv("OPENAI_API_KEY"), os.Getenv("ANTHROPIC_API_KEY")),
-		Audit:    auditLog,
-	})
+	cfg.MaxSteps = *maxSteps
+	cfg.Model = *model
+	cfg.Approver = approver
+	cfg.Redactor = redact.New(apiKey, os.Getenv("OPENAI_API_KEY"), os.Getenv("ANTHROPIC_API_KEY"))
+	cfg.Audit = auditLog
+	eng := engine.New(client, registry, bus, cfg)
 
-	logger.Info("agentd başlıyor", "version", Version, "model", *model, "url", *baseURL, "workspace", root)
+	logger.Info("agentd başlıyor", "version", Version, "session", sessionID, "model", *model, "url", *baseURL, "workspace", root)
 	res, err := eng.Run(ctx, prompt)
 	if err != nil {
 		logger.Error("oturum başarısız", "err", err, "steps", res.Steps)
@@ -174,12 +212,19 @@ func subscribeLogs(bus *events.Bus, logger *slog.Logger) {
 	})
 }
 
-func defaultAuditPath() string {
+// dataPath, ~/.agentd altındaki bir dosyanın yolunu döner.
+func dataPath(name string) string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".agentd", "audit.jsonl")
+	return filepath.Join(home, ".agentd", name)
+}
+
+func newSessionID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 func envOr(key, fallback string) string {
