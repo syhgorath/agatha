@@ -8,13 +8,13 @@
 | Faz 1: Çekirdek İskelet | Hafta 1 | ReAct Motoru | Temel Ajan Döngüsü (MVP) | Düşün -> Araç Çağır -> Gözlemle döngüsü ve durum makinesi (IDLE/THINKING/EXECUTING) | Kritik | Tamamlandı |
 | Faz 1: Çekirdek İskelet | Hafta 1 | Yerleşik Araçlar | read_file ve list_dir Araçları | Satır numaralı dosya okuma ve proje ağacı tarama fonksiyonları | Yüksek | Tamamlandı |
 | Faz 1: Çekirdek İskelet | Hafta 1 | Güvenlik & Test | Workspace Root Jail & Tablo Testleri | read_file/list_dir için path traversal koruması ve httptest mock LLM birim testleri | Kritik | Tamamlandı |
-| Faz 2: PTY & Güvenlik | Hafta 2 | PTY Yöneticisi | Kalıcı Daemon ve PTY Oturumu | Unix Domain Socket üzerinden arka planda canlı kalan etkileşimli terminal oturumu | Kritik | Kısmen (2b: kalıcı PTY oturumu; daemon 2c) |
+| Faz 2: PTY & Güvenlik | Hafta 2 | PTY Yöneticisi | Kalıcı Daemon ve PTY Oturumu | Unix Domain Socket üzerinden arka planda canlı kalan etkileşimli terminal oturumu | Kritik | Tamamlandı (2b + 2c-2) |
 | Faz 2: PTY & Güvenlik | Hafta 2 | PTY Yöneticisi | ANSI Temizleyici ve Zaman Aşımı | Terminal renk kodlarını filtreleme ve asılı kalan komutları kesme mekanizması | Yüksek | Tamamlandı (2b) |
 | Faz 2: PTY & Güvenlik | Hafta 2 | Güvenlik Kalkanı | Komut Risk Sınıflandırıcı | Komutları Read-Only / Mutating / Blocked olarak ayıran kural ve onay motoru | Kritik | Tamamlandı (2b) |
 | Faz 2: PTY & Güvenlik | Hafta 2 | Yerleşik Araçlar | Hedefli edit_file Aracı | Unified diff / search-replace tabanlı atomik dosya düzenleme aracı | Yüksek | Tamamlandı (2a) |
 | Faz 2: PTY & Güvenlik | Hafta 2 | Güvenlik Kalkanı | Hassas Veri Redaksiyonu & Prompt Injection Zarfı | Giden bağlam regex secret maskeleme ve untrusted_tool_output veri izolasyonu | Kritik | Tamamlandı (2b; canlı akış tamponu Faz 4 TUI ile) |
 | Faz 2: PTY & Güvenlik | Hafta 2 | Kalıcılık | SQLite WAL Şeması & Migration (`internal/store`) | Oturum, `tool_calls`, onay ve audit tabloları; `embed.FS` migration. 2 fazlı tutarlılık kuralı ve audit kaydı bu katmana dayanır | Kritik | Tamamlandı (2c) |
-| Faz 2: PTY & Güvenlik | Hafta 2 | Gözlemlenebilirlik | Yapılandırılmış Audit Log & Onay UX | Komut/onay/token JSON denetim kaydı, session-allow ve git checkpoint rollback | Kritik | Kısmen (onay zaman aşımı → `PAUSED` daemon ile 2c-2) |
+| Faz 2: PTY & Güvenlik | Hafta 2 | Gözlemlenebilirlik | Yapılandırılmış Audit Log & Onay UX | Komut/onay/token JSON denetim kaydı, session-allow ve git checkpoint rollback | Kritik | Tamamlandı (2c-2) |
 | Faz 3: Hafıza & MCP | Hafta 3 | Bağlam Yönetimi | Çıktı Kırpma (Truncation) | Uzun logları geçici dosyaya yazıp modele özet baş/son satırları verme | Yüksek | Planlandı |
 | Faz 3: Hafıza & MCP | Hafta 3 | Bağlam Yönetimi | Otomatik Sıkıştırma (Compaction) | Token kullanımı %75 eşiğine ulaştığında geçmişi özetleyip bağlamı temizleme | Yüksek | Planlandı |
 | Faz 3: Hafıza & MCP | Hafta 3 | Ekosistem | MCP İstemci Entegrasyonu | Stdio tabanlı harici MCP sunucularını dinamik olarak keşfetme ve araçları bağlama | Orta | Planlandı |
@@ -44,7 +44,7 @@ Faz 2 üç PR'da teslim edilir:
 - **2b — PTY ve kabuk:** `internal/pty` (kalıcı kabuk, ANSI temizleme, zaman aşımı/Ctrl-C), `internal/tools/shell` (`bash_exec` + izin motoru, workspace dışı yol kontrolü, kabuktan sır ayıklama), `[E]dit` komut düzenleme ve komutlar için yapısal session-allow. Evaller: E02 (+ E02', E02''), E06'nın denylist kısmı. Çıktı bütün halde toplanıp redakte edildiği için kayan blok tamponu, çıktının canlı aktarılacağı TUI/Web kokpitine (Faz 4/6) bırakıldı.
 - **2c — kalıcılık ve daemon:** iki PR'da.
   - **2c-1:** `internal/store` (SQLite WAL, `modernc.org/sqlite`, gömülü migration'lar), 2 fazlı tutarlılık (kayıt başarısızsa adımın değişiklikleri geri alınır, `db_write_failed`, oturum durur), `internal/git` checkpoint/rollback (kullanıcının index/stash'ine dokunmaz), yazım hatasında batch rollback, `agentd checkpoints` / `agentd rollback`, 7 günlük saklama.
-  - **2c-2:** `internal/daemon` (Unix domain socket), onay zaman aşımı → `PAUSED` → 24 saat sonra `abandoned`, çökme kurtarma.
+  - **2c-2:** `internal/daemon` (Unix domain socket, satır başına JSON; ham komut kabul etmez, yalnızca motor üzerinden oturum), `agentd serve | --daemon | attach | sessions | cancel`, onay zaman aşımı (25 dk uyarı, 30 dk `PAUSED`, daemon'da 24 saat sonra `abandoned`), workspace yazma kilidi, yavaş istemcinin düşürülmesi, çökme kurtarma (PID + başlangıç zamanı). Yarım oturumun yeniden başlatmadan sonra *sürdürülmesi* konuşma geçmişinin kalıcı olmasını gerektirdiği için Faz 3'e bırakıldı.
 
 ## Faz Geçiş Kapıları (Exit Gates — Tam Kapsam Faz 1–6)
 

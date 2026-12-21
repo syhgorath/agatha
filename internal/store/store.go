@@ -129,6 +129,9 @@ type Session struct {
 	ID, TraceID, ModelProfile, WorkspacePath, ParentID string
 	Status                                             string
 	CreatedAt                                          time.Time
+	// Oturumu çalıştıran süreç (çökme kurtarma için).
+	OwnerPID     int
+	OwnerStarted string
 }
 
 // CreateSession, yeni bir oturum kaydı ekler.
@@ -143,10 +146,14 @@ func (s *Store) CreateSession(ctx context.Context, se Session) error {
 	if se.ParentID != "" {
 		parent = se.ParentID
 	}
+	var pid, started any
+	if se.OwnerPID > 0 {
+		pid, started = se.OwnerPID, se.OwnerStarted
+	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions
-		(id, trace_id, created_at, updated_at, status, model_profile, workspace_path, parent_session_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		se.ID, se.TraceID, ts(se.CreatedAt), ts(se.CreatedAt), se.Status, se.ModelProfile, se.WorkspacePath, parent)
+		(id, trace_id, created_at, updated_at, status, model_profile, workspace_path, parent_session_id, owner_pid, owner_started)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		se.ID, se.TraceID, ts(se.CreatedAt), ts(se.CreatedAt), se.Status, se.ModelProfile, se.WorkspacePath, parent, pid, started)
 	return err
 }
 
@@ -281,4 +288,86 @@ func nullable(s string) any {
 		return nil
 	}
 	return s
+}
+
+// SessionInfo, listeleme için oturum özetidir.
+type SessionInfo struct {
+	ID, Status, Workspace, Model string
+	CreatedAt, UpdatedAt         time.Time
+	OwnerPID                     int
+	OwnerStarted                 string
+}
+
+// ListSessions, arşivlenmemiş oturumları en yeniden eskiye döner (limit <= 0: hepsi).
+func (s *Store) ListSessions(ctx context.Context, limit int) ([]SessionInfo, error) {
+	q := `SELECT id, status, workspace_path, model_profile, created_at, updated_at,
+		COALESCE(owner_pid, 0), COALESCE(owner_started, '')
+		FROM sessions WHERE archived_at IS NULL ORDER BY created_at DESC`
+	if limit > 0 {
+		q += " LIMIT " + strconv.Itoa(limit)
+	}
+	rows, err := s.db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SessionInfo
+	for rows.Next() {
+		var si SessionInfo
+		var created, updated string
+		if err := rows.Scan(&si.ID, &si.Status, &si.Workspace, &si.Model, &created, &updated, &si.OwnerPID, &si.OwnerStarted); err != nil {
+			return nil, err
+		}
+		si.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+		si.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
+		out = append(out, si)
+	}
+	return out, rows.Err()
+}
+
+// RecoveryReport, Recover'ın yaptıklarıdır.
+type RecoveryReport struct {
+	Failed    []string // sahibi ölmüş çalışan oturumlar
+	Abandoned []string // sahibi ölmüş duraklatılmış oturumlar
+	Skipped   []string // sahibi hâlâ çalışan oturumlar (dokunulmadı)
+}
+
+// Recover, sahibi artık çalışmayan yarım oturumları kapatır
+// (docs/architecture/03 §3 "Daemon Restart & Crash Recovery"):
+//
+//   - Sahibi hâlâ çalışıyorsa (PID + başlangıç zamanı aynı) oturuma dokunulmaz.
+//   - Sahibi ölmüş "active" oturum "failed" olur.
+//   - Sahibi ölmüş "paused" oturum "abandoned" olur: konuşma geçmişi henüz
+//     kalıcı olmadığı için (Faz 3) devam ettirilemez.
+//
+// alive, (pid, başlangıç zamanı) çiftinin hâlâ yaşayan aynı süreç olup
+// olmadığını söyler.
+func (s *Store) Recover(ctx context.Context, alive func(pid int, started string) bool) (RecoveryReport, error) {
+	var rep RecoveryReport
+	list, err := s.ListSessions(ctx, 0)
+	if err != nil {
+		return rep, err
+	}
+	for _, si := range list {
+		if si.Status != StatusActive && si.Status != StatusPaused {
+			continue
+		}
+		if si.OwnerPID > 0 && alive(si.OwnerPID, si.OwnerStarted) {
+			rep.Skipped = append(rep.Skipped, si.ID)
+			continue
+		}
+		next := StatusFailed
+		if si.Status == StatusPaused {
+			next = StatusAbandoned
+		}
+		if err := s.SetSessionStatus(ctx, si.ID, next); err != nil {
+			return rep, err
+		}
+		if next == StatusFailed {
+			rep.Failed = append(rep.Failed, si.ID)
+		} else {
+			rep.Abandoned = append(rep.Abandoned, si.ID)
+		}
+	}
+	return rep, nil
 }

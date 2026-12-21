@@ -1,0 +1,215 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/syhgorath/agatha/internal/security"
+	"github.com/syhgorath/agatha/internal/store"
+)
+
+// subscriberBuffer, bir istemciye gönderilmeyi bekleyen en fazla mesajdır.
+// Dolarsa istemci bağlantısı düşürülür; oturum hiçbir zaman beklemez
+// ("slow consumer" politikası, docs/architecture/03 §3).
+const subscriberBuffer = 64
+
+type subscriber struct {
+	ch     chan Message
+	closed bool
+}
+
+type pendingApproval struct {
+	reqs []security.ApprovalRequest
+	resp chan []security.Response
+}
+
+// session, daemon'da çalışan tek bir ajan oturumudur. Aynı zamanda motorun
+// Approver'ıdır: onay isteklerini bağlı istemcilere iletir ve zaman aşımı
+// kurallarını uygular.
+type session struct {
+	id, workspace, model string
+	created              time.Time
+	cancel               context.CancelFunc
+	timing               Timing
+	statusStore          func(ctx context.Context, status string) // nil olabilir
+
+	mu      sync.Mutex
+	subs    map[*subscriber]struct{}
+	pending *pendingApproval
+	status  string   // active | paused
+	final   *Message // oturum bittiyse son mesaj
+}
+
+// Timing, onay zaman aşımı kurallarıdır (policy.default.yaml: daemon.*).
+type Timing struct {
+	ApprovalWarn    time.Duration // uyarı (varsayılan 25 dk)
+	ApprovalTimeout time.Duration // PAUSED (varsayılan 30 dk)
+	AbandonAfter    time.Duration // PAUSED → ABANDONED (varsayılan 24 sa)
+}
+
+// DefaultTiming, belgelenen varsayılanlardır.
+var DefaultTiming = Timing{ApprovalWarn: 25 * time.Minute, ApprovalTimeout: 30 * time.Minute, AbandonAfter: 24 * time.Hour}
+
+func newSession(id, workspace, model string, cancel context.CancelFunc, t Timing) *session {
+	return &session{id: id, workspace: workspace, model: model, created: time.Now(), cancel: cancel,
+		timing: t, subs: map[*subscriber]struct{}{}, status: store.StatusActive}
+}
+
+// subscribe, istemciyi oturuma bağlar ve kaçırdığı durumu (bekleyen onay,
+// duraklatma ya da sonuç) hemen iletir.
+func (s *session) subscribe() *subscriber {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sub := &subscriber{ch: make(chan Message, subscriberBuffer)}
+	if s.final != nil {
+		sub.ch <- *s.final
+		close(sub.ch)
+		sub.closed = true
+		return sub
+	}
+	s.subs[sub] = struct{}{}
+	if s.status != store.StatusActive {
+		sub.ch <- Message{Type: TypeStatus, SessionID: s.id, Status: s.status}
+	}
+	if s.pending != nil {
+		sub.ch <- Message{Type: TypeApprovalRequest, SessionID: s.id, Requests: s.pending.reqs}
+	}
+	return sub
+}
+
+func (s *session) unsubscribe(sub *subscriber) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.subs[sub]; ok {
+		delete(s.subs, sub)
+		if !sub.closed {
+			close(sub.ch)
+			sub.closed = true
+		}
+	}
+}
+
+// broadcast, mesajı bağlı tüm istemcilere iletir; yetişemeyen istemci düşürülür.
+func (s *session) broadcast(m Message) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.broadcastLocked(m)
+}
+
+func (s *session) broadcastLocked(m Message) {
+	m.SessionID = s.id
+	for sub := range s.subs {
+		select {
+		case sub.ch <- m:
+		default:
+			delete(s.subs, sub)
+			close(sub.ch)
+			sub.closed = true
+		}
+	}
+}
+
+// finish, son mesajı kaydeder, istemcilere iletir ve bağlantıları kapatır.
+func (s *session) finish(m Message) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m.SessionID = s.id
+	s.final = &m
+	s.pending = nil
+	s.broadcastLocked(m)
+	for sub := range s.subs {
+		delete(s.subs, sub)
+		close(sub.ch)
+		sub.closed = true
+	}
+}
+
+func (s *session) setStatus(status string) {
+	s.mu.Lock()
+	changed := s.status != status
+	s.status = status
+	if changed {
+		s.broadcastLocked(Message{Type: TypeStatus, Status: status})
+	}
+	s.mu.Unlock()
+	if changed && s.statusStore != nil {
+		s.statusStore(context.Background(), status)
+	}
+}
+
+func (s *session) summary() SessionSummary {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return SessionSummary{ID: s.id, Status: s.status, Workspace: s.workspace, Model: s.model,
+		CreatedAt: s.created, Live: s.final == nil, Waiting: s.pending != nil}
+}
+
+// answer, bekleyen onay isteğine istemcinin yanıtını iletir.
+func (s *session) answer(responses []security.Response) error {
+	s.mu.Lock()
+	p := s.pending
+	if p == nil {
+		s.mu.Unlock()
+		return errors.New("no pending approval (it may have been answered by another client)")
+	}
+	if len(responses) != len(p.reqs) {
+		s.mu.Unlock()
+		return fmt.Errorf("expected %d responses, got %d", len(p.reqs), len(responses))
+	}
+	s.pending = nil
+	s.mu.Unlock()
+	p.resp <- responses
+	return nil
+}
+
+// Approve, security.Approver'dır. İsteği bağlı (ve sonradan bağlanacak)
+// istemcilere sunar ve yanıtı bekler:
+//
+//   - ApprovalWarn dolunca istemcilere approval_expiring_soon gönderilir,
+//   - ApprovalTimeout dolunca oturum "paused" olur ama beklemeye devam eder;
+//     bir istemci bağlanıp yanıt verirse oturum kaldığı yerden sürer,
+//   - duraklatmadan sonra AbandonAfter dolarsa security.ErrAbandoned döner.
+func (s *session) Approve(ctx context.Context, reqs []security.ApprovalRequest) ([]security.Response, error) {
+	p := &pendingApproval{reqs: reqs, resp: make(chan []security.Response, 1)}
+	s.mu.Lock()
+	s.pending = p
+	s.broadcastLocked(Message{Type: TypeApprovalRequest, Requests: reqs})
+	s.mu.Unlock()
+
+	clear := func() {
+		s.mu.Lock()
+		if s.pending == p {
+			s.pending = nil
+		}
+		s.mu.Unlock()
+	}
+	warn := time.NewTimer(s.timing.ApprovalWarn)
+	defer warn.Stop()
+	pause := time.NewTimer(s.timing.ApprovalTimeout)
+	defer pause.Stop()
+	var abandon <-chan time.Time
+
+	for {
+		select {
+		case r := <-p.resp:
+			s.setStatus(store.StatusActive)
+			return r, nil
+		case <-warn.C:
+			s.broadcast(Message{Type: TypeExpiringSoon})
+		case <-pause.C:
+			s.setStatus(store.StatusPaused)
+			t := time.NewTimer(s.timing.AbandonAfter)
+			defer t.Stop()
+			abandon = t.C
+		case <-abandon:
+			clear()
+			return nil, security.ErrAbandoned
+		case <-ctx.Done():
+			clear()
+			return nil, ctx.Err()
+		}
+	}
+}

@@ -1,0 +1,363 @@
+package daemon
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/syhgorath/agatha/internal/engine"
+	"github.com/syhgorath/agatha/internal/events"
+	"github.com/syhgorath/agatha/internal/events/types"
+	"github.com/syhgorath/agatha/internal/security"
+	"github.com/syhgorath/agatha/internal/store"
+)
+
+// maxMessageBytes, tek bir protokol satırının en fazla boyutudur.
+const maxMessageBytes = 1 << 20
+
+// ErrAlreadyRunning, aynı sokette çalışan bir daemon varsa döner.
+var ErrAlreadyRunning = errors.New("a daemon is already listening on this socket")
+
+// Runner, kurulmuş bir oturumdur (agent.Session bunu sağlar).
+type Runner interface {
+	Run(ctx context.Context, prompt string) (*engine.Result, error)
+}
+
+// BuildFunc, bir start isteğinden oturumu kurar. Dönen kapatma fonksiyonu
+// oturum bitince çağrılır. Dönen workspace mutlak ve çözümlenmiş olmalıdır.
+type BuildFunc func(ctx context.Context, req Message, sessionID string, approver security.Approver, bus *events.Bus) (r Runner, workspace string, closeFn func(), err error)
+
+// Config, sunucu ayarlarıdır.
+type Config struct {
+	SocketPath    string
+	Build         BuildFunc
+	Store         *store.Store // nil: list yalnızca canlı oturumları gösterir
+	Timing        Timing
+	ShutdownGrace time.Duration // kapanışta oturumların bitmesi için beklenen süre
+	Logger        *slog.Logger
+}
+
+// Server, daemon sunucusudur.
+type Server struct {
+	cfg Config
+	ln  net.Listener
+
+	mu         sync.Mutex
+	sessions   map[string]*session
+	workspaces map[string]string // workspace → oturum (yazma kilidi)
+	wg         sync.WaitGroup
+}
+
+// Listen, soketi açar. Soket dizini yalnızca sahibine açık (0700), soket
+// 0600 izinle oluşturulur. Aynı sokette yanıt veren bir daemon varsa
+// ErrAlreadyRunning döner; yanıt vermeyen eski soket dosyası silinir.
+func Listen(cfg Config) (*Server, error) {
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Timing == (Timing{}) {
+		cfg.Timing = DefaultTiming
+	}
+	if cfg.ShutdownGrace == 0 {
+		cfg.ShutdownGrace = 15 * time.Second
+	}
+	if err := os.MkdirAll(filepath.Dir(cfg.SocketPath), 0o700); err != nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(cfg.SocketPath); err == nil {
+		if c, err := net.DialTimeout("unix", cfg.SocketPath, time.Second); err == nil {
+			c.Close()
+			return nil, ErrAlreadyRunning
+		}
+		if err := os.Remove(cfg.SocketPath); err != nil {
+			return nil, fmt.Errorf("eski soket silinemedi: %w", err)
+		}
+	}
+	ln, err := net.Listen("unix", cfg.SocketPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(cfg.SocketPath, 0o600); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return &Server{cfg: cfg, ln: ln, sessions: map[string]*session{}, workspaces: map[string]string{}}, nil
+}
+
+// Serve, ctx iptal edilene kadar bağlantı kabul eder. Kapanışta yeni bağlantı
+// alınmaz, çalışan oturumlar iptal edilir ve ShutdownGrace kadar beklenir.
+func (s *Server) Serve(ctx context.Context) error {
+	go func() {
+		<-ctx.Done()
+		s.ln.Close()
+	}()
+	var conns sync.WaitGroup
+	for {
+		conn, err := s.ln.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
+			return err
+		}
+		conns.Add(1)
+		go func() {
+			defer conns.Done()
+			s.handle(ctx, conn)
+		}()
+	}
+
+	s.mu.Lock()
+	for _, ss := range s.sessions {
+		ss.cancel()
+	}
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() { s.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(s.cfg.ShutdownGrace):
+		s.cfg.Logger.Warn("bazı oturumlar kapanış süresi içinde bitmedi")
+	}
+	_ = os.Remove(s.cfg.SocketPath)
+	return nil
+}
+
+func (s *Server) handle(ctx context.Context, conn net.Conn) {
+	defer conn.Close()
+	sc := bufio.NewScanner(conn)
+	sc.Buffer(make([]byte, 0, 64*1024), maxMessageBytes)
+	enc := json.NewEncoder(conn)
+	reply := func(m Message) { _ = enc.Encode(m) }
+
+	if !sc.Scan() {
+		return
+	}
+	var first Message
+	if err := json.Unmarshal(sc.Bytes(), &first); err != nil {
+		reply(Message{Type: TypeError, Code: ErrCodeBadReq, Error: "invalid JSON"})
+		return
+	}
+
+	switch first.Type {
+	case TypeList:
+		reply(Message{Type: TypeSessions, Sessions: s.list(ctx)})
+	case TypeCancel:
+		if ss := s.get(first.SessionID); ss != nil {
+			ss.cancel()
+			reply(Message{Type: TypeOK, SessionID: first.SessionID})
+		} else {
+			reply(Message{Type: TypeError, Code: ErrCodeNotFound, Error: "no running session " + first.SessionID})
+		}
+	case TypeApprove:
+		s.approve(first, reply)
+	case TypeStart:
+		ss, err := s.start(ctx, first)
+		if err != nil {
+			code := ErrCodeBadReq
+			if errors.Is(err, errBusy) {
+				code = ErrCodeBusy
+			}
+			reply(Message{Type: TypeError, Code: code, Error: err.Error()})
+			return
+		}
+		reply(Message{Type: TypeStarted, SessionID: ss.id})
+		s.stream(ss, sc, enc)
+	case TypeAttach:
+		ss := s.get(first.SessionID)
+		if ss == nil {
+			reply(Message{Type: TypeError, Code: ErrCodeNotFound, Error: "no running session " + first.SessionID})
+			return
+		}
+		s.stream(ss, sc, enc)
+	default:
+		reply(Message{Type: TypeError, Code: ErrCodeBadReq, Error: "unknown message type " + first.Type})
+	}
+}
+
+// stream, oturumun mesajlarını istemciye iletir ve aynı bağlantıdan gelen
+// onay yanıtlarını oturuma aktarır. İstemci koparsa oturum sürer.
+func (s *Server) stream(ss *session, sc *bufio.Scanner, enc *json.Encoder) {
+	sub := ss.subscribe()
+	defer ss.unsubscribe(sub)
+
+	go func() {
+		for sc.Scan() {
+			var m Message
+			if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
+				continue
+			}
+			switch m.Type {
+			case TypeApprove:
+				if m.SessionID == "" {
+					m.SessionID = ss.id
+				}
+				s.approve(m, func(r Message) { ss.broadcastTo(sub, r) })
+			case TypeCancel:
+				ss.cancel()
+			}
+		}
+		ss.unsubscribe(sub) // istemci kapandı: yazma döngüsü de bitsin
+	}()
+
+	for m := range sub.ch {
+		if err := enc.Encode(m); err != nil {
+			return
+		}
+	}
+}
+
+func (s *Server) approve(m Message, reply func(Message)) {
+	ss := s.get(m.SessionID)
+	if ss == nil {
+		reply(Message{Type: TypeError, Code: ErrCodeNotFound, Error: "no running session " + m.SessionID})
+		return
+	}
+	if err := ss.answer(m.Responses); err != nil {
+		reply(Message{Type: TypeError, Code: ErrCodeBadReq, Error: err.Error()})
+		return
+	}
+	reply(Message{Type: TypeOK})
+}
+
+var errBusy = errors.New("workspace is in use by another session")
+
+func (s *Server) start(ctx context.Context, req Message) (*session, error) {
+	if req.Prompt == "" || req.Workspace == "" {
+		return nil, errors.New("prompt and workspace are required")
+	}
+	id := newID()
+	sctx, cancel := context.WithCancel(ctx)
+	ss := newSession(id, "", req.Model, cancel, s.cfg.Timing)
+	if s.cfg.Store != nil {
+		st := s.cfg.Store
+		ss.statusStore = func(ctx context.Context, status string) {
+			if err := st.SetSessionStatus(ctx, id, status); err != nil {
+				s.cfg.Logger.Warn("oturum durumu kaydedilemedi", "session", id, "err", err)
+			}
+		}
+	}
+
+	bus := events.NewBus()
+	for _, k := range []types.Kind{types.KindStateChanged, types.KindToolCallRequested} {
+		bus.Subscribe(k, func(_ context.Context, ev types.Envelope) error {
+			ss.broadcast(Message{Type: TypeEvent, Event: &ev})
+			return nil
+		})
+	}
+
+	runner, workspace, closeFn, err := s.cfg.Build(sctx, req, id, ss, bus)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	ss.workspace = workspace
+
+	s.mu.Lock()
+	if other, busy := s.workspaces[workspace]; busy && !req.ReadOnly {
+		s.mu.Unlock()
+		cancel()
+		closeFn()
+		return nil, fmt.Errorf("%w (%s)", errBusy, other)
+	}
+	if !req.ReadOnly {
+		s.workspaces[workspace] = id
+	}
+	s.sessions[id] = ss
+	s.wg.Add(1)
+	s.mu.Unlock()
+
+	go func() {
+		defer s.wg.Done()
+		defer closeFn()
+		res, err := runner.Run(sctx, req.Prompt)
+		final := Message{Type: TypeResult}
+		if res != nil {
+			final.Answer, final.Steps = res.Answer, res.Steps
+		}
+		switch {
+		case errors.Is(err, security.ErrAbandoned):
+			final = Message{Type: TypeError, Code: ErrCodeFailed, Status: store.StatusAbandoned, Error: err.Error()}
+		case err != nil:
+			final = Message{Type: TypeError, Code: ErrCodeFailed, Status: store.StatusFailed, Error: err.Error()}
+		}
+		ss.finish(final)
+
+		s.mu.Lock()
+		delete(s.sessions, id)
+		if s.workspaces[workspace] == id {
+			delete(s.workspaces, workspace)
+		}
+		s.mu.Unlock()
+		s.cfg.Logger.Info("oturum bitti", "session", id, "type", final.Type, "status", final.Status)
+	}()
+	s.cfg.Logger.Info("oturum başladı", "session", id, "workspace", workspace)
+	return ss, nil
+}
+
+func (s *Server) get(id string) *session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessions[id]
+}
+
+// list, canlı oturumları ve (depo varsa) son kayıtlı oturumları döner.
+func (s *Server) list(ctx context.Context) []SessionSummary {
+	s.mu.Lock()
+	live := map[string]SessionSummary{}
+	for id, ss := range s.sessions {
+		live[id] = ss.summary()
+	}
+	s.mu.Unlock()
+
+	var out []SessionSummary
+	seen := map[string]bool{}
+	if s.cfg.Store != nil {
+		if rows, err := s.cfg.Store.ListSessions(ctx, 50); err == nil {
+			for _, r := range rows {
+				sum := SessionSummary{ID: r.ID, Status: r.Status, Workspace: r.Workspace, Model: r.Model, CreatedAt: r.CreatedAt}
+				if l, ok := live[r.ID]; ok {
+					sum.Live, sum.Waiting, sum.Status = true, l.Waiting, l.Status
+				}
+				out = append(out, sum)
+				seen[r.ID] = true
+			}
+		}
+	}
+	for id, l := range live {
+		if !seen[id] {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// broadcastTo, yalnızca tek bir istemciye mesaj gönderir (onay yanıtının sonucu).
+func (s *session) broadcastTo(sub *subscriber, m Message) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sub.closed {
+		return
+	}
+	m.SessionID = s.id
+	select {
+	case sub.ch <- m:
+	default:
+	}
+}
+
+func newID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}

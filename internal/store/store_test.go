@@ -49,8 +49,8 @@ func TestOpenAppliesPragmasAndMigrations(t *testing.T) {
 	defer s2.Close()
 	var n int
 	s2.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&n)
-	if n != 1 {
-		t.Fatalf("migrations applied %d times", n)
+	if n != 2 {
+		t.Fatalf("schema_migrations rows = %d, want 2", n)
 	}
 }
 
@@ -142,5 +142,47 @@ func TestConcurrentWrites(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestListAndRecover(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	mk := func(id, status string, pid int, started string) {
+		t.Helper()
+		if err := s.CreateSession(ctx, Session{ID: id, TraceID: id, ModelProfile: "m", WorkspacePath: "/w", OwnerPID: pid, OwnerStarted: started}); err != nil {
+			t.Fatal(err)
+		}
+		if status != StatusActive {
+			if err := s.SetSessionStatus(ctx, id, status); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	mk("live", StatusActive, 100, "T100")
+	mk("dead-active", StatusActive, 200, "T200")
+	mk("dead-paused", StatusPaused, 300, "T300")
+	mk("recycled", StatusActive, 100, "OLD") // aynı PID, farklı başlangıç zamanı
+	mk("no-owner", StatusActive, 0, "")
+	mk("done", StatusCompleted, 200, "T200")
+
+	alive := func(pid int, started string) bool { return pid == 100 && started == "T100" }
+	rep, err := s.Recover(ctx, alive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(rep.Skipped) != "[live]" {
+		t.Fatalf("skipped = %v", rep.Skipped)
+	}
+	want := map[string]string{"live": StatusActive, "dead-active": StatusFailed, "dead-paused": StatusAbandoned,
+		"recycled": StatusFailed, "no-owner": StatusFailed, "done": StatusCompleted}
+	for id, st := range want {
+		if got, _ := s.SessionStatus(ctx, id); got != st {
+			t.Errorf("%s: status %s, want %s", id, got, st)
+		}
+	}
+	list, err := s.ListSessions(ctx, 2)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("list = %v err = %v", list, err)
 	}
 }

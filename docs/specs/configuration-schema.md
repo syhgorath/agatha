@@ -34,7 +34,7 @@ schema_version: "v1"
 # 1. Daemon, Oturum ve Gözlemlenebilirlik (Faz 1-2)
 # ------------------------------------------------------------------------------
 daemon:
-  socket_path: "/tmp/agentd.sock"
+  socket_path: "~/.agentd/agentd.sock"    # /tmp herkesçe yazılabilir; soket 0600, dizini 0700
   pid_file: "~/.agentd/agentd.pid"
   log_level: "info"                     # debug | info | warn | error
   log_format: "json"                    # json | text
