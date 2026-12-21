@@ -1,0 +1,146 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/syhgorath/agatha/internal/events/types"
+)
+
+func open(t *testing.T) (*Store, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "nested", "agatha.db")
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s, path
+}
+
+func TestOpenAppliesPragmasAndMigrations(t *testing.T) {
+	s, path := open(t)
+	ctx := context.Background()
+
+	var mode string
+	s.DB().QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode)
+	var fk, busy int
+	s.DB().QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&fk)
+	s.DB().QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&busy)
+	if mode != "wal" || fk != 1 || busy != 5000 {
+		t.Fatalf("pragmas: journal=%s fk=%d busy=%d", mode, fk, busy)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+		t.Fatalf("db perm = %o", info.Mode().Perm())
+	}
+
+	// İkinci açılış migration'ı tekrar uygulamamalı.
+	s.Close()
+	s2, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	var n int
+	s2.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&n)
+	if n != 1 {
+		t.Fatalf("migrations applied %d times", n)
+	}
+}
+
+func TestRecords(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	if err := s.CreateSession(ctx, Session{ID: "s1", TraceID: "s1", ModelProfile: "qwen", WorkspacePath: "/w"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSessionStatus(ctx, "s1", StatusCompleted); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := s.SessionStatus(ctx, "s1"); st != StatusCompleted {
+		t.Fatalf("status = %s", st)
+	}
+	if err := s.SetSessionStatus(ctx, "nope", StatusCompleted); err == nil {
+		t.Fatal("unknown session should fail")
+	}
+	if err := s.SetSessionStatus(ctx, "s1", "bogus"); err == nil {
+		t.Fatal("CHECK constraint should reject unknown status")
+	}
+
+	code := 0
+	if err := s.RecordToolCall(ctx, ToolCall{ID: "t1", SessionID: "s1", Tool: "bash_exec", ArgsJSON: `{"command":"go test"}`, ExitCode: &code, Duration: 1500 * time.Millisecond},
+		&Approval{ID: "a1", Decision: "approved", Actor: "user", Scope: "once"}); err != nil {
+		t.Fatal(err)
+	}
+	var hash string
+	var dur int
+	s.DB().QueryRowContext(ctx, "SELECT args_hash, duration_ms FROM tool_calls WHERE id='t1'").Scan(&hash, &dur)
+	if len(hash) != 64 || dur != 1500 {
+		t.Fatalf("hash=%q dur=%d", hash, dur)
+	}
+
+	// Onay eklenemezse araç çağrısı da yazılmamalı (tek işlem).
+	err := s.RecordToolCall(ctx, ToolCall{ID: "t2", SessionID: "s1", Tool: "edit_file", ArgsJSON: "{}"},
+		&Approval{ID: "a2", Decision: "maybe", Actor: "user", Scope: "once"})
+	if err == nil {
+		t.Fatal("invalid approval decision should fail")
+	}
+	var n int
+	s.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM tool_calls WHERE id='t2'").Scan(&n)
+	if n != 0 {
+		t.Fatal("tool call written although its approval failed")
+	}
+
+	// Yabancı anahtar: olmayan oturuma kayıt yazılamaz.
+	if err := s.RecordToolCall(ctx, ToolCall{ID: "t3", SessionID: "ghost", Tool: "x", ArgsJSON: "{}"}, nil); err == nil {
+		t.Fatal("foreign key not enforced")
+	}
+
+	if err := s.RecordTokenUsage(ctx, TokenUsage{ID: "u1", SessionID: "s1", Model: "m", Provider: "ollama", PromptTokens: 10, CompletionTokens: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordCheckpoint(ctx, Checkpoint{ID: "c1", SessionID: "s1", GitRef: "refs/agentd/checkpoints/s1/1", Reason: "step 1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	ev := types.Envelope{ID: "e1", SessionID: "s1", TraceID: "s1", Version: 1, Timestamp: time.Now(), Kind: types.KindStateChanged,
+		Payload: types.StateChanged{From: types.StateIdle, To: types.StateThinking, Step: 1}}
+	for i := 0; i < 2; i++ { // idempotent
+		if err := s.RecordEvent(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var payload string
+	s.DB().QueryRowContext(ctx, "SELECT COUNT(*), payload_json FROM events").Scan(&n, &payload)
+	if n != 1 || !strings.Contains(payload, `"to":"THINKING"`) {
+		t.Fatalf("events n=%d payload=%s", n, payload)
+	}
+}
+
+func TestConcurrentWrites(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	s.CreateSession(ctx, Session{ID: "s", TraceID: "s", ModelProfile: "m", WorkspacePath: "/"})
+	var wg sync.WaitGroup
+	errs := make(chan error, 100)
+	for i := 0; i < 100; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs <- s.RecordTokenUsage(ctx, TokenUsage{ID: fmt.Sprintf("u%d", i), SessionID: "s", Model: "m", Provider: "p"})
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}

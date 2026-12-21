@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 
 ### DDL Çekirdek Tablo Şemaları
 
+> **Uygulama notu (Faz 2c):** Faz 2'de kullanılan tablolar (`sessions`, `events`, `tool_calls`, `approvals`, `token_usage`, `checkpoints`) ve indeksleri [`internal/store/migrations/001_core.sql`](../../internal/store/migrations/001_core.sql) ile kurulur. `decisions`, `dag_*` ve `artifacts` tabloları ilgili fazlarda (Faz 4/6) ayrı migration'larla eklenecektir. `sessions.status` 24 saat devam ettirilmeyen `PAUSED` oturumlar için `abandoned` değerini de kabul eder.
+
 ```sql
 -- Oturum Yönetimi Tablosu
 CREATE TABLE sessions (
@@ -45,7 +47,7 @@ CREATE TABLE sessions (
     trace_id TEXT NOT NULL,
     created_at TIMESTAMP NOT NULL,
     updated_at TIMESTAMP NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('active', 'paused', 'completed', 'failed')),
+    status TEXT NOT NULL CHECK (status IN ('active', 'paused', 'completed', 'failed', 'abandoned')),
     model_profile TEXT NOT NULL,
     workspace_path TEXT NOT NULL,
     parent_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,

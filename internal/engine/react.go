@@ -17,6 +17,7 @@ import (
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/redact"
 	"github.com/syhgorath/agatha/internal/security"
+	"github.com/syhgorath/agatha/internal/store"
 )
 
 // DefaultMaxSteps, bir oturumda izin verilen en fazla model çağrısıdır.
@@ -61,6 +62,26 @@ type Config struct {
 	Approver     security.Approver // nil: her onay isteği reddedilir
 	Redactor     *redact.Redactor  // nil: yalnızca yerleşik kurallar uygulanır
 	Audit        *audit.Logger     // nil: audit kaydı tutulmaz
+	Store        Recorder          // nil: SQLite kaydı tutulmaz
+	Checkpointer Checkpointer      // nil: checkpoint/rollback yok
+	Workspace    string            // oturum kaydı için
+	Provider     string            // token kaydı için (ör. "openai-compatible")
+}
+
+// Recorder, motorun kalıcı kayıt deposudur (store.Store bunu sağlar).
+type Recorder interface {
+	CreateSession(ctx context.Context, s store.Session) error
+	SetSessionStatus(ctx context.Context, id, status string) error
+	RecordToolCall(ctx context.Context, tc store.ToolCall, ap *store.Approval) error
+	RecordTokenUsage(ctx context.Context, u store.TokenUsage) error
+	RecordCheckpoint(ctx context.Context, c store.Checkpoint) error
+	RecordEvent(ctx context.Context, ev types.Envelope) error
+}
+
+// Checkpointer, değişikliklerden önce kurtarma noktası alır ve geri yükler (git.Checkpointer).
+type Checkpointer interface {
+	Create(ctx context.Context, reason string) (string, error)
+	Rollback(ctx context.Context, ref string) ([]string, error)
 }
 
 // Result, tamamlanan bir oturumun sonucudur.
@@ -138,13 +159,27 @@ func (e *Engine) Run(ctx context.Context, prompt string) (res *Result, err error
 	defs := e.tools.Definitions()
 
 	e.audit(audit.Record{Event: audit.EventSessionStart, Model: e.cfg.Model})
+	if e.cfg.Store != nil {
+		if err := e.cfg.Store.CreateSession(ctx, store.Session{ID: e.cfg.SessionID, TraceID: e.cfg.SessionID,
+			ModelProfile: e.cfg.Model, WorkspacePath: e.cfg.Workspace}); err != nil {
+			e.audit(audit.Record{Event: audit.EventDBWriteFailed, Error: err.Error()})
+			return res, e.fail(ctx, 0, fmt.Errorf("store: creating session: %w", err))
+		}
+	}
 	defer func() {
 		rec := audit.Record{Event: audit.EventSessionEnd, Step: res.Steps, Outcome: "ok",
 			PromptTokens: res.Usage.PromptTokens, CompletionTokens: res.Usage.CompletionTokens}
+		status := store.StatusCompleted
 		if err != nil {
 			rec.Outcome, rec.Error = "error", e.redact(err.Error())
+			status = store.StatusFailed
 		}
 		e.audit(rec)
+		if e.cfg.Store != nil {
+			if serr := e.cfg.Store.SetSessionStatus(context.WithoutCancel(ctx), e.cfg.SessionID, status); serr != nil {
+				e.audit(audit.Record{Event: audit.EventDBWriteFailed, Error: serr.Error()})
+			}
+		}
 	}()
 
 	for step := 1; step <= e.cfg.MaxSteps; step++ {
@@ -246,7 +281,9 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 
 	// 3. Sırayla yürütme.
 	e.setState(ctx, types.StateExecuting, step)
+	ref := e.checkpoint(ctx, step, states)
 	broken = false
+	changed := false // bu adımda başarıyla çalışmış bir değişiklik var
 	for _, cs := range states {
 		if cs.mutating && broken && cs.output == "" {
 			cs.output, cs.outcome = msgCancelled, "cancelled"
@@ -260,8 +297,17 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 					out += "\n"
 				}
 				out, cs.outcome = out+"ERROR: "+err.Error(), "error"
+				// Bir dosya yazımı başarısız olursa aynı adımdaki önceki
+				// değişiklikler de geri alınır (batch atomikliği).
+				if cs.assess.Transactional && changed {
+					out += e.rollback(ctx, step, ref, "a file write in this step failed")
+					changed = false
+				}
 			} else {
 				cs.outcome = "ok"
+				if cs.mutating {
+					changed = true
+				}
 			}
 			cs.output = cs.note + out
 		}
@@ -276,11 +322,12 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 			ToolCallID: cs.call.ID,
 		})
 
+		duration := time.Since(start)
 		rec := audit.Record{
 			Event: audit.EventToolCall, Step: step, Tool: cs.call.Function.Name, CallID: cs.call.ID,
 			Args: e.redact(cs.call.Function.Arguments), Decision: cs.assess.Decision.String(),
 			Verdict: cs.verdict, Outcome: cs.outcome, Redactions: n,
-			DurationMS: time.Since(start).Milliseconds(),
+			DurationMS: duration.Milliseconds(),
 		}
 		if cs.outcome != "ok" {
 			rec.Error = lastErrorLine(output)
@@ -289,8 +336,98 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 			rec.Detail = "original: " + e.redact(cs.original)
 		}
 		e.audit(rec)
+
+		// 2 fazlı tutarlılık: değişiklik diske yazıldıktan sonra kaydedilir;
+		// kayıt başarısız olursa bu adımdaki değişiklikler geri alınır ve oturum durur.
+		if err := e.recordToolCall(ctx, cs, rec, duration); err != nil {
+			e.audit(audit.Record{Event: audit.EventDBWriteFailed, Step: step, Tool: cs.call.Function.Name,
+				CallID: cs.call.ID, Error: err.Error()})
+			note := ""
+			if changed {
+				note = e.rollback(ctx, step, ref, "the change could not be recorded")
+			}
+			return fmt.Errorf("store: recording %s failed: %w%s", cs.call.Function.Name, err, note)
+		}
 	}
 	return nil
+}
+
+// checkpoint, adımda çalışacak bir değişiklik varsa çalışmadan önce kurtarma
+// noktası alır ve referansını döner ("" = checkpoint yok).
+func (e *Engine) checkpoint(ctx context.Context, step int, states []*callState) string {
+	if e.cfg.Checkpointer == nil {
+		return ""
+	}
+	needed := false
+	for _, cs := range states {
+		if cs.mutating && cs.output == "" {
+			needed = true
+		}
+	}
+	if !needed {
+		return ""
+	}
+	reason := fmt.Sprintf("step %d", step)
+	ref, err := e.cfg.Checkpointer.Create(ctx, reason)
+	if err != nil {
+		e.audit(audit.Record{Event: audit.EventCheckpoint, Step: step, Outcome: "error", Error: err.Error()})
+		return ""
+	}
+	e.audit(audit.Record{Event: audit.EventCheckpoint, Step: step, Outcome: "ok", Detail: ref})
+	if e.cfg.Store != nil {
+		if err := e.cfg.Store.RecordCheckpoint(ctx, store.Checkpoint{ID: newID(), SessionID: e.cfg.SessionID, GitRef: ref, Reason: reason}); err != nil {
+			e.audit(audit.Record{Event: audit.EventDBWriteFailed, Step: step, Error: err.Error(), Detail: ref})
+		}
+	}
+	return ref
+}
+
+// rollback, adımın checkpoint'ine döner ve modele eklenecek notu döner.
+func (e *Engine) rollback(ctx context.Context, step int, ref, why string) string {
+	if ref == "" {
+		e.audit(audit.Record{Event: audit.EventRollback, Step: step, Outcome: "error", Error: "no checkpoint", Detail: why})
+		return "\nWARNING: " + why + ", but earlier changes in this step could not be rolled back (no checkpoint is available)."
+	}
+	paths, err := e.cfg.Checkpointer.Rollback(context.WithoutCancel(ctx), ref)
+	if err != nil {
+		e.audit(audit.Record{Event: audit.EventRollback, Step: step, Outcome: "error", Error: err.Error(), Detail: ref})
+		return "\nWARNING: " + why + "; rolling back earlier changes in this step failed: " + err.Error()
+	}
+	e.audit(audit.Record{Event: audit.EventRollback, Step: step, Outcome: "ok", Detail: ref + " " + strings.Join(paths, ",")})
+	return fmt.Sprintf("\nROLLED BACK: %s, so the workspace was restored to its state before this step (reverted: %s).",
+		why, strings.Join(paths, ", "))
+}
+
+// recordToolCall, araç çağrısını ve onay kararını depoya yazar.
+func (e *Engine) recordToolCall(ctx context.Context, cs *callState, rec audit.Record, d time.Duration) error {
+	if e.cfg.Store == nil {
+		return nil
+	}
+	tc := store.ToolCall{ID: newID(), SessionID: e.cfg.SessionID, Tool: rec.Tool, ArgsJSON: rec.Args,
+		Duration: d, ApprovalDecision: cs.verdict}
+	if tc.ApprovalDecision == "" {
+		tc.ApprovalDecision = cs.outcome
+	}
+	var ap *store.Approval
+	switch cs.verdict {
+	case "approve":
+		ap = &store.Approval{Decision: "approved", Actor: "user", Scope: "once"}
+	case "session_allow":
+		ap = &store.Approval{Decision: "approved", Actor: "user", Scope: "session"}
+	case "user_edited":
+		ap = &store.Approval{Decision: "approved", Actor: "user", Scope: "edited"}
+	case "session":
+		ap = &store.Approval{Decision: "approved", Actor: "session", Scope: "session"}
+	case "deny":
+		ap = &store.Approval{Decision: "rejected", Actor: "user", Scope: "once"}
+	case "repeat":
+		ap = &store.Approval{Decision: "rejected", Actor: "policy", Scope: "once"}
+	}
+	if ap != nil {
+		ap.ID = newID()
+		tc.ApprovedBy = ap.Actor
+	}
+	return e.cfg.Store.RecordToolCall(ctx, tc, ap)
 }
 
 func (e *Engine) askApproval(ctx context.Context, step int, pending []*callState) error {
@@ -391,6 +528,15 @@ func (e *Engine) auditLLM(step int, c *llm.Completion, d time.Duration) {
 	rec := audit.Record{Event: audit.EventLLMCall, Step: step, Model: e.cfg.Model,
 		DurationMS: d.Milliseconds(), TokenCountSource: "provider",
 		PromptTokens: c.Usage.PromptTokens, CompletionTokens: c.Usage.CompletionTokens}
+	defer func() {
+		if e.cfg.Store == nil {
+			return
+		}
+		if err := e.cfg.Store.RecordTokenUsage(context.Background(), store.TokenUsage{ID: newID(), SessionID: e.cfg.SessionID,
+			Model: e.cfg.Model, Provider: e.cfg.Provider, PromptTokens: rec.PromptTokens, CompletionTokens: rec.CompletionTokens}); err != nil {
+			e.audit(audit.Record{Event: audit.EventDBWriteFailed, Step: step, Error: err.Error()})
+		}
+	}()
 	if c.Usage.TotalTokens == 0 && c.Usage.PromptTokens == 0 {
 		// Sağlayıcı usage döndürmedi: chars/4 tahmini (docs/architecture/02 §7).
 		chars := 0
@@ -429,11 +575,7 @@ func (e *Engine) setState(ctx context.Context, to types.State, step int) {
 }
 
 func (e *Engine) publish(ctx context.Context, kind types.Kind, payload any) {
-	if e.bus == nil {
-		return
-	}
-	// Yayın best-effort'tur: tüketici hatası yürütmeyi durdurmaz.
-	_ = e.bus.Publish(ctx, types.Envelope{
+	ev := types.Envelope{
 		ID:        newID(),
 		SessionID: e.cfg.SessionID,
 		TraceID:   e.cfg.SessionID,
@@ -441,7 +583,20 @@ func (e *Engine) publish(ctx context.Context, kind types.Kind, payload any) {
 		Timestamp: time.Now().UTC(),
 		Kind:      kind,
 		Payload:   payload,
-	})
+	}
+	// Önce kalıcı kayıt, sonra yayın (docs/architecture/03 §4). Kayıt
+	// başarısızsa olay yayınlanmaz; oturum yine de devam eder.
+	if e.cfg.Store != nil {
+		if err := e.cfg.Store.RecordEvent(context.WithoutCancel(ctx), ev); err != nil {
+			e.audit(audit.Record{Event: audit.EventDBWriteFailed, Error: err.Error(), Detail: string(kind)})
+			return
+		}
+	}
+	if e.bus == nil {
+		return
+	}
+	// Yayın best-effort'tur: tüketici hatası yürütmeyi durdurmaz.
+	_ = e.bus.Publish(ctx, ev)
 }
 
 func callKey(c llm.ToolCall) string {
