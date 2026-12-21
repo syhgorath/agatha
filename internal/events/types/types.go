@@ -1,0 +1,56 @@
+// Package types, katmanlar arası olay veri yolunun saf veri tiplerini içerir.
+// Hiçbir iç pakete bağımlı değildir; böylece engine, tui, api gibi paketler
+// döngüsel import oluşturmadan aynı tipleri paylaşabilir.
+package types
+
+import "time"
+
+// Kind, olayın türüdür.
+type Kind string
+
+const (
+	KindStateChanged      Kind = "StateChanged"
+	KindToolCallRequested Kind = "ToolCallRequested"
+	KindApprovalRequested Kind = "ApprovalRequested"
+	KindOutputChunkRef    Kind = "OutputChunkRef"
+	KindContextCompacted  Kind = "ContextCompacted"
+	KindNodeStatusChanged Kind = "NodeStatusChanged"
+)
+
+// Envelope, veri yolunda taşınan versiyonlu olay zarfıdır.
+type Envelope struct {
+	ID        string    `json:"id"`
+	SessionID string    `json:"session_id"`
+	TraceID   string    `json:"trace_id"`
+	Version   int       `json:"version"`
+	Timestamp time.Time `json:"timestamp"`
+	Kind      Kind      `json:"kind"`
+	Payload   any       `json:"payload"`
+}
+
+// State, bir ajan oturumunun durum makinesindeki konumudur.
+type State string
+
+const (
+	StateIdle            State = "IDLE"
+	StateThinking        State = "THINKING"
+	StateExecuting       State = "EXECUTING"
+	StateWaitingApproval State = "WAITING_APPROVAL"
+	StateCompleted       State = "COMPLETED"
+	StateError           State = "ERROR"
+)
+
+// StateChanged (v1): oturum durum değişikliği.
+type StateChanged struct {
+	From State `json:"from"`
+	To   State `json:"to"`
+	Step int   `json:"step"`
+}
+
+// ToolCallRequested (v1): modelin istediği araç çağrısı, çalıştırılmadan önce.
+type ToolCallRequested struct {
+	CallID    string `json:"call_id"`
+	Tool      string `json:"tool"`
+	Arguments string `json:"arguments"`
+	Step      int    `json:"step"`
+}
