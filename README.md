@@ -2,7 +2,28 @@
 
 Go ile yazılan, tek ikili dosya (single binary) olarak dağıtılan, yerel ve bulut modelleri birlikte kullanabilen otonom kodlama ajanı ve orkestrasyon platformu.
 
-> **Durum: tasarım aşaması.** Bu depoda henüz uygulama kodu yok; yalnızca mimari, güvenlik, veri şeması ve faz bazlı uygulama belgeleri bulunuyor. Belgelerdeki Go kod iskeletleri, uygulamaya geçildiğinde başlangıç noktası olarak kullanılacak.
+> **Durum: Faz 1.** Salt okunur ReAct ajanı çalışıyor: çalışma dizinine hapsedilmiş `read_file` ve `list_dir` araçlarıyla soruları yanıtlar. Komut çalıştırma, dosya düzenleme ve onay akışı Faz 2'de gelecek.
+
+## Hızlı başlangıç
+
+Go 1.24+ ve OpenAI uyumlu bir uç nokta gerekir (varsayılan: yerel [Ollama](https://ollama.com), `qwen2.5-coder:7b`).
+
+```bash
+go build -o bin/agentd ./cmd/agentd
+./bin/agentd --workspace /path/to/project "Bu repo ne yapıyor?"
+```
+
+Başka bir model veya OpenAI uyumlu bulut uç noktası için:
+
+```bash
+AGENTD_OLLAMA_URL=https://api.openai.com/v1 OPENAI_API_KEY=... ./bin/agentd --model gpt-4o "Ana giriş noktası nerede?"
+```
+
+Tüm bayraklar için `./bin/agentd -h`. Testler, gerçek model yerine `httptest` ile senaryo yazılmış sahte bir model kullanır:
+
+```bash
+go test ./...
+```
 
 ## Ne yapacak?
 

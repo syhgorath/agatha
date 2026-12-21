@@ -123,7 +123,7 @@ import (
 	"fmt"
 	"time"
 
-	"agatha/internal/git"
+	"github.com/syhgorath/agatha/internal/git"
 )
 
 type PermissionProfile string

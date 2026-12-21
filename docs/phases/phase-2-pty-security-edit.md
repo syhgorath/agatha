@@ -423,7 +423,7 @@ import (
 	"sync"
 	"time"
 
-	"agatha/internal/pty"
+	"github.com/syhgorath/agatha/internal/pty"
 )
 
 type Request struct {

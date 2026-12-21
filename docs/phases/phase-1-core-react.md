@@ -15,7 +15,7 @@ Proje modülü başlatmak ve standart klasör hiyerarşisini oluşturmak için a
 
 ```bash
 mkdir -p agatha && cd agatha
-go mod init agatha
+go mod init github.com/syhgorath/agatha
 
 mkdir -p cmd/agentd
 mkdir -p internal/llm
@@ -34,6 +34,8 @@ mkdir -p internal/engine
 | `internal/engine/react.go` | ReAct döngüsünün durum makinesi (`IDLE`, `THINKING`, `EXECUTING`) ve yürütme motoru. |
 
 ## 3. Tam Çalışan Go Kod İskeleti
+
+> **Uygulama notu:** Faz 1 depoda uygulanmıştır ([`cmd/agentd`](../../cmd/agentd), [`internal/`](../../internal)); güncel ve test edilmiş kaynak oradadır. Aşağıdaki iskelet tasarımı anlatır, koddan şu noktalarda ayrılır: motor somut istemci yerine `llm.Provider` arayüzüne bağlıdır; araçlar `Execute(ctx, args)` imzasıyla bağlam alır; motor sistem prompt'u kullanır, araç çıktılarını `<untrusted_tool_output>` zarfına koyar ve durum değişikliklerini `internal/events` veri yoluna yayınlar; `read_file` büyük dosyaları 2.000 satırla sınırlar ve ikili dosyaları göstermez.
 
 ### 3.1. `internal/llm/client.go`
 
@@ -165,8 +167,8 @@ package tools
 import (
 	"fmt"
 
-	"agatha/internal/llm"
-	"agatha/internal/tools/fs"
+	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/tools/fs"
 )
 
 type Tool interface {
@@ -209,35 +211,83 @@ func (r *Registry) Execute(name, argsJSON string) (string, error) {
 
 ### 3.2.1. `internal/tools/fs/jail.go` — Workspace Root Jail
 
-Faz 1 çıkış kapısının parçası olan path traversal koruması. Göreli yollar workspace root'a göre çözülür; sembolik linkler `filepath.EvalSymlinks` ile açılır ve sonuç `filepath.Rel` ile root dışına çıkıyorsa istek reddedilir. Mutlak yollar yalnızca çözümlendikten sonra root içinde kalıyorsa kabul edilir.
+Faz 1 çıkış kapısının parçası olan path traversal koruması. Göreli yollar workspace root'a göre çözülür. Kontrol iki aşamalıdır: önce yol metinsel olarak root dışındaysa dosya sistemine hiç bakılmadan reddedilir; aksi halde root dışındaki var olmayan bir yol için dönen "bulunamadı" hatası, root dışındaki dosyaların varlığını modele sızdırırdı. Ardından sembolik linkler `filepath.EvalSymlinks` ile açılır ve gerçek yol yeniden denetlenir. Hata mesajları makinenin mutlak yollarını değil, yalnızca istenen yolu içerir.
 
 ```go
+// Package fs, workspace root'a hapsedilmiş dosya sistemi araçlarını içerir
+// (read_file, list_dir). PTY'ye bağımlı değildir.
 package fs
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
 
-// ResolveInRoot, p yolunu workspaceRoot içine hapseder ve gerçek (symlink'i açılmış) yolu döner.
+var (
+	// ErrOutsideRoot, yol workspace root dışına çıktığında döner.
+	ErrOutsideRoot = errors.New("PERMISSION_DENIED: path escapes workspace root")
+	// ErrNotFound, yol workspace içinde ama mevcut değilse döner.
+	ErrNotFound = errors.New("NOT_FOUND: no such file or directory")
+)
+
+// ResolveInRoot, p yolunu workspaceRoot içine hapseder ve sembolik linkleri
+// açılmış gerçek yolu döner (Workspace Root Jail).
+//
+// Göreli yollar root'a göre çözülür. Mutlak yollar ve sembolik linkler ancak
+// çözümlendikten sonra root içinde kalıyorsa kabul edilir. Kontrol iki
+// aşamalıdır: önce yol metinsel olarak root dışındaysa dosya sistemine hiç
+// bakılmadan reddedilir (root dışındaki dosyaların varlığı sızmasın diye),
+// ardından sembolik linkler açılıp gerçek yol yeniden denetlenir. Hata
+// mesajları makinenin mutlak yollarını içermez, yalnızca istenen yolu içerir.
 func ResolveInRoot(workspaceRoot, p string) (string, error) {
-	realRoot, err := filepath.EvalSymlinks(workspaceRoot)
+	absRoot, err := filepath.Abs(workspaceRoot)
 	if err != nil {
-		return "", fmt.Errorf("workspace root çözümlenemedi: %w", err)
+		return "", fmt.Errorf("resolve workspace root: %w", err)
 	}
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return "", fmt.Errorf("resolve workspace root: %w", err)
+	}
+
+	requested := p
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(realRoot, p)
 	}
+	p = filepath.Clean(p)
+	if !within(realRoot, p) && !within(absRoot, p) {
+		return "", fmt.Errorf("%w: %s", ErrOutsideRoot, requested)
+	}
+
 	real, err := filepath.EvalSymlinks(p)
 	if err != nil {
-		return "", err
+		return "", pathError(requested, err)
 	}
-	rel, err := filepath.Rel(realRoot, real)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("PERMISSION_DENIED: yol workspace root dışına çıkıyor: %s", p)
+	if !within(realRoot, real) {
+		return "", fmt.Errorf("%w: %s", ErrOutsideRoot, requested)
 	}
 	return real, nil
+}
+
+// within, path'in root'un kendisi ya da altında olup olmadığını söyler.
+func within(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// pathError, dosya sistemi hatasını makinenin mutlak yolunu içermeyecek
+// şekilde yeniden yazar; modele yalnızca istenen yol gösterilir.
+func pathError(requested string, err error) error {
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: %s", ErrNotFound, requested)
+	}
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return fmt.Errorf("%s %s: %w", pe.Op, requested, pe.Err)
+	}
+	return err
 }
 ```
 
@@ -255,7 +305,7 @@ import (
 	"os"
 	"strings"
 
-	"agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/llm"
 )
 
 // ReadFile Tool Implementation
@@ -399,8 +449,8 @@ import (
 	"fmt"
 	"log"
 
-	"agatha/internal/llm"
-	"agatha/internal/tools"
+	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/tools"
 )
 
 type State string
@@ -482,20 +532,20 @@ import (
 	"log"
 	"os"
 
-	"agatha/internal/engine"
-	"agatha/internal/llm"
-	"agatha/internal/tools"
+	"github.com/syhgorath/agatha/internal/engine"
+	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/tools"
 )
 
 func main() {
-	baseURL := os.Getenv("OLLAMA_BASE_URL")
+	baseURL := os.Getenv("AGENTD_OLLAMA_URL")
 	if baseURL == "" {
 		baseURL = "http://localhost:11434/v1"
 	}
 
-	modelName := os.Getenv("MODEL_NAME")
+	modelName := os.Getenv("AGENTD_OLLAMA_MODEL")
 	if modelName == "" {
-		modelName = "llama3.2"
+		modelName = "qwen2.5-coder:7b"
 	}
 
 	apiKey := os.Getenv("OPENAI_API_KEY")
@@ -530,15 +580,18 @@ func main() {
 
 ### Çıktı ve Test Çalıştırma
 
-Ajanı test etmek için aşağıdaki komutları kullanabilirsiniz:
+```bash
+# Testler (httptest sahte model ile E01 dahil)
+go test ./...
 
-```
-# Yerel Ollama varsayılan ayarları ile çalıştırma
-go run cmd/agentd/main.go
+# Yerel Ollama varsayılan ayarları ile çalıştırma (qwen2.5-coder:7b)
+go run ./cmd/agentd "Bu repo ne yapıyor?"
 
-# Özel model veya uzak sunucu yapılandırması ile çalıştırma
-OLLAMA_BASE_URL="http://localhost:11434/v1" MODEL_NAME="qwen2.5" go run cmd/agentd/main.go "internal/engine dizininde hangi dosyalar var?"
+# Özel model, uç nokta ve çalışma dizini
+AGENTD_OLLAMA_URL="http://localhost:11434/v1" go run ./cmd/agentd --model qwen2.5 --workspace ../baska-proje "internal dizininde hangi dosyalar var?"
 ```
+
+Ortam değişkenleri ve bayraklar [Yapılandırma Şeması §3](../specs/configuration-schema.md) ile aynıdır (`AGENTD_OLLAMA_URL` / `--ollama-url`, `AGENTD_OLLAMA_MODEL` / `--model`, `AGENTD_LOG_LEVEL` / `--log-level`).
 
 ## 4. Faz 2'ye Geçiş Kontrol Listesi
 
