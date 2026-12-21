@@ -163,3 +163,18 @@ func TestShellQuote(t *testing.T) {
 		t.Fatalf("got %s", got)
 	}
 }
+
+// Regresyon: kabuğa LC_ALL=C.UTF-8 dayatılıyordu. Bu yerel ayar her sistemde
+// yoktur; olmadığında programlar her çıktıya uyarı ekler. Kabuk, kullanıcının
+// yerel ayarını olduğu gibi almalı.
+func TestLocaleIsNotForced(t *testing.T) {
+	s, err := Start(Options{Env: []string{"PATH=" + os.Getenv("PATH"), "LANG=tr_TR.UTF-8"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	res := run(t, s, `echo "all=${LC_ALL-unset} lang=$LANG"`, t.TempDir(), 5*time.Second)
+	if res.Output != "all=unset lang=tr_TR.UTF-8\n" {
+		t.Fatalf("locale overridden: %q", res.Output)
+	}
+}
