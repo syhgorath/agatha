@@ -1,0 +1,98 @@
+# Güvenlik Politikası ve Araç Sözleşmeleri (Tool Contracts)
+
+Bu doküman, ajanların işletim sistemi üzerinde güvenli biçimde çalışması için uygulanacak izin kurallarını ve araç giriş/çıkış şemalarını tanımlar.
+
+### 1. Komut İzin Politikası (Permission Engine)
+
+Ajan tarafından üretilen her `bash_exec` çağrısı çalıştırılmadan önce ayrıştırılır (AST / token analizi) ve aşağıdaki 3 katmandan birine atanır:
+
+#### A. Otomatik İzinli (Allowlist — Onay Gerektirmez)
+
+Salt okunur ve sistem durumunu değiştirmeyen komutlar:
+
+- Dosya inceleme: `ls`, `cat`, `head`, `tail`, `find`, `grep`, `rg`, `wc`, `file`, `stat`
+- Git okuma: `git status`, `git log`, `git diff`, `git branch`, `git show`
+- Sistem bilgisi: `pwd`, `whoami`, `uname`, `df`, `free`, `ps`
+#### B. Kullanıcı Onayı Gerektiren (Ask — `WAITING_APPROVAL`)
+
+Dosya sistemini, bağımlılıkları veya uzak depoları değiştiren işlemler:
+
+- Dosya/dizin işlemleri: `mkdir`, `cp`, `mv`, `touch`, `chmod`, tekil dosya `rm`
+- Git yazma işlemleri: `git add`, `git commit`, `git push`, `git checkout`, `git worktree`
+- Paket ve derleme yöneticileri: `go build`, `go test`, `npm install`, `pip install`, `docker compose`
+- Ağ istekleri: `curl`, `wget`, `ssh`
+#### C. Kesin Engelli (Denylist — Otomatik Reddedilir)
+
+Geri döndürülemez hasar veya veri sızıntısı riski taşıyan kalıplar:
+
+- Yıkıcı silme: `rm -rf /`, `rm -rf ~`, `rm -rf *`, `mkfs`, `dd if=`
+- Hassas dosya okuma/sızdırma: `.env`, `~/.ssh/id_*`, `/etc/shadow` içeriklerini dış ağa gönderen komutlar
+- Yetki yükseltme: İzin verilmemiş `sudo`, `su`, `chown root`
+### 2. Temel Araç Sözleşmeleri (JSON Schema Özeti)
+
+#### `bash_exec`
+
+- **Girdi:**
+  - `command` (string, zorunlu): Çalıştırılacak shell komutu.
+  - `timeout_sec` (integer, varsayılan: `30`, maksimum: `300`): Komut zaman aşımı.
+  - `workdir` (string, opsiyonel): Hedef çalışma dizini.
+- **Çıktı:** `exit_code`, `stdout` (kırpılmış), `stderr`, `truncated` (boolean), `full_log_path` (kırpıldıysa tam kayıt yolu).
+#### `read_file`
+
+- **Girdi:**
+  - `path` (string, zorunlu): Göreli veya mutlak dosya yolu.
+  - `start_line` (integer, opsiyonel): Başlangıç satırı (1-tabanlı).
+  - `end_line` (integer, opsiyonel): Bitiş satırı.
+- **Çıktı:** Satır numaraları eklenmiş metin içeriği ve toplam satır sayısı.
+#### `edit_file`
+
+- **Girdi:**
+  - `path` (string, zorunlu): Düzenlenecek dosya yolu.
+  - `old_text` (string, zorunlu): Dosyada birebir eşleşmesi gereken mevcut kod bloğu.
+  - `new_text` (string, zorunlu): Yerine yazılacak yeni kod bloğu.
+- **Kural:** `old_text` dosyada tam olarak 1 kez geçmiyorsa işlem reddedilir ve ajana bağlam satırlarını genişletmesi bildirilir.
+### 3. Alt Ajan (Sub-Agent) Görev Sözleşmesi
+
+Ana ajan (`orchestrator`) karmaşık veya çok adımlı bir alt görev başlattığında alt ajana şu kısıtlarla izole bir oturum açar:
+
+- **Maksimum Adım (Max Turns):** 15 döngü.
+- **Yetki Profili:** Yalnızca `read-only` (araştırma/analiz alt ajanı) veya `workspace-write` (kodlama alt ajanı).
+- **Dönüş Formatı:** Alt ajan tüm ara loglarını kendi bağlamında bırakır; ana ajana yalnızca `status` (`success`/`failed`), `summary` (en fazla 5 madde) ve `modified_files` listesini döner.
+### 4. Hassas Veri Redaksiyonu (Outgoing Context Redaction)
+
+Komut denylist'ine ek olarak, `read_file` veya `bash_exec` çıktıları LLM'e gönderilmeden önce çalışan çift yönlü regex/entropi redaksiyon filtresi uygulanır:
+
+- Hassas veri kalıpları (`.env` değişkenleri, API anahtarları, Bearer token'lar, `~/.ssh/id_*` özel anahtar blokları) tespit edilerek `[REDACTED_SECRET]` etiketi ile maskelenir.
+- Çok satırlı gizli anahtar bloklarını (`-----BEGIN ... PRIVATE KEY-----`) yakalamak için satır-bazlı scanner yerine minimum 4KB kayan blok tamponu (sliding block buffer) ve DOTALL regex kullanılır; `-----BEGIN` tetikleyicisi görüldüğünde blok moduna geçilerek tüm anahtar bloğu tek parça maskelenir.
+### 5. Prompt Injection Savunması ve Veri/Talimat Ayrımı
+
+Repo dosyaları, web çıktıları, MCP araç yanıtları ve terminal logları "güvenilmez veri (untrusted data)" kabul edilir.
+
+- Tüm harici veriler LLM bağlamına `<untrusted_tool_output tool="..." source="...">...</untrusted_tool_output>` zarfı içinde sunulur.
+- Sistem prompt'unda bu blokların içindeki hiçbir metnin sistem talimatı olarak yorumlanmayacağı kuralı kilitlenir.
+### 6. Workspace Root Jail (Path Traversal Koruması) ve Mutating Rollback
+
+Dosya erişimi ve geri alma mekanizmaları için aşağıdaki güvenlik standartları uygulanır:
+
+- `read_file` ve `edit_file` araçları `filepath.EvalSymlinks` ve `filepath.Rel` ile proje çalışma dizini (workspace root) içine hapsedilir; dışarı çıkan sembolik linkler ve mutlak yollar reddedilir.
+- Çoklu dosya değişikliklerinden önce otomatik `git stash` / hafif checkpoint alınarak geri alma (rollback) olanağı sağlanır.
+- **İki-Fazlı Tutarlılık (2-Phase Consistency) Kuralı:** `edit_file` ve mutating araçlarda önce checkpoint alınır ve dosya diske atomik yazılır, ardından SQLite `tool_calls` kaydı işlenir. DB yazımı başarısız olursa dosya değişikliği otomatik checkpoint rollback ile geri alınır ve JSON audit log dosyasına `db_write_failed` olayı yazılır.
+- Çoklu dosya (batch) düzenlemelerinde atomiklik; dosya başına `.tmp + rename` ve batch başında alınan izole git checkpoint (`refs/agentd/checkpoints/<session_id>/<ts>`) kombinasyonuyla sağlanır — herhangi bir dosya yazımı veya DB kaydı başarısız olursa tüm batch checkpoint'e geri alınır (rollback).
+- **Checkpoint Retention Kuralı:** Oturum `COMPLETED` veya `ABANDONED` durumuna geçtiğinde ya da 7 günü aşan eski checkpoint referansları (`refs/agentd/checkpoints/...`) otomatik prune edilerek disk şişmesi önlenir.
+### 7. Denetim Kaydı (Audit Log) ve Hata Taksonomisi
+
+Sistem içi izleme ve hata yönetimi aşağıdaki esaslara göre yürütülür:
+
+- **Audit Log:** Her araç çağrısı, onay kararı (Approve/Deny/Edit/Session-Allow), harcanan token ve model bilgisi zaman damgalı yapılandırılmış JSON audit log (`internal/audit`) ve SQLite tablosuna kaydedilir.
+- **Hata Taksonomisi:** Modele dönen hatalar `RETRYABLE`, `FATAL`, `PERMISSION_DENIED`, `INVALID_ARGS` (JSON repair loop için) şeklinde sınıflandırılır.
+- **Token Sayım Otoritesi Kuralı:** LLM sağlayıcısı `usage` nesnesi döndürüyorsa o değer, döndürmüyorsa `chars/4` tahmini kullanılır; audit kaydına `token_count_source` (`provider` | `estimate`) alanı eklenir ve bütçe aşımı kesintilerinde `provider` değeri otorite kabul edilir. Ayrıca mutating araçlarda retry güvenliği için `idempotency_key` parametresi kullanılır.
+- **Token Bütçe Güvenli Taraf Kuralı:** Sağlayıcı `usage` döndürdüğünde yerel `chars/4` tahmini ile fark %5'i aşarsa audit loga `token_usage_drift` uyarısı düşülür; bütçe zorlaması (enforcement) güvenli taraf olarak `max(provider_tokens, estimated_tokens)` üzerinden uygulanır.
+- **Alt Ajan Dinamik Bütçe Rezervasyonu:** Alt ajan token bütçesi (`min(30000, parent_remaining_tokens * 0.30)`) alt ajan başlatıldığı anda anlık görüntü (snapshot) olarak hesaplanır ve alt ajan çalışırken ana ajanın tüketiminden etkilenmeden deterministik sabit kalır.
+### 8. Test Piramidi ve Eval Harness Stratejisi
+
+Sistemin doğrulanması ve regresyon takibi için aşağıdaki test katmanları kurgulanmıştır:
+
+- `httptest` tabanlı sahte LLM sunucusu (scripted fake model) ile ReAct döngüsü testleri.
+- İzin motoru için tablo-tabanlı (table-driven) Go birim testleri.
+- PTY golden-file çıktı testleri.
+- Regresyon ölçümü ve sistem başarısı takibi için Eval Harness yaklaşımı.

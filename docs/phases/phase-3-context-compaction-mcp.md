@@ -1,0 +1,355 @@
+# Faz 3 — Bağlam Yönetimi, Otomatik Sıkıştırma ve MCP Entegrasyonu
+
+Bu teknik doküman, otonom kodlama ajanının üçüncü geliştirme fazına ait mimari bileşenleri, veri akışını ve üretime hazır Go kod kodlama iskeletlerini içermektedir.
+
+## 1. Amaç ve Kapsam
+
+Uzun süreli (long-running) otonom ajan oturumlarında karşılaşılan en kritik zorluk, büyük dil modellerinin (LLM) sınırlandırılmış bağlam penceresi (context window) kapasitesinin dolması ve taşmasıdır. Bu fazın temel amaçları:
+
+- **Bağlam Taşmasını Önleme:** Terminal çıktıları ve araç yanıtları gibi yüksek hacimli verileri akıllı şekilde kırparak ham log dosyalarına yönlendirmek.
+- **Dinamik Bağlam Sıkıştırma:** Belirlenen token eşiklerinde geçmiş mesajları LLM tabanlı özetleme ile küçülterek bağlamı efektif kullanmak.
+- **Kalıcı Hafıza Yapılandırması:** Oturumlar arası deneyim ve proje kurallarının `AGENT.md` ve SQLite veritabanı üzerinde taşınmasını sağlamak.
+- **Harici Araç Ekosistemi (MCP):** Model Context Protocol (MCP) standardı üzerinden dış araçları stdio JSON-RPC 2.0 ile ajanın yetenek kümesine dinamik olarak dahil etmek.
+## 2. Mimari Bileşenler
+
+### Bileşen Özeti
+
+| Bileşen Adı | Dosya Yolu | Temel İşlev |
+| --- | --- | --- |
+| **Akıllı Çıktı Kırpma** | `internal/memory/truncator.go` | 200 satır / 8KB aşan çıktıları disk loguna yazıp ilk 30 ve son 30 satırı dönme. |
+| **Otomatik Sıkıştırma** | `internal/memory/compactor.go` | %75 token limitinde mesajları `Sistem + Özet + Son 4 Mesaj` formatına getirme. |
+| **Kalıcı Proje Hafızası** | `AGENT.md` + SQLite | Proje kuralları ve dinamik bilgi birikimini oturumlar arasında koruma. |
+| **MCP İstemci Yöneticisi** | `internal/mcp/client.go` | Stdio JSON-RPC 2.0 protokolü ile harici araçları kaydetme ve çalıştırma. |
+
+### Akıllı Çıktı Kırpma (`internal/memory/truncator.go`)
+
+Terminal komut çıktıları veya dosya okuma işlemleri 200 satırı ya da 8KB boyutu aştığında, ham içerik `/tmp/agent-logs/<session_id>/<call_id>.log` dizinine yazılır. LLM'e sadece bağlamı korumak adına ilk 30 ve son 30 satır gönderilir; orta kısım kırpılır ve diskteki tam log dosyasının yolu referans olarak eklenir.
+
+### Otomatik Bağlam Sıkıştırma (`internal/memory/compactor.go`)
+
+Token tüketim tahmini (karakter sayısı / 4) + güvenlik marjı formülü ile anlık izlenir. Toplam token miktarı, kullanılan modelin maksimum bağlam penceresinin %75'ine ulaştığında otomatik özetleme döngüsü tetiklenir. Eski konuşma geçmişi LLM kullanılarak tek bir özet metnine dönüştürülür. Yeni bağlam: **Sistem Mesajı + Geçmiş Özet + Son 4 Mesaj** yapısına indirgenir.
+
+### Kalıcı Proje Hafızası (`AGENT.md` + SQLite)
+
+- `AGENT.md`**:** Projeye özel stil rehberleri, mimari kararlar ve direktiflerin saklandığı statik/dinamik Markdown dosyası.
+- **SQLite Deposu:** Oturumlar boyunca ajanın öğrendiği hata çözümleri, bağımlılık haritaları ve dinamik çalışma zamanı notlarının saklandığı ilişkisel veritabanı.
+### MCP İstemci Yöneticisi (`internal/mcp/client.go`)
+
+Model Context Protocol (MCP) standartlarına uygun olarak harici MCP sunucu süreçleri `stdio` üzerinden başlatılır. `initialize`, `tools/list` ve `tools/call` JSON-RPC 2.0 çağrıları ile harici araçlar çalışma zamanında keşfedilir ve ajanın merkezi tools.Registry yapısına kaydolur.
+
+## 3. Tam Çalışan Go Kod İskeletleri
+
+### 3.1. Akıllı Çıktı Kırpma (`internal/memory/truncator.go`)
+
+```go
+package memory
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	MaxLines = 200
+	MaxBytes = 8192 // 8 KB
+	HeadKeep = 30
+	TailKeep = 30
+)
+
+type OutputTruncator struct {
+	LogDir string
+}
+
+func NewOutputTruncator(sessionID string) (*OutputTruncator, error) {
+	dir := filepath.Join("/tmp/agent-logs", sessionID)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return nil, fmt.Errorf("failed to create log dir: %w", err)
+	}
+	return &OutputTruncator{LogDir: dir}, nil
+}
+
+func (t *OutputTruncator) ProcessOutput(callID string, input string) (string, error) {
+	lines := strings.Split(input, "\n")
+	byteLen := len([]byte(input))
+
+	if len(lines) <= MaxLines && byteLen <= MaxBytes {
+		return input, nil
+	}
+
+	logPath := filepath.Join(t.LogDir, fmt.Sprintf("%s.log", callID))
+	if err := os.WriteFile(logPath, []byte(input), 0644); err != nil {
+		return "", fmt.Errorf("failed to write full log: %w", err)
+	}
+
+	if len(lines) > MaxLines {
+		head := strings.Join(lines[:HeadKeep], "\n")
+		tail := strings.Join(lines[len(lines)-TailKeep:], "\n")
+		truncatedLines := len(lines) - (HeadKeep + TailKeep)
+
+		return fmt.Sprintf(
+			"%s\n\n... [%d lines truncated. Full output saved to: %s] ...\n\n%s",
+			head, truncatedLines, logPath, tail,
+		), nil
+	}
+
+	// Byte limit exceeded but lines within limit
+	headLines := lines[:len(lines)/2]
+	tailLines := lines[len(lines)/2:]
+	return fmt.Sprintf(
+		"%s\n\n... [Output truncated due to size limits. Full output saved to: %s] ...\n\n%s",
+		strings.Join(headLines, "\n"), logPath, strings.Join(tailLines, "\n"),
+	), nil
+}
+```
+
+### 3.2. Otomatik Bağlam Sıkıştırma (internal/memory/compactor.go)
+
+```go
+package memory
+
+import (
+	"context"
+	"fmt"
+)
+
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type LLMSummarizer interface {
+	Summarize(ctx context.Context, messages []Message) (string, error)
+}
+
+type ContextCompactor struct {
+	ContextWindowSize int
+	ThresholdRatio    float64
+	Summarizer        LLMSummarizer
+}
+
+func NewContextCompactor(windowSize int, summarizer LLMSummarizer) *ContextCompactor {
+	return &ContextCompactor{
+		ContextWindowSize: windowSize,
+		ThresholdRatio:    0.75,
+		Summarizer:        summarizer,
+	}
+}
+
+func (c *ContextCompactor) EstimateTokens(messages []Message) int {
+	totalChars := 0
+	for _, msg := range messages {
+		totalChars += len(msg.Content) + len(msg.Role)
+	}
+	// Heuristic: 1 token approx 4 characters + 20% safety margin
+	estimated := int(float64(totalChars/4) * 1.20)
+	return estimated
+}
+
+func (c *ContextCompactor) ShouldCompact(messages []Message) bool {
+	threshold := int(float64(c.ContextWindowSize) * c.ThresholdRatio)
+	return c.EstimateTokens(messages) >= threshold
+}
+
+func (c *ContextCompactor) Compact(ctx context.Context, messages []Message) ([]Message, error) {
+	if !c.ShouldCompact(messages) || len(messages) <= 5 {
+		return messages, nil
+	}
+
+	var systemMsg Message
+	var startIndex int
+
+	if messages[0].Role == "system" {
+		systemMsg = messages[0]
+		startIndex = 1
+	} else {
+		systemMsg = Message{Role: "system", Content: "You are a helpful coding assistant."}
+		startIndex = 0
+	}
+
+	// Keep last 4 messages intact
+	tailStartIndex := len(messages) - 4
+	if tailStartIndex <= startIndex {
+		return messages, nil
+	}
+
+	toSummarize := messages[startIndex:tailStartIndex]
+	summaryText, err := c.Summarizer.Summarize(ctx, toSummarize)
+	if err != nil {
+		return nil, fmt.Errorf("compact summarization failed: %w", err)
+	}
+
+	compacted := make([]Message, 0, 6)
+	compacted = append(compacted, systemMsg)
+	compacted = append(compacted, Message{
+		Role:    "system",
+		Content: fmt.Sprintf("[CONVERSATION SUMMARY]: %s", summaryText),
+	})
+	compacted = append(compacted, messages[tailStartIndex:]...)
+
+	return compacted, nil
+}
+```
+
+### 3.3. MCP İstemci Yöneticisi (internal/mcp/client.go)
+
+```go
+package mcp
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os/exec"
+	"sync"
+	"sync/atomic"
+)
+
+type JSONRPCRequest struct {
+	JSONRPC string      `json:"jsonrpc"`
+	ID      uint64      `json:"id"`
+	Method  string      `json:"method"`
+	Params  interface{} `json:"params,omitempty"`
+}
+
+type JSONRPCResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      uint64          `json:"id"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   interface{}     `json:"error,omitempty"`
+}
+
+type Tool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	InputSchema json.RawMessage `json:"inputSchema"`
+}
+
+type ListToolsResult struct {
+	Tools []Tool `json:"tools"`
+}
+
+type Client struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout io.ReadCloser
+	seq    uint64
+	mu     sync.Mutex
+}
+
+func NewClient(command string, args ...string) (*Client, error) {
+	cmd := exec.Command(command, args...)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+
+	return &Client{
+		cmd:    cmd,
+		stdin:  stdin,
+		stdout: stdout,
+	}, nil
+}
+
+func (c *Client) sendRequest(ctx context.Context, method string, params interface{}) (json.RawMessage, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	id := atomic.AddUint64(&c.seq, 1)
+	req := JSONRPCRequest{
+		JSONRPC: "2.0",
+		ID:      id,
+		Method:  method,
+		Params:  params,
+	}
+
+	data, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	data = append(data, '\n')
+
+	if _, err := c.stdin.Write(data); err != nil {
+		return nil, err
+	}
+
+	reader := bufio.NewReader(c.stdout)
+	respLine, err := reader.ReadBytes('\n')
+	if err != nil {
+		return nil, err
+	}
+
+	var resp JSONRPCResponse
+	if err := json.Unmarshal(respLine, &resp); err != nil {
+		return nil, err
+	}
+
+	if resp.Error != nil {
+		return nil, fmt.Errorf("MCP error response: %v", resp.Error)
+	}
+
+	return resp.Result, nil
+}
+
+func (c *Client) Initialize(ctx context.Context) error {
+	params := map[string]interface{}{
+		"protocolVersion": "2024-11-05",
+		"capabilities":    map[string]interface{}{},
+		"clientInfo": map[string]string{
+			"name":    "Go-Autonomous-Agent",
+			"version": "1.0.0",
+		},
+	}
+	_, err := c.sendRequest(ctx, "initialize", params)
+	return err
+}
+
+func (c *Client) ListTools(ctx context.Context) ([]Tool, error) {
+	raw, err := c.sendRequest(ctx, "tools/list", nil)
+	if err != nil {
+		return nil, err
+	}
+	var res ListToolsResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, err
+	}
+	return res.Tools, nil
+}
+
+func (c *Client) CallTool(ctx context.Context, name string, arguments map[string]interface{}) (string, error) {
+	params := map[string]interface{}{
+		"name":      name,
+		"arguments": arguments,
+	}
+	raw, err := c.sendRequest(ctx, "tools/call", params)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+func (c *Client) Close() error {
+	_ = c.stdin.Close()
+	_ = c.stdout.Close()
+	return c.cmd.Process.Kill()
+}
+```
+
+## 4. Faz 4'e Geçiş Kontrol Listesi
+
+Faz 3 tamamlandıktan sonra, gelişmiş mimari aşama olan **Faz 4**'e geçmeden önce doğrulanması gereken gereksinimler aşağıda listelenmiştir:
+
+- **Çoklu Alt Ajan (Sub-Agent) Delegasyonu:** Ana ajanın karmakarışık görevleri alt görevlere bölüp paralel alt ajanlara devretme yeteneğinin doğrulanması.
+- **Git Worktree İzolasyonu:** Her bir alt ajanın ana çalışma dizinini bozmadan bağımsız Git worktree alanlarında güvenli kod geliştirebilmesi.
+- **Bubble Tea Kokpit Arayüzü:** Terminal UI (TUI) mimarisinin Bubble Tea ile bölünmüş ekranda (split-screen) ajan durumlarını, canlı logları ve alt ajan hareketlerini gösterecek şekilde yapılandırılması.

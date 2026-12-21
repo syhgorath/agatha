@@ -1,0 +1,279 @@
+# Faz 6 — Web Kokpiti, Eklenti SDK ve Tek İkili Paketleme
+
+## 1. Amaç ve Kapsam
+
+Bu fazın temel amacı, arka planda çalışan sistem daemon'ını modern, yüksek performanslı bir Web/Masaüstü kontrol paneline kavuşturmak, sistemi harici geliştiricilere açacak modüler bir Go eklenti mimarisi (`pkg/sdk`) inşa etmek ve dağıtım süreçlerini tamamen basitleştirmektir.
+
+- **Web/Masaüstü Kontrol Paneli:** Arka plan servisinin durumunu izlemek, canlı PTY (`xterm.js`) üzerinden terminal erişimi sağlamak ve ajan olay akışını anlık olarak görselleştirmek.
+- **Eklenti SDK (**`pkg/sdk`**):** Çekirdek kod tabanına (`internal/`) dokunmadan üçüncü taraf geliştiricilerin yeni araçlar, özel güvenlik kuralları ve model adaptörleri eklemesine olanak tanıyan tip güvenli Go arayüzleri sağlamak.
+- **Tek İkili (Single Binary) Dağıtım:** Go 1.16+ `embed.FS` yeteneklerini kullanarak tüm static web arayüzü varlıklarını derleme aşamasında ana ikiliye gömmek; `CGO_ENABLED=0` ile bağımsız, dış kütüphane gereksinimsiz platform paketleri oluşturmak.
+## 2. Mimari Bileşenler
+
+```
++-----------------------------------------------------------------------------------+
+
+|                                 SINGLE BINARY                                     |
+|                                                                                   |
+|  +-----------------------+   +-------------------------------------------------+  |
+|  |   web/ (embed.FS)     |   |               internal/api/server.go            |  |
+|  |  - xterm.js App       | <--->  REST Endpoints (/api/v1/...)                  |  |
+|  |  - Event Stream UI    |   |  WebSocket Engine (/ws/pty/{id})                |  |
+|  +-----------------------+   +-------------------------------------------------+  |
+|                                                      ^                            |
+|                                                      | System Events & PTY Stream |
+|                                                      v                            |
+|  +-----------------------------------------------------------------------------+  |
+|  |                             pkg/sdk (Plugin System)                         |  |
+|  |  +--------------------+  +--------------------+  +-----------------------+  |  |
+|  |  | ToolPlugin Interf. |  | Lifecycle Hooks    |  | Security Rule Interf. |  |  |
+|  |  +--------------------+  +--------------------+  +-----------------------+  |  |
+|  +-----------------------------------------------------------------------------+  |
++-----------------------------------------------------------------------------------+
+```
+
+### 2.1 REST & WebSocket Kokpit Sunucusu (internal/api/server.go)
+
+- **Oturum ve Görev Yönetimi:** `/api/sessions` üzerinden aktif ajan oturumlarının listelenmesi ve `/api/tasks` üzerinden yeni görevlerin kuyruğa alınması.
+- **Güvenlik ve Onay Mekanizması:** Kritik yetki gerektiren sistem komutları için `/api/approvals/{id}` endpoint'i üzerinden kullanıcı onay yanıtlarının işlenmesi.
+- **Çift Yönlü WebSocket Köprüsü:** `/ws/pty/{session_id}` uç noktası aracılığıyla, işletim sistemi PTY'si ile ön yüzdeki terminal arasında düşük gecikmeli, tam çift yönlü (full-duplex) veri aktarımı.
+### 2.2 Gömülü Web Kokpit Arayüzü (`web/` + `embed.FS`)
+
+- **Sol Panel (Ajan Akışı & Kontrol):** Canlı durum rozetleri (`THINKING`, `WAITING_APPROVAL`, `EXECUTING`), sistem telemetrisi ve beklemedeki komutlar için tek tıkla onay/red butonları.
+- **Sağ Panel (Canlı Terminal):** WebSocket üzerinden bağlanan, ANSI renk kodlarını ve karmaşık CLI çıktılarını tam uyumlulukla destekleyen `xterm.js` tabanlı terminal ekranı.
+### 2.3 Modüler Eklenti SDK (`pkg/sdk/plugin.go`)
+
+- **İzolasyon ve Esneklik:** Çekirdek mimariyi bozmadan sisteme yeni yetenekler kazandıran katı arayüz sözleşmeleri (`Plugin`, `ToolPlugin`, `Hook`).
+- **Yaşam Döngüsü Kancaları:** Görev başlangıcı, komut öncesi denetim, hata durumları ve oturum sonlanması gibi kritik anlarda çalışan olay dinleyicileri.
+### 2.4 Tek İkili Derleme ve Dağıtım (`Makefile` / `goreleaser`)
+
+- **Sıfır Bağımlılık:** `CGO_ENABLED=0` ile statik bağlama yapılarak Linux (amd64/arm64), macOS (Apple Silicon/Intel) ve Windows mimarilerine tek komutla çapraz derleme.
+- **Servis Entegrasyonları:** Üretim ortamlarında arka plan servisi olarak çalıştırmak üzere hazır `systemd` unit dosyaları ve macOS `launchd` plist şablonları.
+## 3. Tam Çalışan Go Kod İskeletleri
+
+### 3.1 SDK Eklenti Sözleşmeleri (`pkg/sdk/plugin.go`)
+
+```go
+package sdk
+
+import (
+	"context"
+	"fmt"
+)
+
+// PluginVersion SDK sürümler arası uyumluluk kontrolü için kullanılır.
+const PluginVersion = "1.0.0"
+
+// PluginType eklentinin tipini belirler.
+type PluginType string
+
+const (
+	PluginTypeTool     PluginType = "TOOL"
+	PluginTypeSecurity PluginType = "SECURITY"
+	PluginTypeHook     PluginType = "HOOK"
+)
+
+// Manifest eklenti hakkında meta verileri içerir.
+type Manifest struct {
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Version     string     `json:"version"`
+	Description string     `json:"description"`
+	Type        PluginType `json:"type"`
+}
+
+// Plugin tüm eklentilerin uygulamasının zorunlu olduğu temel arayüzdür.
+type Plugin interface {
+	Manifest() Manifest
+	Init(ctx context.Context) error
+	Shutdown(ctx context.Context) error
+}
+
+// ToolPlugin ajanın çalıştırabileceği özel araçları tanımlar.
+type ToolPlugin interface {
+	Plugin
+	Execute(ctx context.Context, input []byte) ([]byte, error)
+	ParameterSchema() string
+}
+
+// HookPlugin sistem olaylarını dinleyen yaşam döngüsü kancalarıdır.
+type HookPlugin interface {
+	Plugin
+	OnBeforeExecute(ctx context.Context, cmd string) (bool, error)
+	OnAfterExecute(ctx context.Context, cmd string, exitCode int) error
+}
+
+// Registry sisteme kayıtlı eklentileri yönetir.
+type Registry struct {
+	plugins map[string]Plugin
+}
+
+func NewRegistry() *Registry {
+	return &Registry{
+		plugins: make(map[string]Plugin),
+	}
+}
+
+func (r *Registry) Register(p Plugin) error {
+	m := p.Manifest()
+	if _, exists := r.plugins[m.ID]; exists {
+		return fmt.Errorf("eklenti zaten kayıtlı: %s", m.ID)
+	}
+	r.plugins[m.ID] = p
+	return nil
+}
+
+func (r *Registry) GetPlugin(id string) (Plugin, bool) {
+	p, ok := r.plugins[id]
+	return p, ok
+}
+```
+
+### 3.2 Web Kokpiti ve Static Embed Sunucusu (internal/api/server.go)
+
+```go
+package api
+
+import (
+	"embed"
+	"encoding/json"
+	"io/fs"
+	"log"
+	"net/http"
+	"sync"
+
+	"github.com/gorilla/websocket"
+)
+
+// staticUI gömülü ön yüz dosyalarını tutar.
+//go:embed all:web/dist
+var staticUI embed.FS
+
+var upgrader = websocket.Upgrader{
+	CheckOrigin: func(r *http.Request) bool {
+		return true // Production ortamında origin kontrolü sıkılaştırılmalıdır.
+	},
+}
+
+type Server struct {
+	listenAddr string
+	mu         sync.Mutex
+	sessions   map[string]bool
+}
+
+func NewServer(listenAddr string) *Server {
+	return &Server{
+		listenAddr: listenAddr,
+		sessions:   make(map[string]bool),
+	}
+}
+
+func (s *Server) Start() error {
+	mux := http.NewServeMux()
+
+	// REST API Endpoint'leri
+	mux.HandleFunc("/api/v1/sessions", s.handleSessions)
+	mux.HandleFunc("/api/v1/approvals/", s.handleApprovals)
+
+	// WebSocket PTY Endpoint
+	mux.HandleFunc("/ws/pty/", s.handlePTYWebSocket)
+
+	// Static Dosya Sunucusu (embed.FS)
+	subFS, err := fs.Sub(staticUI, "web/dist")
+	if err != nil {
+		return err
+	}
+	mux.Handle("/", http.FileServer(http.FS(subFS)))
+
+	log.Printf("Web Kokpiti başlatılıyor: http://%s", s.listenAddr)
+	return http.ListenAndServe(s.listenAddr, mux)
+}
+
+func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"status":   "active",
+		"sessions": []string{"sess-01", "sess-02"},
+	})
+}
+
+func (s *Server) handleApprovals(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Yalnızca POST desteklenir", http.StatusMethodNotAllowed)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte(`{"approved": true}`))
+}
+
+func (s *Server) handlePTYWebSocket(w http.ResponseWriter, r *http.Request) {
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		log.Printf("WebSocket yükseltme hatası: %v", err)
+		return
+	}
+	defer conn.Close()
+
+	log.Println("Yeni PTY WebSocket bağlantısı kuruldu.")
+	
+	for {
+		messageType, p, err := conn.ReadMessage()
+		if err != nil {
+			log.Printf("Bağlantı kesildi: %v", err)
+			break
+		}
+		// PTY giriş verisini işleme ve istemciye yankılama (Echo/PTY Bridge)
+		if err := conn.WriteMessage(messageType, p); err != nil {
+			break
+		}
+	}
+}
+```
+
+### 3.3 Otomasyon ve Derleme Betiği (Makefile)
+
+e
+BINARY_NAME=agent-cockpit
+VERSION=1.0.0
+BUILD_DIR=bin
+CGO_ENABLED=0
+
+.PHONY: all build clean cross-compile
+
+all: clean build
+
+build:
+@echo "==> Tek ikili paket yazılımı derleniyor..."
+@mkdir -p $(BUILD_DIR)
+CGO_ENABLED=$(CGO_ENABLED) go build -ldflags="-s -w -X main.Version=$(VERSION)" -o $(BUILD_DIR)/$(BINARY_NAME) ./cmd/agent
+
+cross-compile:
+@echo "==> Çapraz platform derlemeleri başlatılıyor..."
+@mkdir -p $(BUILD_DIR)
+# Linux 64-bit
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o $(BUILD_DIR)/$(BINARY_NAME)-linux-amd64 ./cmd/agent
+# Linux ARM64
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w" -o $(BUILD_DIR)/$(BINARY_NAME)-linux-arm64 ./cmd/agent
+# macOS Apple Silicon (M1/M2/M3)
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w" -o $(BUILD_DIR)/$(BINARY_NAME)-darwin-arm64 ./cmd/agent
+# Windows 64-bit
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o $(BUILD_DIR)/$(BINARY_NAME)-windows-amd64.exe ./cmd/agent
+
+clean:
+@echo "==> Derleme dizini temizleniyor..."
+@rm -rf $(BUILD_DIR)
+
+```
+---
+
+## 4. Üretim (Production) Doğrulama ve Yayın Kontrol Listesi
+
+| Kategori | Kontrol Adımı | Doğrulama Yöntemi | Durum |
+| :--- | :--- | :--- | :---: |
+| **Güvenlik** | TLS 1.3 / mTLS yapılandırması | WebSocket ve REST uç noktalarının HTTPS üzerinden doğrulanması. | [ ] |
+| **Güvenlik** | Token Tabanlı Yetkilendirme | API ve WS bağlantılarında Bearer JWT doğrulamasının aktifliği. | [ ] |
+| **Performans** | `embed.FS` Varlık Sıkıştırma | Gzip/Brotli middleware entegrasyonu ile statik dosya optimizasyonu. | [ ] |
+| **Performans** | PTY Akış Limiti | WebSocket başı bant genişliği ve tampon (buffer) bellek sınırları. | [ ] |
+| **Telemetri** | Token ve Maliyet Takibi | Metriklerin Prometheus / OpenTelemetry formatında dışa aktarımı. | [ ] |
+| **Dağıtım** | Servis Yapılandırması | `systemd` ve `launchd` servislerinin otomatik başlatma doğrulması. | [ ] |
+| **Dağıtım** | Cross-Compile İkili Testi | Linux, macOS ve Windows çıktılarının bağımsız ortamlarda çalıştırılması. | [ ] |
+```
