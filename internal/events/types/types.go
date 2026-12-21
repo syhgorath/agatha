@@ -54,3 +54,17 @@ type ToolCallRequested struct {
 	Arguments string `json:"arguments"`
 	Step      int    `json:"step"`
 }
+
+// ApprovalItem, toplu onay kartındaki tek bir satırdır.
+type ApprovalItem struct {
+	CallID  string `json:"call_id"`
+	Tool    string `json:"tool"`
+	Summary string `json:"summary"`
+	Risk    string `json:"risk"`
+}
+
+// ApprovalRequested (v1): kullanıcıdan tek etkileşimde onay istenen araç çağrıları.
+type ApprovalRequested struct {
+	Items []ApprovalItem `json:"items"`
+	Step  int            `json:"step"`
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/syhgorath/agatha/internal/events"
 	"github.com/syhgorath/agatha/internal/events/types"
 	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/security"
 )
 
 // scriptedProvider, sırayla önceden yazılmış yanıtlar döner ve aldığı istekleri kaydeder.
@@ -29,18 +30,60 @@ func (p *scriptedProvider) Complete(_ context.Context, msgs []llm.Message, _ []l
 	return &llm.Completion{Message: p.replies[len(p.calls)-1], Usage: llm.Usage{PromptTokens: 3, CompletionTokens: 2, TotalTokens: 5}}, nil
 }
 
-type fakeTools struct{ outputs map[string]string }
+// fakeTools: "read_file" onaysız, "edit_file" onaylı, "nuke" engelli bir araçtır.
+// "edit_file" argümanı "bad" ise değerlendirmede, "fail" ise çalışırken hata verir.
+type fakeTools struct {
+	outputs  map[string]string
+	executed []string // çalıştırılan "araç argüman" çiftleri
+}
 
-func (f fakeTools) Definitions() []llm.ToolDef {
+func (f *fakeTools) Definitions() []llm.ToolDef {
 	return []llm.ToolDef{{Type: "function", Function: llm.FunctionDef{Name: "read_file"}}}
 }
 
-func (f fakeTools) Execute(_ context.Context, name, args string) (string, error) {
+func (f *fakeTools) Assess(name, args string) security.Assessment {
+	switch name {
+	case "read_file":
+		return security.Assessment{Decision: security.PolicyAllowed}
+	case "nuke":
+		return security.Assessment{Decision: security.PolicyBlocked}
+	case "edit_file":
+		if args == "bad" {
+			return security.Assessment{Decision: security.PolicyRequiresApproval, Err: errors.New("INVALID_ARGS: old_text not found")}
+		}
+		return security.Assessment{Decision: security.PolicyRequiresApproval, Risk: security.RiskMedium, Summary: "edit_file " + args}
+	}
+	return security.Assessment{Decision: security.PolicyAllowed, Err: errors.New("INVALID_ARGS: unknown tool " + name)}
+}
+
+func (f *fakeTools) Execute(_ context.Context, name, args string) (string, error) {
+	f.executed = append(f.executed, name+" "+args)
+	if args == "fail" {
+		return "", errors.New("disk full")
+	}
 	out, ok := f.outputs[name]
 	if !ok {
 		return "", errors.New("INVALID_ARGS: unknown tool " + name)
 	}
 	return out, nil
+}
+
+// scriptedApprover, her çağrıda sıradaki kararları döner ve istekleri kaydeder.
+type scriptedApprover struct {
+	answers [][]security.Verdict
+	asked   [][]security.ApprovalRequest
+	err     error
+}
+
+func (a *scriptedApprover) Approve(_ context.Context, reqs []security.ApprovalRequest) ([]security.Verdict, error) {
+	a.asked = append(a.asked, reqs)
+	if a.err != nil {
+		return nil, a.err
+	}
+	if len(a.asked) > len(a.answers) {
+		return nil, errors.New("approver script exhausted")
+	}
+	return a.answers[len(a.asked)-1], nil
 }
 
 func toolCall(id, name, args string) llm.Message {
@@ -64,7 +107,7 @@ func TestRunToolCallThenAnswer(t *testing.T) {
 		return errors.New("subscriber failure must not stop the run")
 	})
 
-	e := New(p, fakeTools{outputs: map[string]string{"read_file": "1 | module x"}}, bus, Config{})
+	e := New(p, &fakeTools{outputs: map[string]string{"read_file": "1 | module x"}}, bus, Config{})
 	res, err := e.Run(context.Background(), "what module?")
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +143,7 @@ func TestRunReportsToolErrorsToModel(t *testing.T) {
 		toolCall("", "rm_rf", `{}`), // id yok, bilinmeyen araç
 		{Content: "done"},
 	}}
-	res, err := New(p, fakeTools{}, nil, Config{}).Run(context.Background(), "x")
+	res, err := New(p, &fakeTools{}, nil, Config{}).Run(context.Background(), "x")
 	if err != nil || res.Answer != "done" {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
@@ -116,7 +159,7 @@ func TestRunReportsToolErrorsToModel(t *testing.T) {
 func TestRunMaxSteps(t *testing.T) {
 	loop := toolCall("c", "read_file", `{}`)
 	p := &scriptedProvider{replies: []llm.Message{loop, loop, loop}}
-	e := New(p, fakeTools{outputs: map[string]string{"read_file": "x"}}, nil, Config{MaxSteps: 3})
+	e := New(p, &fakeTools{outputs: map[string]string{"read_file": "x"}}, nil, Config{MaxSteps: 3})
 	res, err := e.Run(context.Background(), "x")
 	if !errors.Is(err, ErrMaxSteps) || res.Steps != 3 || e.State() != types.StateError {
 		t.Fatalf("res=%+v err=%v state=%s", res, err, e.State())
@@ -125,7 +168,7 @@ func TestRunMaxSteps(t *testing.T) {
 
 func TestRunProviderError(t *testing.T) {
 	boom := errors.New("boom")
-	e := New(&scriptedProvider{err: boom}, fakeTools{}, nil, Config{})
+	e := New(&scriptedProvider{err: boom}, &fakeTools{}, nil, Config{})
 	if _, err := e.Run(context.Background(), "x"); !errors.Is(err, boom) || e.State() != types.StateError {
 		t.Fatalf("err=%v state=%s", err, e.State())
 	}
@@ -135,7 +178,7 @@ func TestRunCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	p := &scriptedProvider{}
-	if _, err := New(p, fakeTools{}, nil, Config{}).Run(ctx, "x"); !errors.Is(err, context.Canceled) || len(p.calls) != 0 {
+	if _, err := New(p, &fakeTools{}, nil, Config{}).Run(ctx, "x"); !errors.Is(err, context.Canceled) || len(p.calls) != 0 {
 		t.Fatalf("err=%v calls=%d", err, len(p.calls))
 	}
 }

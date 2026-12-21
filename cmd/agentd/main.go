@@ -1,7 +1,7 @@
 // Command agentd, Agatha ajanının giriş noktasıdır.
 //
-// Faz 1: tek seferlik, salt okunur ReAct ajanı. Verilen isteği çalışma
-// dizini içinde dosya okuma/listeleme araçlarıyla yanıtlar.
+// Tek seferlik ReAct ajanı: verilen isteği çalışma dizini içinde dosya
+// okuma/listeleme ve (kullanıcı onayıyla) düzenleme araçlarıyla yürütür.
 package main
 
 import (
@@ -18,10 +18,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/syhgorath/agatha/internal/audit"
 	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/events"
 	"github.com/syhgorath/agatha/internal/events/types"
 	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/redact"
+	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/tools"
 )
 
@@ -36,10 +39,20 @@ const (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(ctx, os.Args[1:], runEnv{
+		stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, interactive: isTerminal(os.Stdin),
+	}))
 }
 
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+// runEnv, run'ın dış dünyayla bağlantısıdır; testler bunu sahteleriyle doldurur.
+type runEnv struct {
+	stdin          io.Reader
+	stdout, stderr io.Writer
+	interactive    bool // stdin bir terminal mi (onay sorulabilir mi)
+}
+
+func run(ctx context.Context, args []string, env runEnv) int {
+	stdout, stderr := env.stdout, env.stderr
 	fl := flag.NewFlagSet("agentd", flag.ContinueOnError)
 	fl.SetOutput(stderr)
 	fl.Usage = func() {
@@ -53,6 +66,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	workspace := fl.String("workspace", ".", "ajanın erişebileceği çalışma dizini (workspace root)")
 	maxSteps := fl.Int("max-steps", engine.DefaultMaxSteps, "en fazla model çağrısı")
 	timeout := fl.Duration("timeout", 120*time.Second, "tek bir model çağrısının zaman aşımı")
+	readOnly := fl.Bool("read-only", false, "yalnızca okuma araçları (edit_file kapalı)")
+	auditPath := fl.String("audit-log", defaultAuditPath(), "JSONL audit log dosyası (boş: kapalı)")
 	logLevel := fl.String("log-level", envOr("AGENTD_LOG_LEVEL", "info"), "log seviyesi: debug|info|warn|error (env AGENTD_LOG_LEVEL)")
 	showVersion := fl.Bool("version", false, "sürümü yazdır ve çık")
 
@@ -95,11 +110,38 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		apiKey = os.Getenv(*apiKeyEnv)
 	}
 
+	auditLog := (*audit.Logger)(nil)
+	if *auditPath != "" {
+		if auditLog, err = audit.Open(*auditPath); err != nil {
+			logger.Error("audit log açılamadı", "err", err)
+			return 1
+		}
+		defer auditLog.Close()
+	}
+
+	registry := tools.NewWorkspaceRegistry(root)
+	if *readOnly {
+		registry = tools.NewReadOnlyRegistry(root)
+	}
+
+	var approver security.Approver = security.DenyAll{}
+	if env.interactive {
+		approver = newCLIApprover(env.stdin, stderr)
+	} else if !*readOnly {
+		logger.Warn("stdin bir terminal değil; onay gerektiren her işlem reddedilecek")
+	}
+
 	bus := events.NewBus()
 	subscribeLogs(bus, logger)
 
 	client := llm.NewClient(*baseURL, apiKey, *model, *timeout)
-	eng := engine.New(client, tools.NewReadOnlyRegistry(root), bus, engine.Config{MaxSteps: *maxSteps})
+	eng := engine.New(client, registry, bus, engine.Config{
+		MaxSteps: *maxSteps,
+		Model:    *model,
+		Approver: approver,
+		Redactor: redact.New(apiKey, os.Getenv("OPENAI_API_KEY"), os.Getenv("ANTHROPIC_API_KEY")),
+		Audit:    auditLog,
+	})
 
 	logger.Info("agentd başlıyor", "version", Version, "model", *model, "url", *baseURL, "workspace", root)
 	res, err := eng.Run(ctx, prompt)
@@ -125,6 +167,14 @@ func subscribeLogs(bus *events.Bus, logger *slog.Logger) {
 		logger.Info("araç", "tool", p.Tool, "args", p.Arguments, "step", p.Step)
 		return nil
 	})
+}
+
+func defaultAuditPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".agentd", "audit.jsonl")
 }
 
 func envOr(key, fallback string) string {

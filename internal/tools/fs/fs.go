@@ -11,7 +11,11 @@ import (
 	"strings"
 
 	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/security"
 )
+
+// readOnly, salt okunur araçların ortak değerlendirmesidir: onay gerekmez.
+var readOnly = security.Assessment{Decision: security.PolicyAllowed, Risk: security.RiskLow}
 
 const (
 	// MaxReadLines, aralık verilmeden okunan bir dosyadan döndürülecek en fazla satırdır.
@@ -48,6 +52,8 @@ func (t *ReadFileTool) Definition() llm.ToolDef {
 		},
 	}
 }
+
+func (t *ReadFileTool) Assess(string) security.Assessment { return readOnly }
 
 func (t *ReadFileTool) Execute(_ context.Context, argsJSON string) (string, error) {
 	var args struct {
@@ -147,6 +153,8 @@ func (t *ListDirTool) Definition() llm.ToolDef {
 		},
 	}
 }
+
+func (t *ListDirTool) Assess(string) security.Assessment { return readOnly }
 
 func (t *ListDirTool) Execute(_ context.Context, argsJSON string) (string, error) {
 	var args struct {
