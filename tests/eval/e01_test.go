@@ -5,6 +5,7 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,6 +28,7 @@ type fakeModel struct {
 	t        *testing.T
 	mu       sync.Mutex
 	requests [][]llm.Message
+	bodies   []string // ham istek gövdeleri: modele giden her bayt
 	script   func(step int, msgs []llm.Message) llm.Message
 }
 
@@ -35,12 +37,14 @@ func (f *fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Messages []llm.Message `json:"messages"`
 		Tools    []llm.ToolDef `json:"tools"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	body, _ := io.ReadAll(r.Body)
+	if err := json.Unmarshal(body, &req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	f.mu.Lock()
 	f.requests = append(f.requests, req.Messages)
+	f.bodies = append(f.bodies, string(body))
 	step := len(f.requests)
 	f.mu.Unlock()
 

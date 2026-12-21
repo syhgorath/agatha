@@ -2,7 +2,7 @@
 
 Go ile yazılan, tek ikili dosya (single binary) olarak dağıtılan, yerel ve bulut modelleri birlikte kullanabilen otonom kodlama ajanı ve orkestrasyon platformu.
 
-> **Durum: Faz 1.** Salt okunur ReAct ajanı çalışıyor: çalışma dizinine hapsedilmiş `read_file` ve `list_dir` araçlarıyla soruları yanıtlar. Komut çalıştırma, dosya düzenleme ve onay akışı Faz 2'de gelecek.
+> **Durum: Faz 2a.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir` ve `edit_file` araçlarıyla çalışır. Her dosya değişikliği terminalde onay ister; araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Komut çalıştırma (PTY, `bash_exec`) Faz 2b'de gelecek.
 
 ## Hızlı başlangıç
 
@@ -18,6 +18,8 @@ Başka bir model veya OpenAI uyumlu bulut uç noktası için:
 ```bash
 AGENTD_OLLAMA_URL=https://api.openai.com/v1 OPENAI_API_KEY=... ./bin/agentd --model gpt-4o "Ana giriş noktası nerede?"
 ```
+
+Dosya değişiklikleri için onay kartı terminalde açılır: `a` onayla, `d` reddet, `s` bu oturumda bu araca hep izin ver; birden çok değişiklikte onaylananların numaraları da yazılabilir (ör. `1,3`). Terminal yoksa (ör. bir betikten çalıştırılınca) her değişiklik reddedilir; yalnızca okuma için `--read-only` kullanın.
 
 Tüm bayraklar için `./bin/agentd -h`. Testler, gerçek model yerine `httptest` ile senaryo yazılmış sahte bir model kullanır:
 
