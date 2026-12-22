@@ -6,7 +6,7 @@ Go ile yazılan, tek ikili dosya (single binary) olarak dağıtılan, yerel ve b
 
 ## Hızlı başlangıç
 
-Go 1.26+ ve OpenAI uyumlu bir uç nokta gerekir (varsayılan: yerel [Ollama](https://ollama.com), `qwen2.5-coder:7b`).
+Go 1.26+ ve OpenAI uyumlu bir uç nokta gerekir (varsayılan: yerel [Ollama](https://ollama.com), `qwen3:8b`; `ollama pull qwen3:8b`).
 
 ```bash
 go build -o bin/agentd ./cmd/agentd

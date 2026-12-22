@@ -545,7 +545,7 @@ func main() {
 
 	modelName := os.Getenv("AGENTD_OLLAMA_MODEL")
 	if modelName == "" {
-		modelName = "qwen2.5-coder:7b"
+		modelName = "qwen3:8b"
 	}
 
 	apiKey := os.Getenv("OPENAI_API_KEY")
@@ -584,7 +584,7 @@ func main() {
 # Testler (httptest sahte model ile E01 dahil)
 go test ./...
 
-# Yerel Ollama varsayılan ayarları ile çalıştırma (qwen2.5-coder:7b)
+# Yerel Ollama varsayılan ayarları ile çalıştırma (qwen3:8b)
 go run ./cmd/agentd "Bu repo ne yapıyor?"
 
 # Özel model, uç nokta ve çalışma dizini

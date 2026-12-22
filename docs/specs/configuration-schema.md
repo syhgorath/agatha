@@ -166,7 +166,7 @@ providers:
   ollama:
     enabled: true
     base_url: "http://localhost:11434/v1"
-    default_model: "qwen2.5-coder:7b"
+    default_model: "qwen3:8b"
     timeout_sec: 120
   openai:
     enabled: false
