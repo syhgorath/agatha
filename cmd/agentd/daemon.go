@@ -37,6 +37,7 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	auditPath := fl.String("audit-log", dataPath("audit.jsonl"), "JSONL audit log dosyası (boş: kapalı)")
 	dbPath := fl.String("db", envOr("AGENTD_DB_PATH", dataPath("agatha.db")), "SQLite veritabanı (boş: kapalı)")
 	reasoning := fl.String("reasoning-effort", envOr("AGENTD_REASONING_EFFORT", ""), "düşünme modellerinde akıl yürütme: none|low|medium|high; boş: sunucu varsayılanı (env AGENTD_REASONING_EFFORT). Ollama'da none düşünmeyi kapatır")
+	tokenBudget := fl.Int("token-budget", envInt("AGENTD_TOKEN_BUDGET", agent.DefaultTokenBudget), "oturum başına en fazla token (prompt+completion, sağlayıcı ile tahminin büyüğü sayılır); 0: sınırsız (env AGENTD_TOKEN_BUDGET)")
 	contextTokens := fl.Int("context-tokens", envInt("AGENTD_CONTEXT_TOKENS", defaultContextTokens), "modelin bağlam penceresi (token); %75'inde eski adımlar özetlenir, 0: kapalı (env AGENTD_CONTEXT_TOKENS)")
 	logDir := fl.String("log-dir", dataPath("logs"), "kırpılan araç çıktılarının tam halinin yazıldığı dizin (boş: yazılmaz)")
 	logLevel := fl.String("log-level", envOr("AGENTD_LOG_LEVEL", "info"), "log seviyesi")
@@ -78,6 +79,9 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 		recoverSessions(ctx, st, logger)
 	}
 
+	// Tüm oturumlar aynı sağlayıcıyı kullandığı için devre kesici paylaşılır:
+	// sunucu çökükse yeni oturumlar beklemeden hata alır.
+	breaker := agent.NewBreaker()
 	build := func(ctx context.Context, req daemon.Message, id string, ap security.Approver, bus *events.Bus) (daemon.Runner, string, func(), error) {
 		m := *model
 		if req.Model != "" {
@@ -101,7 +105,7 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 		sess, err := agent.Build(ctx, agent.Options{
 			SessionID: id, Workspace: req.Workspace, BaseURL: *baseURL, APIKey: apiKey, Model: m,
 			Timeout: *timeout, MaxSteps: req.MaxSteps, ReadOnly: req.ReadOnly,
-			ContextTokens: *contextTokens, LogDir: *logDir, ReasoningEffort: *reasoning,
+			ContextTokens: *contextTokens, LogDir: *logDir, ReasoningEffort: *reasoning, TokenBudget: *tokenBudget, Retry: &retryPolicy, Breaker: breaker,
 			Store: st, Audit: auditLog, Approver: ap, Bus: bus, Logger: logger.With("session", id),
 		})
 		if err != nil {

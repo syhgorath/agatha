@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -73,10 +74,36 @@ type chatResponse struct {
 type APIError struct {
 	StatusCode int
 	Body       string
+	RetryAfter time.Duration // sunucunun Retry-After başlığı (429/503); yoksa 0
 }
 
 func (e *APIError) Error() string {
 	return fmt.Sprintf("llm api error [%d]: %s", e.StatusCode, e.Body)
+}
+
+// TransportError, isteğin sunucuya ulaşamadığı ya da yanıtın yarıda kaldığı
+// durumdur (bağlantı reddedildi/koptu, zaman aşımı). Yeniden denenebilir.
+type TransportError struct {
+	Op  string
+	Err error
+}
+
+func (e *TransportError) Error() string { return e.Op + ": " + e.Err.Error() }
+func (e *TransportError) Unwrap() error { return e.Err }
+
+// parseRetryAfter, Retry-After başlığını (saniye ya da HTTP tarihi) süreye çevirir.
+func parseRetryAfter(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
 }
 
 // Retryable, isteğin yeniden denenebilir olup olmadığını söyler (429 ve 5xx).
@@ -101,18 +128,20 @@ func (c *Client) Complete(ctx context.Context, messages []Message, tools []ToolD
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
+		return nil, &TransportError{Op: "http request", Err: err}
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-		return nil, &APIError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body))}
+		return nil, &APIError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body)),
+			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())}
 	}
 
 	var out chatResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
+		// Yanıt yarıda kesildiyse (bağlantı koptu) yeniden denenebilir.
+		return nil, &TransportError{Op: "decode response", Err: err}
 	}
 	if len(out.Choices) == 0 {
 		return nil, fmt.Errorf("empty choices in response")

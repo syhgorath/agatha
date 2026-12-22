@@ -12,7 +12,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/security"
 )
 
@@ -91,6 +93,8 @@ func TestRunEditWithApproval(t *testing.T) {
 }
 
 func TestRunArgs(t *testing.T) {
+	defer func(p llm.RetryPolicy) { retryPolicy = p }(retryPolicy)
+	retryPolicy = llm.RetryPolicy{MaxAttempts: 3, Backoff: []time.Duration{time.Millisecond}}
 	cases := []struct {
 		name   string
 		args   []string
@@ -102,7 +106,7 @@ func TestRunArgs(t *testing.T) {
 		{"missing prompt", nil, 2, "", "Kullanım"},
 		{"bad log level", []string{"--log-level", "loud", "x"}, 2, "", "geçersiz log seviyesi"},
 		{"bad workspace", []string{"--workspace", "/does/not/exist", "x"}, 1, "", "workspace bir dizin değil"},
-		{"llm down", []string{"--ollama-url", "http://127.0.0.1:1", "--workspace", ".", "--audit-log", "", "x"}, 1, "", "oturum başarısız"},
+		{"llm down", []string{"--ollama-url", "http://127.0.0.1:1", "--workspace", ".", "--audit-log", "", "x"}, 1, "", "gave up after 3 attempts"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

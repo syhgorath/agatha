@@ -60,6 +60,11 @@ Model Context Protocol (MCP) standartlarına uygun olarak harici MCP sunucu sür
 > - **Kalıcı prompt injection'a karşı:** not sonraki oturumların ilk mesajına girdiği için güvenilmeyen bir araç çıktısı modeli kalıcı not yazmaya yönlendirebilir. Bu yüzden her not tam metniyle onaya gelir ve oturum boyu izin verilmez (`OnceOnly`); not redakte edilir (en fazla 500 karakter) ve sonraki oturumlarda `<untrusted_tool_output tool="project_memory">` zarfıyla, onaylı ama eskimiş olabilecek veri olarak verilir.
 > - Notlar workspace'e göre ayrılır; yeni oturuma en yeni 20 not verilir. Salt okunur oturumda araç yoktur. Yönetim: `agentd memory list | forget <id> | clear --yes`.
 
+> **Uygulama notu (Faz 3d — dayanıklılık):** [`internal/llm/resilience.go`](../../internal/llm/resilience.go) ve motorda token bütçesi; değerler `configuration-schema.md` `router.retry`, `router.circuit_breaker`, `router.token_budget` ile aynıdır.
+> - **Retry:** 3 deneme, 1 sn / 3 sn bekleme; yalnızca 429, 5xx ve taşıma hataları (`TransportError`: bağlantı, zaman aşımı, yarım yanıt). `Retry-After` (saniye ya da HTTP tarihi) en fazla 60 sn'ye kadar uygulanır, daha uzunsa beklenmeden hata dönülür. İptal edilmiş bağlam yeniden denenmez. Her yeniden deneme kullanıcıya uyarılır ve audit'e `llm_retry` yazılır.
+> - **Devre kesici:** art arda 3 geçici hata → 60 sn açık (sağlayıcıya gidilmez) → tek deneme (yarı açık). Kalıcı hata (ör. 400) sunucunun ayakta olduğunu gösterdiği için başarı sayılır; iptal edilen deneme hakkı bırakılır (aksi halde kesici açık kalıyordu). Daemon tüm oturumlara tek kesici verir.
+> - **Token bütçesi:** `--token-budget` (varsayılan 100000). Güvenli taraf: çağrıdan önce hem yerel tahmin hem sağlayıcının son prompt boyutu üzerinden kontrol edilir (yalnızca yerel tahmine bakınca bir çağrı bütçeyi aşabiliyordu), sayımda `max(sağlayıcı, tahmin)` kullanılır. Sıkıştırma özeti de bütçeden harcar; yetmezse özetsiz yönteme düşülür. Sapma %5'i aşarsa oturumda bir kez `token_usage_drift`. Alt ajan bütçe rezervasyonu Faz 4'tedir.
+
 ### 3.1. Akıllı Çıktı Kırpma (`internal/memory/truncator.go`)
 
 ```go

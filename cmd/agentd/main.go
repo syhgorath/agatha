@@ -97,6 +97,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	maxSteps := fl.Int("max-steps", engine.DefaultMaxSteps, "en fazla model çağrısı")
 	timeout := fl.Duration("timeout", 120*time.Second, "tek bir model çağrısının zaman aşımı")
 	reasoning := fl.String("reasoning-effort", envOr("AGENTD_REASONING_EFFORT", ""), "düşünme modellerinde akıl yürütme: none|low|medium|high; boş: sunucu varsayılanı (env AGENTD_REASONING_EFFORT). Ollama'da none düşünmeyi kapatır")
+	tokenBudget := fl.Int("token-budget", envInt("AGENTD_TOKEN_BUDGET", agent.DefaultTokenBudget), "oturum başına en fazla token (prompt+completion, sağlayıcı ile tahminin büyüğü sayılır); 0: sınırsız (env AGENTD_TOKEN_BUDGET)")
 	contextTokens := fl.Int("context-tokens", envInt("AGENTD_CONTEXT_TOKENS", defaultContextTokens), "modelin bağlam penceresi (token); %75'inde eski adımlar özetlenir, 0: kapalı (env AGENTD_CONTEXT_TOKENS)")
 	logDir := fl.String("log-dir", dataPath("logs"), "kırpılan araç çıktılarının tam halinin yazıldığı dizin (boş: yazılmaz)")
 	readOnly := fl.Bool("read-only", false, "yalnızca okuma araçları (edit_file ve bash_exec kapalı)")
@@ -218,7 +219,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	sess, err := agent.Build(ctx, agent.Options{
 		SessionID: sessionID, Workspace: *workspace,
 		BaseURL: *baseURL, APIKey: apiKey, Model: *model, Timeout: *timeout, MaxSteps: *maxSteps, ReadOnly: *readOnly,
-		ContextTokens: *contextTokens, LogDir: *logDir, ReasoningEffort: *reasoning,
+		ContextTokens: *contextTokens, LogDir: *logDir, ReasoningEffort: *reasoning, TokenBudget: *tokenBudget, Retry: &retryPolicy,
 		Store: st, Audit: auditLog, Approver: approver, Bus: bus, Logger: logger,
 	})
 	if err != nil {
@@ -241,6 +242,10 @@ func run(ctx context.Context, args []string, env runEnv) int {
 		logger.Warn("oturum onay beklerken duraklatıldı", "session", sessionID,
 			"sürdürmek için", "agentd --resume "+sessionID)
 		return exitPaused
+	case errors.Is(err, engine.ErrTokenBudget):
+		logger.Error("token bütçesi aşıldı", "err", err, "steps", res.Steps,
+			"sürdürmek için", "agentd --resume "+sessionID+" (gerekirse --token-budget ile)")
+		return 1
 	case err != nil:
 		logger.Error("oturum başarısız", "err", err, "steps", res.Steps)
 		return 1
@@ -274,6 +279,9 @@ func envInt(key string, fallback int) int {
 	}
 	return fallback
 }
+
+// retryPolicy, sağlayıcı yeniden deneme ayarıdır (testler kısaltır).
+var retryPolicy = llm.DefaultRetry
 
 // exitPaused, oturum onay beklerken duraklatıldığında dönen çıkış kodudur.
 const exitPaused = 3

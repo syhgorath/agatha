@@ -47,7 +47,12 @@ type Options struct {
 
 	ContextTokens   int    // modelin bağlam penceresi; 0: sıkıştırma kapalı
 	ReasoningEffort string // none|low|medium|high; "": gönderilmez (sunucu varsayılanı)
-	LogDir          string // kırpılan çıktıların tam halinin yazıldığı dizin; "": yazılmaz
+	TokenBudget     int    // oturum başına en fazla token; 0: sınırsız
+	// Breaker, sağlayıcı devre kesicisidir; daemon tüm oturumlara aynısını verir.
+	// nil: bu oturuma özel bir tane kurulur.
+	Breaker *llm.Breaker
+	Retry   *llm.RetryPolicy // nil: llm.DefaultRetry
+	LogDir  string           // kırpılan çıktıların tam halinin yazıldığı dizin; "": yazılmaz
 
 	Store    *store.Store // nil: kalıcılık kapalı
 	Audit    *audit.Logger
@@ -127,9 +132,36 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 
 	client := llm.NewClient(o.BaseURL, o.APIKey, o.Model, o.Timeout)
 	client.ReasoningEffort = o.ReasoningEffort
-	sess.Engine = engine.New(client, registry, o.Bus, cfg)
+	breaker := o.Breaker
+	if breaker == nil {
+		breaker = NewBreaker()
+	}
+	retry := llm.DefaultRetry
+	if o.Retry != nil {
+		retry = *o.Retry
+	}
+	provider := &llm.Resilient{Inner: client, Retry: retry, Breaker: breaker,
+		OnRetry: func(attempt int, wait time.Duration, err error) {
+			text, _ := cfg.Redactor.Redact(err.Error())
+			o.Logger.Warn("model isteği başarısız; yeniden denenecek", "deneme", fmt.Sprintf("%d/%d", attempt+1, retry.MaxAttempts),
+				"bekleme", wait, "hata", text)
+			if o.Audit != nil {
+				o.Audit.Log(audit.Record{SessionID: o.SessionID, Event: audit.EventLLMRetry, Step: attempt, Error: text,
+					Detail: fmt.Sprintf("retry in %s", wait)})
+			}
+		}}
+	cfg.TokenBudget = o.TokenBudget
+	sess.Engine = engine.New(provider, registry, o.Bus, cfg)
 	return sess, nil
 }
+
+// NewBreaker, varsayılan ayarlı sağlayıcı devre kesicisidir
+// (docs/specs/configuration-schema.md: 3 hata, 60 sn).
+func NewBreaker() *llm.Breaker { return llm.NewBreaker(3, 60*time.Second) }
+
+// DefaultTokenBudget, oturum başına varsayılan token bütçesidir
+// (docs/specs/configuration-schema.md: session_max_tokens).
+const DefaultTokenBudget = 100000
 
 // MaxMemoryNotes, yeni bir oturuma verilen en fazla proje hafızası notudur (en yeniler).
 const MaxMemoryNotes = 20
