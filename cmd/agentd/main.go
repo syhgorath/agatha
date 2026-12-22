@@ -81,6 +81,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 		fmt.Fprintf(stderr, "Kullanım: agentd [bayraklar] \"<istek>\"\n"+
 			"         agentd --daemon \"<istek>\"     (isteği arka plandaki daemon'a gönder)\n"+
 			"         agentd serve | sessions | attach <oturum> | cancel <oturum>\n"+
+			"         agentd --resume <oturum> [\"ek talimat\"]   (kesilmiş oturumu sürdür)\n"+
 			"         agentd checkpoints [--workspace dizin]\n"+
 			"         agentd rollback [--workspace dizin] [--yes] <ref>\n\nBayraklar:\n")
 		fl.PrintDefaults()
@@ -102,6 +103,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	showVersion := fl.Bool("version", false, "sürümü yazdır ve çık")
 	useDaemon := fl.Bool("daemon", false, "isteği çalışan daemon'a gönder (agentd serve)")
 	socket := fl.String("socket", defaultSocket(), "daemon soketi (env AGENTD_SOCKET_PATH)")
+	resumeID := fl.String("resume", "", "kesilmiş (paused/failed) oturumu kayıtlı geçmişinden sürdür; istek metni verilirse ek talimattır")
 
 	if err := fl.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -115,11 +117,14 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	}
 
 	prompt := strings.TrimSpace(strings.Join(fl.Args(), " "))
-	if prompt == "" {
+	if prompt == "" && *resumeID == "" {
 		fl.Usage()
 		return 2
 	}
 
+	if *useDaemon && *resumeID != "" {
+		return runSubmit(ctx, *socket, daemon.Message{Type: daemon.TypeResume, SessionID: *resumeID, Prompt: prompt}, env)
+	}
 	if *useDaemon {
 		root, err := filepath.Abs(*workspace)
 		if err != nil {
@@ -172,6 +177,31 @@ func run(ctx context.Context, args []string, env runEnv) int {
 		recoverSessions(ctx, st, logger)
 	}
 
+	var resume *store.ResumeInfo
+	if *resumeID != "" {
+		if st == nil {
+			logger.Error("--resume kalıcı geçmiş gerektirir; --db boş olamaz")
+			return 2
+		}
+		ri, err := st.LoadForResume(ctx, *resumeID, otherOwnerAlive)
+		if err != nil {
+			logger.Error("oturum sürdürülemiyor", "session", *resumeID, "err", err)
+			return 1
+		}
+		if flagSet(fl, "workspace") {
+			if abs, _ := filepath.Abs(*workspace); abs != ri.Workspace {
+				logger.Error("oturum başka bir workspace'e ait", "session", ri.ID, "workspace", ri.Workspace)
+				return 2
+			}
+		}
+		resume = &ri
+		sessionID, *workspace = ri.ID, ri.Workspace
+		*readOnly = *readOnly || ri.ReadOnly
+		if !flagSet(fl, "model") {
+			*model = ri.Model
+		}
+	}
+
 	var approver security.Approver = security.DenyAll{}
 	if env.interactive {
 		approver = newCLIApprover(env.stdin, stderr)
@@ -195,12 +225,18 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	defer sess.Close()
 	eng, root := sess.Engine, sess.Workspace
 
-	logger.Info("agentd başlıyor", "version", Version, "session", sessionID, "model", *model, "url", *baseURL, "workspace", root)
-	res, err := eng.Run(ctx, prompt)
+	logger.Info("agentd başlıyor", "version", Version, "session", sessionID, "model", *model, "url", *baseURL, "workspace", root,
+		"resume", resume != nil)
+	var res *engine.Result
+	if resume != nil {
+		res, err = eng.Resume(ctx, resume.Messages, prompt)
+	} else {
+		res, err = eng.Run(ctx, prompt)
+	}
 	switch {
 	case errors.Is(err, security.ErrApprovalTimeout):
-		logger.Warn("oturum onay beklerken duraklatıldı; tek seferlik kipte devam ettirilemez (daemon kipi: agentd serve)",
-			"session", sessionID)
+		logger.Warn("oturum onay beklerken duraklatıldı", "session", sessionID,
+			"sürdürmek için", "agentd --resume "+sessionID)
 		return exitPaused
 	case err != nil:
 		logger.Error("oturum başarısız", "err", err, "steps", res.Steps)
@@ -239,6 +275,14 @@ func envInt(key string, fallback int) int {
 // exitPaused, oturum onay beklerken duraklatıldığında dönen çıkış kodudur.
 const exitPaused = 3
 
+// otherOwnerAlive, oturumun sahibi olan sürecin hâlâ çalışıp çalışmadığını
+// söyler; sahibi bu süreçse çalışmıyor sayılır. Bu süreçte oturum ya bitmiştir
+// (tek seferlik kip) ya da daemon onu canlı oturumlarında tutuyordur (daemon
+// sürdürmeden önce bunu ayrıca denetler).
+func otherOwnerAlive(pid int, started string) bool {
+	return pid != os.Getpid() && proc.Alive(pid, started)
+}
+
 // recoverSessions, sahibi artık çalışmayan yarım oturumları kapatır.
 func recoverSessions(ctx context.Context, st *store.Store, logger *slog.Logger) {
 	rep, err := st.Recover(ctx, proc.Alive)
@@ -248,6 +292,9 @@ func recoverSessions(ctx context.Context, st *store.Store, logger *slog.Logger) 
 	}
 	if len(rep.Failed)+len(rep.Abandoned) > 0 {
 		logger.Info("yarım kalan oturumlar kapatıldı", "failed", len(rep.Failed), "abandoned", len(rep.Abandoned))
+	}
+	for _, id := range rep.Resumable {
+		logger.Info("kesilmiş oturum sürdürülebilir", "session", id, "komut", "agentd --resume "+id)
 	}
 	if len(rep.Skipped) > 0 {
 		logger.Debug("başka bir süreçte çalışan oturumlara dokunulmadı", "count", len(rep.Skipped))

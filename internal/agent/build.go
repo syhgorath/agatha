@@ -90,7 +90,7 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 		SessionID: o.SessionID, Workspace: root, Provider: "openai-compatible",
 		MaxSteps: o.MaxSteps, Model: o.Model, Approver: o.Approver, Audit: o.Audit,
 		Redactor: redact.New(o.APIKey, os.Getenv("OPENAI_API_KEY"), os.Getenv("ANTHROPIC_API_KEY")),
-		OwnerPID: os.Getpid(), Logger: o.Logger,
+		OwnerPID: os.Getpid(), Logger: o.Logger, ReadOnly: o.ReadOnly,
 	}
 	cfg.OwnerStarted, _ = proc.StartTime(cfg.OwnerPID)
 	cfg.ContextTokens = o.ContextTokens

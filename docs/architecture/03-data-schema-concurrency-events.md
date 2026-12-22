@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 
 ### DDL Çekirdek Tablo Şemaları
 
-> **Uygulama notu (Faz 2c):** Faz 2'de kullanılan tablolar (`sessions`, `events`, `tool_calls`, `approvals`, `token_usage`, `checkpoints`) ve indeksleri [`internal/store/migrations/001_core.sql`](../../internal/store/migrations/001_core.sql) ile kurulur. `decisions`, `dag_*` ve `artifacts` tabloları ilgili fazlarda (Faz 4/6) ayrı migration'larla eklenecektir. `sessions.status` 24 saat devam ettirilmeyen `PAUSED` oturumlar için `abandoned` değerini de kabul eder.
+> **Uygulama notu (Faz 2c):** Faz 2'de kullanılan tablolar (`sessions`, `events`, `tool_calls`, `approvals`, `token_usage`, `checkpoints`) ve indeksleri [`internal/store/migrations/001_core.sql`](../../internal/store/migrations/001_core.sql) ile kurulur. `decisions`, `dag_*` ve `artifacts` tabloları ilgili fazlarda (Faz 4/6) ayrı migration'larla eklenecektir. `sessions.status` 24 saat devam ettirilmeyen `PAUSED` oturumlar için `abandoned` değerini de kabul eder. Faz 3b: `003_messages.sql` kalıcı konuşma geçmişi için `messages(session_id, seq, role, message_json)` tablosunu ve `sessions.read_only` sütununu ekler; geçmişi kayıtlı oturumlar çökme sonrası `paused` kalır ve `agentd --resume` ile sürdürülür.
 
 ```sql
 -- Oturum Yönetimi Tablosu
