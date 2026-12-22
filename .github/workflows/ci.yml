@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  # macOS'u bir PR dalında elle koşmak için: Actions → CI → Run workflow.
   workflow_dispatch:
 
 permissions:
@@ -20,12 +19,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # PTY çalışma zamanının birincil hedefleri Linux ve macOS. PR'larda
-        # yalnızca Linux koşar: GitHub'ın macOS makineleri zaman zaman
-        # saatlerce atanamıyor ("not acquired by Runner") ve PR'ı bekletiyordu.
-        # macOS, main'e her push'ta ve elle tetiklemede koşar; geliştirme
-        # makinesi macOS olduğu için yerel testler de macOS'u kapsar.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
+        # macOS ayrı iş akışındadır (ci-macos.yml): GitHub'ın macOS makineleri
+        # zaman zaman saatlerce atanamıyor ve bu iş akışını kırmızıya
+        # boyuyordu. Bu kontrol yalnızca kod kaynaklı hatalarda düşer.
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
