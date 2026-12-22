@@ -8,8 +8,9 @@ import (
 )
 
 // Gerçek denemede (qwen3:8b) dosyada tek tab varken model old_text'i iki tabla
-// gönderdi, dosyayı yeniden okudu ve aynı hatayı tekrarladı. Hata mesajı
-// eşleşen satırı ve gerçek girintisini göstermeli; dosya değişmemeli.
+// gönderdi, dosyayı yeniden okudu ve aynı hatayı tekrarladı. Girinti
+// genişliği farklıysa düzenleme uygulanmaz; hata eşleşen satırı read_file'daki
+// gibi (tablar boşluk) gösterir ve dosya değişmez.
 func TestEditWhitespaceHint(t *testing.T) {
 	const calc = "package calc\n\n// Add iki sayının toplamını döner.\nfunc Add(a, b int) int {\n\treturn a - b\n}\n"
 	cases := []struct {
@@ -20,11 +21,11 @@ func TestEditWhitespaceHint(t *testing.T) {
 		notWant []string
 	}{
 		{name: "extra tab (real run)", content: calc, old: "\t\treturn a - b",
-			want: []string{"matches lines 5-5 except for whitespace", `5 | "\treturn a - b"`}},
-		{name: "spaces instead of tab, multi-line", content: calc, old: "func Add(a, b int) int {\n    return a - b\n}",
-			want: []string{"matches lines 4-6", `4 | "func Add(a, b int) int {"`, `5 | "\treturn a - b"`, `6 | "}"`}},
+			want: []string{"matches lines 5-5 except for whitespace", `5 | "    return a - b"`}, notWant: []string{`\t`}},
+		{name: "two spaces instead of a tab, multi-line", content: calc, old: "func Add(a, b int) int {\n  return a - b\n}",
+			want: []string{"matches lines 4-6", `4 | "func Add(a, b int) int {"`, `5 | "    return a - b"`, `6 | "}"`}},
 		{name: "CRLF file", content: "a\r\n\tb\r\n", old: "  b",
-			want: []string{"matches lines 2-2", `2 | "\tb"`}, notWant: []string{`\r`}},
+			want: []string{"matches lines 2-2", `2 | "    b"`}, notWant: []string{`\r`, `\t`}},
 		{name: "ambiguous", content: "x\n\tdup()\ny\n\tdup()\n", old: "dup() ",
 			want: []string{"matches 2 places"}, notWant: []string{"exact lines"}},
 		{name: "really different text", content: calc, old: "\treturn a * b",
@@ -65,7 +66,7 @@ func TestEditWhitespaceHintLongBlock(t *testing.T) {
 	var file, old strings.Builder
 	for i := 0; i < maxHintLines+5; i++ {
 		file.WriteString("\tline\n")
-		old.WriteString("  line\n")
+		old.WriteString("  line\n") // genişlik 2, dosyada 4: eşleşmez, yalnızca ipucu
 	}
 	root := t.TempDir()
 	write(t, filepath.Join(root, "f.txt"), "start\n"+file.String())
@@ -74,7 +75,7 @@ func TestEditWhitespaceHintLongBlock(t *testing.T) {
 		t.Fatal("expected error")
 	}
 	msg := a.Err.Error()
-	if !strings.Contains(msg, "matches lines 2-36") || strings.Contains(msg, `"\tline"`) || len(msg) > 400 {
+	if !strings.Contains(msg, "matches lines 2-36") || strings.Contains(msg, `line"`) || len(msg) > 400 {
 		t.Fatalf("long-block hint wrong (%d bytes):\n%s", len(msg), msg)
 	}
 }
