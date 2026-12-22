@@ -106,6 +106,7 @@ func (t *ReadFileTool) Execute(_ context.Context, argsJSON string) (string, erro
 
 	var b strings.Builder
 	lineNum := 0
+	expanded := false
 	for {
 		line, err := br.ReadString('\n')
 		if line == "" && err != nil {
@@ -117,6 +118,9 @@ func (t *ReadFileTool) Execute(_ context.Context, argsJSON string) (string, erro
 		lineNum++
 		if lineNum >= start && lineNum <= end {
 			line = strings.TrimRight(line, "\r\n")
+			if shown := ExpandIndent(line); shown != line {
+				line, expanded = shown, true
+			}
 			if len(line) > MaxLineBytes {
 				line = line[:MaxLineBytes] + " …(satır kırpıldı)"
 			}
@@ -127,6 +131,9 @@ func (t *ReadFileTool) Execute(_ context.Context, argsJSON string) (string, erro
 		}
 	}
 
+	if expanded {
+		fmt.Fprintf(&b, "(satır başındaki tablar %d boşluk olarak gösterildi; edit_file'da girintiyi böyle boşlukla yazın, dosyanın kendi biçimine çevrilir)\n", TabWidth)
+	}
 	if limited && lineNum > end {
 		fmt.Fprintf(&b, "(toplam %d satır; ilk %d satır gösterildi, devamı için start_line kullanın)\n", lineNum, end)
 	} else {

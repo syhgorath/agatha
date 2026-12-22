@@ -32,8 +32,9 @@ func (t *EditFileTool) Definition() llm.ToolDef {
 		Type: "function",
 		Function: llm.FunctionDef{
 			Name: "edit_file",
-			Description: "Replace one exact block of text in a workspace file. old_text must appear exactly once in the file; " +
-				"include enough surrounding lines to make it unique. Every edit needs the user's approval.",
+			Description: "Replace one block of text in a workspace file. old_text must appear exactly once in the file; " +
+				"include enough surrounding lines to make it unique. Write indentation with spaces, as read_file shows it; " +
+				"it is converted to the file's own indentation (tabs or spaces). Every edit needs the user's approval.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -49,78 +50,126 @@ func (t *EditFileTool) Definition() llm.ToolDef {
 
 // Assess, düzenlemeyi diske dokunmadan doğrular ve onay kartını hazırlar.
 // Geçersiz bir düzenleme kullanıcıya sorulmadan modele hata olarak döner.
+// Karttaki fark, dosyaya yazılacak metnin tam kendisidir (girinti çevrilmiş hali).
 func (t *EditFileTool) Assess(argsJSON string) security.Assessment {
-	args, path, _, err := t.prepare(argsJSON)
+	p, err := t.prepare(argsJSON)
 	if err != nil {
 		return security.Assessment{Decision: security.PolicyRequiresApproval, Err: err}
 	}
-	rel, _ := filepath.Rel(t.realRoot(), path)
-	added, removed := lineCount(args.NewText), lineCount(args.OldText)
+	rel, _ := filepath.Rel(t.realRoot(), p.path)
 	return security.Assessment{
 		Decision:      security.PolicyRequiresApproval,
 		Transactional: true,
 		Risk:          security.RiskMedium,
-		Summary:       fmt.Sprintf("edit_file %s (+%d, -%d)", filepath.ToSlash(rel), added, removed),
-		Detail:        preview(args.OldText, args.NewText),
+		Summary:       fmt.Sprintf("edit_file %s (+%d, -%d)", filepath.ToSlash(rel), lineCount(p.added), lineCount(p.removed)),
+		Detail:        preview(p.removed, p.added),
 	}
 }
 
 func (t *EditFileTool) Execute(_ context.Context, argsJSON string) (string, error) {
-	args, path, content, err := t.prepare(argsJSON)
+	p, err := t.prepare(argsJSON)
 	if err != nil {
 		return "", err
 	}
-
-	info, err := os.Stat(path)
+	info, err := os.Stat(p.path)
 	if err != nil {
-		return "", pathError(args.Path, err)
+		return "", pathError(p.args.Path, err)
 	}
-	updated := strings.Replace(content, args.OldText, args.NewText, 1)
-	if err := writeAtomic(path, []byte(updated), info.Mode().Perm()); err != nil {
-		return "", pathError(args.Path, err)
+	if err := writeAtomic(p.path, []byte(p.updated), info.Mode().Perm()); err != nil {
+		return "", pathError(p.args.Path, err)
 	}
-	return fmt.Sprintf("%s güncellendi (+%d, -%d satır).\n", args.Path, lineCount(args.NewText), lineCount(args.OldText)), nil
+	return fmt.Sprintf("%s güncellendi (+%d, -%d satır).\n", p.args.Path, lineCount(p.added), lineCount(p.removed)), nil
+}
+
+// editPlan, doğrulanmış bir düzenlemedir: removed dosyadan çıkan, added
+// dosyaya giren metnin kendisidir; updated dosyanın yeni içeriğidir.
+type editPlan struct {
+	args           editArgs
+	path           string
+	updated        string
+	removed, added string
 }
 
 // prepare, argümanları ayrıştırır, yolu jail'e hapseder ve old_text'in
-// dosyada tam olarak bir kez geçtiğini doğrular.
-func (t *EditFileTool) prepare(argsJSON string) (editArgs, string, string, error) {
-	var args editArgs
-	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return args, "", "", fmt.Errorf("INVALID_ARGS: %w", err)
+// dosyada tam olarak bir kez geçtiğini doğrular. old_text birebir geçmiyorsa
+// satırlar girinti genişliğine göre eşleştirilir (read_file tabları boşluk
+// gösterir, bkz. TabWidth). Her iki durumda new_text'in girintisi dosyanın
+// kendi biçimine çevrilir.
+func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
+	var p editPlan
+	if err := json.Unmarshal([]byte(argsJSON), &p.args); err != nil {
+		return p, fmt.Errorf("INVALID_ARGS: %w", err)
 	}
+	args := p.args
 	switch {
 	case args.Path == "":
-		return args, "", "", fmt.Errorf("INVALID_ARGS: path is required")
+		return p, fmt.Errorf("INVALID_ARGS: path is required")
 	case args.OldText == "":
-		return args, "", "", fmt.Errorf("INVALID_ARGS: old_text is required")
+		return p, fmt.Errorf("INVALID_ARGS: old_text is required")
 	case args.OldText == args.NewText:
-		return args, "", "", fmt.Errorf("INVALID_ARGS: old_text and new_text are identical")
+		return p, fmt.Errorf("INVALID_ARGS: old_text and new_text are identical")
 	}
 
 	path, err := ResolveInRoot(t.Root, args.Path)
 	if err != nil {
-		return args, "", "", err
+		return p, err
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return args, "", "", pathError(args.Path, err)
+		return p, pathError(args.Path, err)
 	}
 	if info.IsDir() {
-		return args, "", "", fmt.Errorf("INVALID_ARGS: %s is a directory", args.Path)
+		return p, fmt.Errorf("INVALID_ARGS: %s is a directory", args.Path)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return args, "", "", pathError(args.Path, err)
+		return p, pathError(args.Path, err)
 	}
 	content := string(data)
+	p.path = path
+	lines := strings.Split(content, "\n")
+
 	switch n := strings.Count(content, args.OldText); {
-	case n == 0:
-		return args, "", "", fmt.Errorf("INVALID_ARGS: old_text not found in %s; read the file again and copy the exact text%s", args.Path, whitespaceHint(content, args.OldText))
+	case n == 1:
+		at := strings.Index(content, args.OldText)
+		first := strings.Count(content[:at], "\n")
+		region := lines[first : first+strings.Count(args.OldText, "\n")+1]
+		lineStart := at == 0 || content[at-1] == '\n'
+		p.removed = args.OldText
+		p.added = reindent(args.NewText, tabStyle(path, region, lines), !lineStart)
+		p.updated = content[:at] + p.added + content[at+len(args.OldText):]
+		return p, nil
 	case n > 1:
-		return args, "", "", fmt.Errorf("INVALID_ARGS: old_text occurs %d times in %s; include more surrounding lines to make it unique", n, args.Path)
+		return p, fmt.Errorf("INVALID_ARGS: old_text occurs %d times in %s; include more surrounding lines to make it unique", n, args.Path)
 	}
-	return args, path, content, nil
+
+	want := textLines(args.OldText)
+	if strings.TrimSpace(args.OldText) != "" {
+		switch m := matchIndented(lines, want); len(m) {
+		case 1:
+			i, k := m[0], len(want)
+			region := lines[i : i+k]
+			crlf := strings.HasSuffix(region[0], "\r")
+			var added []string
+			if args.NewText != "" {
+				added = textLines(reindent(strings.ReplaceAll(args.NewText, "\r\n", "\n"), tabStyle(path, region, lines), false))
+				if crlf {
+					for j := range added {
+						added[j] += "\r"
+					}
+				}
+			}
+			out := append(append(append([]string{}, lines[:i]...), added...), lines[i+k:]...)
+			p.updated = strings.Join(out, "\n")
+			p.removed = strings.Join(region, "\n")
+			p.added = strings.Join(added, "\n")
+			return p, nil
+		case 0:
+		default:
+			return p, fmt.Errorf("INVALID_ARGS: old_text occurs %d times in %s; include more surrounding lines to make it unique", len(m), args.Path)
+		}
+	}
+	return p, fmt.Errorf("INVALID_ARGS: old_text not found in %s; read the file again and copy the exact text%s", args.Path, whitespaceHint(content, args.OldText))
 }
 
 func (t *EditFileTool) realRoot() string {
@@ -197,10 +246,11 @@ const maxHintLines = 30
 // whitespaceHint, old_text yalnızca boşluklarda (girinti, satır sonu boşluğu,
 // \r) farklı olarak dosyada geçiyorsa bunu ve dosyadaki gerçek satırları
 // gösteren bir ipucu döner. Gerçek bir modelle denemede model tek tab yerine
-// iki tab yazdı ve dosyayı yeniden okuyup aynı hatayı tekrarladı; tablar
-// okunan çıktıda görünmediği için satırlar %q ile (\t açıkça) gösterilir.
-// Düzenleme kendiliğinden uygulanmaz: onay kartındaki fark, dosyaya yazılacak
-// olanın tam kendisi olmalıdır.
+// iki tab yazdı ve dosyayı yeniden okuyup aynı hatayı tekrarladı. Girinti
+// genişliği aynıysa prepare zaten eşleştirir; bu ipucu genişlik farklıyken
+// (ör. fazladan bir girinti düzeyi) devreye girer. Satırlar read_file'daki
+// gibi (tablar boşluk) ve %q ile gösterilir; tahmin edilen düzenleme
+// kendiliğinden uygulanmaz.
 func whitespaceHint(content, old string) string {
 	want := strings.Split(strings.ReplaceAll(old, "\r\n", "\n"), "\n")
 	for len(want) > 0 && strings.TrimSpace(want[0]) == "" {
@@ -239,9 +289,9 @@ func whitespaceHint(content, old string) string {
 		b.WriteString("read those lines and copy their exact indentation")
 		return b.String()
 	}
-	b.WriteString("the exact lines in the file, quoted (\\t is a tab), are:")
+	b.WriteString("the lines in the file, quoted, with indentation shown as read_file shows it, are:")
 	for j := range want {
-		fmt.Fprintf(&b, "\n%4d | %q", first+j+1, strings.TrimRight(lines[first+j], "\r"))
+		fmt.Fprintf(&b, "\n%4d | %q", first+j+1, ExpandIndent(strings.TrimRight(lines[first+j], "\r")))
 	}
 	return b.String()
 }
