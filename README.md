@@ -2,7 +2,7 @@
 
 Go ile yazılan, tek ikili dosya (single binary) olarak dağıtılan, yerel ve bulut modelleri birlikte kullanabilen otonom kodlama ajanı ve orkestrasyon platformu.
 
-> **Durum: Faz 2 tamamlandı.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır.
+> **Durum: Faz 3a.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
 
 ## Hızlı başlangıç
 
@@ -41,6 +41,10 @@ Değişiklikleri sonradan geri almak için:
 ```
 
 Geri almadan önce mevcut hal de yedeklenir; geri almanın kendisi de aynı yolla geri alınabilir. `.gitignore`'daki dosyalar checkpoint'e girmez.
+
+Bağlam penceresi `--context-tokens` ile verilir (varsayılan 8192). Ollama kullanıyorsanız sunucunun penceresini de aynı değere ayarlayın (`OLLAMA_CONTEXT_LENGTH=8192 ollama serve`); aksi halde Ollama daha küçük bir pencereyle çalışıp bağlamı sessizce kesebilir. Ajan ilk model çağrısından sonra sunucunun gerçek penceresini sorar (Ollama `/api/ps`, llama.cpp `llama-server` `/props`); sunucununki daha küçükse uyarır ve sıkıştırmayı ona göre yapar.
+
+Model boş bir yanıt verirse (ne metin ne araç çağrısı; düşünme modellerinde, ör. `qwen3`, görülür) ajan en fazla 3 kez yeniden dener, yine boşsa oturumu hata ile bitirir.
 
 Tüm bayraklar için `./bin/agentd -h`. Testler, gerçek model yerine `httptest` ile senaryo yazılmış sahte bir model kullanır:
 

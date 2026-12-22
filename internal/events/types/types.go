@@ -68,3 +68,12 @@ type ApprovalRequested struct {
 	Items []ApprovalItem `json:"items"`
 	Step  int            `json:"step"`
 }
+
+// ContextCompacted (v1): bağlam penceresine sığmak için eski adımlar özetlendi ya da atıldı.
+type ContextCompacted struct {
+	Method       string `json:"method"` // summary | fallback
+	BeforeTokens int    `json:"before_tokens"`
+	AfterTokens  int    `json:"after_tokens"`
+	Messages     int    `json:"messages"` // özetlenen/atılan mesaj sayısı
+	Step         int    `json:"step"`
+}

@@ -3,6 +3,7 @@ package fs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,11 +126,12 @@ func TestReadFileLimitsLargeFiles(t *testing.T) {
 	if n := strings.Count(got, " | "); n != MaxReadLines {
 		t.Fatalf("returned %d lines, want %d", n, MaxReadLines)
 	}
-	if !strings.Contains(got, "toplam 2006 satır; ilk 2000 satır gösterildi") {
+	if want := fmt.Sprintf("toplam %d satır; ilk %d satır gösterildi", MaxReadLines+6, MaxReadLines); !strings.Contains(got, want) {
 		t.Fatalf("missing limit notice: %q", got[len(got)-120:])
 	}
 
-	got, err = tool.Execute(context.Background(), `{"path":"big.txt","start_line":2006,"end_line":2006}`)
+	last := MaxReadLines + 6
+	got, err = tool.Execute(context.Background(), fmt.Sprintf(`{"path":"big.txt","start_line":%d,"end_line":%d}`, last, last))
 	if err != nil {
 		t.Fatal(err)
 	}

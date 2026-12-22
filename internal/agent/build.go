@@ -17,11 +17,13 @@ import (
 	"github.com/syhgorath/agatha/internal/events"
 	gitpkg "github.com/syhgorath/agatha/internal/git"
 	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/memory"
 	"github.com/syhgorath/agatha/internal/proc"
 	"github.com/syhgorath/agatha/internal/redact"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/store"
 	"github.com/syhgorath/agatha/internal/tools"
+	"github.com/syhgorath/agatha/internal/tools/fs"
 	"github.com/syhgorath/agatha/internal/tools/shell"
 )
 
@@ -40,6 +42,9 @@ type Options struct {
 	Timeout  time.Duration
 	MaxSteps int
 	ReadOnly bool // true: edit_file ve bash_exec kapalı
+
+	ContextTokens int    // modelin bağlam penceresi; 0: sıkıştırma kapalı
+	LogDir        string // kırpılan çıktıların tam halinin yazıldığı dizin; "": yazılmaz
 
 	Store    *store.Store // nil: kalıcılık kapalı
 	Audit    *audit.Logger
@@ -80,9 +85,12 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 		SessionID: o.SessionID, Workspace: root, Provider: "openai-compatible",
 		MaxSteps: o.MaxSteps, Model: o.Model, Approver: o.Approver, Audit: o.Audit,
 		Redactor: redact.New(o.APIKey, os.Getenv("OPENAI_API_KEY"), os.Getenv("ANTHROPIC_API_KEY")),
-		OwnerPID: os.Getpid(),
+		OwnerPID: os.Getpid(), Logger: o.Logger,
 	}
 	cfg.OwnerStarted, _ = proc.StartTime(cfg.OwnerPID)
+	cfg.ContextTokens = o.ContextTokens
+	cfg.Truncator = memory.NewTruncator(o.LogDir, o.SessionID)
+	cfg.ProjectNotes = projectNotes(root, cfg.Redactor)
 	if o.Store != nil {
 		cfg.Store = o.Store
 	}
@@ -109,4 +117,30 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 	client := llm.NewClient(o.BaseURL, o.APIKey, o.Model, o.Timeout)
 	sess.Engine = engine.New(client, registry, o.Bus, cfg)
 	return sess, nil
+}
+
+// maxProjectNotes, AGENT.md'den modele eklenen en fazla bayttır.
+const maxProjectNotes = 8 * 1024
+
+// projectNotes, workspace kökündeki AGENT.md (yoksa AGENTS.md) dosyasını
+// okur, kısaltır ve redakte eder. Dosya repo içeriğidir: motor onu güvenilmez
+// veri zarfıyla ekler, sistem talimatı yetkisi vermez.
+func projectNotes(root string, r *redact.Redactor) string {
+	for _, name := range []string{"AGENT.md", "AGENTS.md"} {
+		path, err := fs.ResolveInRoot(root, name)
+		if err != nil {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || len(data) == 0 {
+			continue
+		}
+		notes := string(data)
+		if len(notes) > maxProjectNotes {
+			notes = notes[:maxProjectNotes] + fmt.Sprintf("\n… (%s %d bayttan kısaltıldı)", name, len(data))
+		}
+		notes, _ = r.Redact(notes)
+		return notes
+	}
+	return ""
 }

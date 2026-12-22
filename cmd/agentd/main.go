@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -90,6 +91,8 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	workspace := fl.String("workspace", ".", "ajanın erişebileceği çalışma dizini (workspace root)")
 	maxSteps := fl.Int("max-steps", engine.DefaultMaxSteps, "en fazla model çağrısı")
 	timeout := fl.Duration("timeout", 120*time.Second, "tek bir model çağrısının zaman aşımı")
+	contextTokens := fl.Int("context-tokens", envInt("AGENTD_CONTEXT_TOKENS", defaultContextTokens), "modelin bağlam penceresi (token); %75'inde eski adımlar özetlenir, 0: kapalı (env AGENTD_CONTEXT_TOKENS)")
+	logDir := fl.String("log-dir", dataPath("logs"), "kırpılan araç çıktılarının tam halinin yazıldığı dizin (boş: yazılmaz)")
 	readOnly := fl.Bool("read-only", false, "yalnızca okuma araçları (edit_file ve bash_exec kapalı)")
 	auditPath := fl.String("audit-log", dataPath("audit.jsonl"), "JSONL audit log dosyası (boş: kapalı)")
 	dbPath := fl.String("db", envOr("AGENTD_DB_PATH", dataPath("agatha.db")), "SQLite veritabanı (boş: kapalı; env AGENTD_DB_PATH)")
@@ -176,6 +179,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	sess, err := agent.Build(ctx, agent.Options{
 		SessionID: sessionID, Workspace: *workspace,
 		BaseURL: *baseURL, APIKey: apiKey, Model: *model, Timeout: *timeout, MaxSteps: *maxSteps, ReadOnly: *readOnly,
+		ContextTokens: *contextTokens, LogDir: *logDir,
 		Store: st, Audit: auditLog, Approver: approver, Bus: bus, Logger: logger,
 	})
 	if err != nil {
@@ -212,6 +216,18 @@ func flagSet(fl *flag.FlagSet, name string) bool {
 		}
 	})
 	return found
+}
+
+// defaultContextTokens, model bağlam penceresinin varsayılanıdır. Ollama'nın
+// OpenAI uyumlu uç noktası pencereyi istek başına ayarlamaz; sunucu tarafında
+// OLLAMA_CONTEXT_LENGTH ile aynı değere ayarlanmalıdır.
+const defaultContextTokens = 8192
+
+func envInt(key string, fallback int) int {
+	if v, err := strconv.Atoi(os.Getenv(key)); err == nil {
+		return v
+	}
+	return fallback
 }
 
 // exitPaused, oturum onay beklerken duraklatıldığında dönen çıkış kodudur.

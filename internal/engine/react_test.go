@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -218,4 +219,63 @@ func stateStrings(s []types.State) []string {
 		out[i] = string(v)
 	}
 	return out
+}
+
+// Gerçek denemede qwen3:8b bir adımda ne metin ne araç çağrısı döndürdü; motor
+// bunu boş yanıtlı "tamamlandı" saydı ve dosya hiç düzeltilmedi.
+func TestRunEmptyReplyIsRetried(t *testing.T) {
+	empty := llm.Message{Role: llm.RoleAssistant}
+	p := &scriptedProvider{replies: []llm.Message{empty, empty, {Role: llm.RoleAssistant, Content: "bitti"}}}
+	e := New(p, &fakeTools{}, nil, Config{})
+	res, err := e.Run(context.Background(), "x")
+	if err != nil || res.Answer != "bitti" || res.Steps != 3 {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	for i, call := range p.calls[1:] {
+		// Boş asistan mesajı geçmişe girmez (modeli yeniden boş yanıta itiyordu);
+		// dürtme mesajı yalnızca bir kez eklenir.
+		nudges := 0
+		for _, m := range call {
+			if m.Role == llm.RoleAssistant && m.Content == "" && len(m.ToolCalls) == 0 {
+				t.Fatalf("retry %d: empty assistant message kept in history", i+1)
+			}
+			if m.Content == msgEmptyReply {
+				nudges++
+			}
+		}
+		if nudges != 1 || call[len(call)-1].Content != msgEmptyReply {
+			t.Fatalf("retry %d: want exactly one nudge at the end, got %d: %+v", i+1, nudges, call[len(call)-1])
+		}
+	}
+}
+
+func TestRunRepeatedEmptyRepliesFail(t *testing.T) {
+	empty := llm.Message{Role: llm.RoleAssistant, Content: "  \n"}
+	replies := []llm.Message{}
+	for i := 0; i <= maxEmptyReplies; i++ {
+		replies = append(replies, empty)
+	}
+	p := &scriptedProvider{replies: append(replies, llm.Message{Role: llm.RoleAssistant, Content: "geç"})}
+	e := New(p, &fakeTools{}, nil, Config{})
+	res, err := e.Run(context.Background(), "x")
+	if !errors.Is(err, ErrEmptyAnswer) || e.State() != types.StateError || res.Answer != "" || len(p.calls) != maxEmptyReplies+1 {
+		t.Fatalf("res=%+v err=%v state=%s calls=%d", res, err, e.State(), len(p.calls))
+	}
+}
+
+// Sayaç art arda boş yanıtları sayar: arada araç çalıştıran bir adım sıfırlar.
+func TestRunEmptyRepliesCountedConsecutively(t *testing.T) {
+	empty := llm.Message{Role: llm.RoleAssistant}
+	var replies []llm.Message
+	for i := 0; i < 2; i++ {
+		for j := 0; j < maxEmptyReplies; j++ {
+			replies = append(replies, empty)
+		}
+		replies = append(replies, toolCall(fmt.Sprintf("c%d", i), "read_file", `{}`))
+	}
+	p := &scriptedProvider{replies: append(replies, llm.Message{Role: llm.RoleAssistant, Content: "bitti"})}
+	e := New(p, &fakeTools{outputs: map[string]string{"read_file": "x"}}, nil, Config{MaxSteps: 20})
+	if res, err := e.Run(context.Background(), "x"); err != nil || res.Answer != "bitti" {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
 }

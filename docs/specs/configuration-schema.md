@@ -211,7 +211,7 @@ router:
 # ------------------------------------------------------------------------------
 memory:
   truncator:
-    log_dir: "/tmp/agent-logs"
+    log_dir: "~/.agentd/logs"          # /tmp herkesçe okunabilir; dizin 0700, dosyalar 0600, içerik redakte
     max_lines: 200
     max_bytes: 8192
     head_keep: 30

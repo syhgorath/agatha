@@ -15,8 +15,8 @@
 | Faz 2: PTY & Güvenlik | Hafta 2 | Güvenlik Kalkanı | Hassas Veri Redaksiyonu & Prompt Injection Zarfı | Giden bağlam regex secret maskeleme ve untrusted_tool_output veri izolasyonu | Kritik | Tamamlandı (2b; canlı akış tamponu Faz 4 TUI ile) |
 | Faz 2: PTY & Güvenlik | Hafta 2 | Kalıcılık | SQLite WAL Şeması & Migration (`internal/store`) | Oturum, `tool_calls`, onay ve audit tabloları; `embed.FS` migration. 2 fazlı tutarlılık kuralı ve audit kaydı bu katmana dayanır | Kritik | Tamamlandı (2c) |
 | Faz 2: PTY & Güvenlik | Hafta 2 | Gözlemlenebilirlik | Yapılandırılmış Audit Log & Onay UX | Komut/onay/token JSON denetim kaydı, session-allow ve git checkpoint rollback | Kritik | Tamamlandı (2c-2) |
-| Faz 3: Hafıza & MCP | Hafta 3 | Bağlam Yönetimi | Çıktı Kırpma (Truncation) | Uzun logları geçici dosyaya yazıp modele özet baş/son satırları verme | Yüksek | Planlandı |
-| Faz 3: Hafıza & MCP | Hafta 3 | Bağlam Yönetimi | Otomatik Sıkıştırma (Compaction) | Token kullanımı %75 eşiğine ulaştığında geçmişi özetleyip bağlamı temizleme | Yüksek | Planlandı |
+| Faz 3: Hafıza & MCP | Hafta 3 | Bağlam Yönetimi | Çıktı Kırpma (Truncation) | Uzun logları geçici dosyaya yazıp modele özet baş/son satırları verme | Yüksek | Tamamlandı (3a) |
+| Faz 3: Hafıza & MCP | Hafta 3 | Bağlam Yönetimi | Otomatik Sıkıştırma (Compaction) | Token kullanımı %75 eşiğine ulaştığında geçmişi özetleyip bağlamı temizleme | Yüksek | Tamamlandı (3a) |
 | Faz 3: Hafıza & MCP | Hafta 3 | Ekosistem | MCP İstemci Entegrasyonu | Stdio tabanlı harici MCP sunucularını dinamik olarak keşfetme ve araçları bağlama | Orta | Planlandı |
 | Faz 3: Hafıza & MCP | Hafta 3 | Dayanıklılık & Veri | Retry/Circuit Breaker, Token Bütçesi & Proje Hafızası | Provider retry/backoff, görev bazlı token limiti ve Faz 2'de kurulan SQLite deposu üzerinde karar/hafıza tabloları | Yüksek | Planlandı |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Çoklu Ajan | Alt Ajan (Sub-agent) Delegasyonu | Ana orkestratörün izole bağlamlı alt ajan başlatıp sonuç raporu alması | Yüksek | Planlandı |
@@ -35,6 +35,13 @@
 | Faz 6: Web & Paketleme | Hafta 6 | Kalite & Dağıtım | Eval Harness, agentd doctor & Çapraz Derleme | Scripted fake-model regresyon testleri, sistem tanı komutu ve goreleaser paketleme | Yüksek | Planlandı |
 
 ---
+
+### Faz 3 dilimleri
+
+- **3a — bağlam yönetimi:** `internal/memory` çıktı kırpma (200 satır / 8 KB üstü: tam çıktı redakte edilip `~/.agentd/logs/<oturum>/` altına 0600 izinle yazılır, modele baş/son 30 satır gider) ve bağlam sıkıştırma (%75'te; sistem mesajı ve asıl istek korunur, araç çağrıları yanıtlarından ayrılmaz, özet `system` değil veri olarak işaretli `user` mesajıdır, özetleme başarısızsa en eski adımlar atılır); `AGENT.md` proje notları (güvenilmez veri zarfıyla). Eval: E07.
+- **3b — kalıcı konuşma geçmişi:** oturum mesajlarının SQLite'ta tutulması, daemon yeniden başladıktan sonra yarım oturumun sürdürülmesi, oturumlar arası proje hafızası.
+- **3c — MCP istemcisi:** stdio MCP sunucuları, `mcp:<sunucu>:<araç>` izin ve redaksiyon. Eval: E08.
+- **3d — dayanıklılık:** sağlayıcı retry/backoff, circuit breaker, görev bazlı token bütçesi.
 
 ### Faz 2 dilimleri
 
