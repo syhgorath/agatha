@@ -57,7 +57,7 @@ const (
 	msgEmptyReply   = "Your last reply was empty: it had no text and no tool call. Continue the task: call a tool, or reply with your final answer as text."
 	msgFailedRepeat = "NOTE: you already made this exact call earlier and it failed with the same error. Repeating it will fail again: change the arguments or take a different approach."
 	msgInterrupted  = "INTERRUPTED: the session stopped before this call's result was recorded, so it may or may not have run. Check the workspace state before repeating it."
-	msgResumed      = "The session was interrupted and has now been resumed. Continue the original task from where it stopped; check the current state of the workspace first if an earlier call was interrupted."
+	msgResumed      = "The session was interrupted and has now been resumed. Continue the original task from where it stopped: do the remaining work with tool calls instead of only describing it. If an earlier call was interrupted, check the current state of the workspace first."
 	msgUnresolved   = "Your last tool call failed, so the task may not be done. If you can, fix it with another tool call. If you cannot, give a final answer that says clearly what is not finished and why; do not promise future actions."
 )
 
@@ -237,6 +237,11 @@ func (e *Engine) Resume(ctx context.Context, history []llm.Message, extra string
 		msgs[0].Content = e.cfg.SystemPrompt // güncel kurallar geçerli
 	}
 	note := msgResumed
+	if orig := originalRequest(msgs); orig != "" {
+		// Gerçek denemede sürdürülen model işi yapmak yerine çözümü anlatıp
+		// bitirdi; asıl isteği yeniden göstermek görevi hatırlatır.
+		note += "\n\nThe original request was:\n" + orig
+	}
 	if strings.TrimSpace(extra) != "" {
 		note += "\n\nAdditional instruction from the user:\n" + extra
 	}
@@ -247,6 +252,21 @@ func (e *Engine) Resume(ctx context.Context, history []llm.Message, extra string
 		}
 		return e.cfg.Store.ClaimSession(ctx, e.cfg.SessionID, e.cfg.OwnerPID, e.cfg.OwnerStarted)
 	})
+}
+
+// originalRequest, geçmişteki ilk kullanıcı isteğini (proje notları zarfı olmadan) döner.
+func originalRequest(msgs []llm.Message) string {
+	for _, m := range msgs {
+		if m.Role != llm.RoleUser {
+			continue
+		}
+		c := m.Content
+		if i := strings.LastIndex(c, "</untrusted_tool_output>"); i >= 0 && strings.HasPrefix(c, "Project notes from") {
+			c = c[i+len("</untrusted_tool_output>"):]
+		}
+		return strings.TrimSpace(c)
+	}
+	return ""
 }
 
 // RepairInterrupted, yanıtı kaydedilmemiş araç çağrılarına "kesildi" sonucu
