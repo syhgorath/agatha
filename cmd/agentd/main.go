@@ -28,6 +28,7 @@ import (
 	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/events"
 	"github.com/syhgorath/agatha/internal/events/types"
+	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/proc"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/store"
@@ -91,6 +92,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	workspace := fl.String("workspace", ".", "ajanın erişebileceği çalışma dizini (workspace root)")
 	maxSteps := fl.Int("max-steps", engine.DefaultMaxSteps, "en fazla model çağrısı")
 	timeout := fl.Duration("timeout", 120*time.Second, "tek bir model çağrısının zaman aşımı")
+	reasoning := fl.String("reasoning-effort", envOr("AGENTD_REASONING_EFFORT", ""), "düşünme modellerinde akıl yürütme: none|low|medium|high; boş: sunucu varsayılanı (env AGENTD_REASONING_EFFORT). Ollama'da none düşünmeyi kapatır")
 	contextTokens := fl.Int("context-tokens", envInt("AGENTD_CONTEXT_TOKENS", defaultContextTokens), "modelin bağlam penceresi (token); %75'inde eski adımlar özetlenir, 0: kapalı (env AGENTD_CONTEXT_TOKENS)")
 	logDir := fl.String("log-dir", dataPath("logs"), "kırpılan araç çıktılarının tam halinin yazıldığı dizin (boş: yazılmaz)")
 	readOnly := fl.Bool("read-only", false, "yalnızca okuma araçları (edit_file ve bash_exec kapalı)")
@@ -132,6 +134,10 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			ReadOnly: *readOnly, MaxSteps: *maxSteps}, env)
 	}
 
+	if err := llm.ValidateReasoningEffort(*reasoning); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	var level slog.Level
 	if err := level.UnmarshalText([]byte(*logLevel)); err != nil {
 		fmt.Fprintf(stderr, "geçersiz log seviyesi %q\n", *logLevel)
@@ -179,7 +185,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	sess, err := agent.Build(ctx, agent.Options{
 		SessionID: sessionID, Workspace: *workspace,
 		BaseURL: *baseURL, APIKey: apiKey, Model: *model, Timeout: *timeout, MaxSteps: *maxSteps, ReadOnly: *readOnly,
-		ContextTokens: *contextTokens, LogDir: *logDir,
+		ContextTokens: *contextTokens, LogDir: *logDir, ReasoningEffort: *reasoning,
 		Store: st, Audit: auditLog, Approver: approver, Bus: bus, Logger: logger,
 	})
 	if err != nil {
