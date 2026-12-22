@@ -21,6 +21,26 @@ type Client struct {
 	APIKey     string
 	Model      string
 	HTTPClient *http.Client
+	// ReasoningEffort, düşünme modellerinde akıl yürütme düzeyidir (none|low|medium|high);
+	// "" ise gönderilmez ve sunucunun varsayılanı geçerlidir. Ollama "none" ile
+	// düşünmeyi kapatır: qwen3:8b ile ölçümde boş yanıtları belirgin azalttı.
+	ReasoningEffort string
+}
+
+// ReasoningEfforts, ReasoningEffort için geçerli değerlerdir.
+var ReasoningEfforts = []string{"none", "low", "medium", "high"}
+
+// ValidateReasoningEffort, değerin boş ya da ReasoningEfforts'tan biri olduğunu denetler.
+func ValidateReasoningEffort(v string) error {
+	if v == "" {
+		return nil
+	}
+	for _, ok := range ReasoningEfforts {
+		if v == ok {
+			return nil
+		}
+	}
+	return fmt.Errorf("geçersiz reasoning-effort %q (geçerli: %s ya da boş)", v, strings.Join(ReasoningEfforts, "|"))
 }
 
 func NewClient(baseURL, apiKey, model string, timeout time.Duration) *Client {
@@ -37,6 +57,9 @@ type chatRequest struct {
 	Messages []Message `json:"messages"`
 	Tools    []ToolDef `json:"tools,omitempty"`
 	Stream   bool      `json:"stream"`
+	// ReasoningEffort boşsa alan hiç gönderilmez: düşünme desteklemeyen
+	// sağlayıcılar bilinmeyen alanı reddedebilir.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 type chatResponse struct {
@@ -62,7 +85,7 @@ func (e *APIError) Retryable() bool {
 }
 
 func (c *Client) Complete(ctx context.Context, messages []Message, tools []ToolDef) (*Completion, error) {
-	data, err := json.Marshal(chatRequest{Model: c.Model, Messages: messages, Tools: tools})
+	data, err := json.Marshal(chatRequest{Model: c.Model, Messages: messages, Tools: tools, ReasoningEffort: c.ReasoningEffort})
 	if err != nil {
 		return nil, fmt.Errorf("marshal request: %w", err)
 	}

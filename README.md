@@ -46,6 +46,10 @@ Bağlam penceresi `--context-tokens` ile verilir (varsayılan 8192). Ollama kull
 
 Model boş bir yanıt verirse (ne metin ne araç çağrısı; düşünme modellerinde, ör. `qwen3`, görülür) ajan en fazla 3 kez yeniden dener, yine boşsa oturumu hata ile bitirir.
 
+`--reasoning-effort none|low|medium|high` (env `AGENTD_REASONING_EFFORT`) düşünme modellerinde akıl yürütme düzeyini isteğe yazar; verilmezse alan gönderilmez ve sunucunun varsayılanı geçerlidir. Ollama'da `none` düşünmeyi kapatır. Not: `qwen3:8b` ile ölçümde düşünmeyi kapatmak başarıyı artırmadı (aşağıdaki bilinen sorun her iki kipte de görülüyor).
+
+**Bilinen sorun (Ollama + Go dosyaları):** Model `edit_file` argümanlarına `\t` kaçışı yerine çıplak tab karakteri yazabiliyor; Ollama bu geçersiz JSON'u hata vermeden atıyor ve yanıt boş geliyor.
+
 Tüm bayraklar için `./bin/agentd -h`. Testler, gerçek model yerine `httptest` ile senaryo yazılmış sahte bir model kullanır:
 
 ```bash

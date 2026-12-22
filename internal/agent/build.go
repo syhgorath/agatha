@@ -43,8 +43,9 @@ type Options struct {
 	MaxSteps int
 	ReadOnly bool // true: edit_file ve bash_exec kapalı
 
-	ContextTokens int    // modelin bağlam penceresi; 0: sıkıştırma kapalı
-	LogDir        string // kırpılan çıktıların tam halinin yazıldığı dizin; "": yazılmaz
+	ContextTokens   int    // modelin bağlam penceresi; 0: sıkıştırma kapalı
+	ReasoningEffort string // none|low|medium|high; "": gönderilmez (sunucu varsayılanı)
+	LogDir          string // kırpılan çıktıların tam halinin yazıldığı dizin; "": yazılmaz
 
 	Store    *store.Store // nil: kalıcılık kapalı
 	Audit    *audit.Logger
@@ -71,6 +72,10 @@ func (s *Session) Close() {
 func Build(ctx context.Context, o Options) (*Session, error) {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
+	}
+	// Kaynak (kabuk, git) açılmadan önce: aksi halde hata yolunda sızarlar.
+	if err := llm.ValidateReasoningEffort(o.ReasoningEffort); err != nil {
+		return nil, err
 	}
 	root, err := filepath.Abs(o.Workspace)
 	if err != nil {
@@ -115,6 +120,7 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 	}
 
 	client := llm.NewClient(o.BaseURL, o.APIKey, o.Model, o.Timeout)
+	client.ReasoningEffort = o.ReasoningEffort
 	sess.Engine = engine.New(client, registry, o.Bus, cfg)
 	return sess, nil
 }

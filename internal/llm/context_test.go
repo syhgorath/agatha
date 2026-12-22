@@ -63,3 +63,16 @@ func TestServerContextWindowUnreachable(t *testing.T) {
 		t.Fatalf("closed server reported %d", n)
 	}
 }
+
+func TestValidateReasoningEffort(t *testing.T) {
+	for _, v := range []string{"", "none", "low", "medium", "high"} {
+		if err := ValidateReasoningEffort(v); err != nil {
+			t.Errorf("%q rejected: %v", v, err)
+		}
+	}
+	for _, v := range []string{"off", "false", "NONE", " none", "max"} {
+		if ValidateReasoningEffort(v) == nil {
+			t.Errorf("%q accepted", v)
+		}
+	}
+}
