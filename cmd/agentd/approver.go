@@ -3,11 +3,13 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/syhgorath/agatha/internal/security"
 )
@@ -15,49 +17,99 @@ import (
 // maxPromptAttempts, geçersiz yanıttan sonra kaç kez yeniden sorulacağıdır.
 const maxPromptAttempts = 3
 
+// Onay zaman aşımları (policy.default.yaml: daemon.approval_timeout_min).
+// Testler kısaltabilsin diye değişkendir.
+var (
+	defaultApprovalTimeout = 30 * time.Minute
+	defaultApprovalWarn    = 25 * time.Minute
+)
+
 // cliApprover, onay isteklerini terminalde tek bir toplu kartla sorar.
 // Yanıt okunamazsa (EOF) ya da geçersiz yanıt sürerse her şey reddedilir.
+// Süre içinde yanıt gelmezse security.ErrApprovalTimeout döner ve oturum
+// duraklatılır.
 type cliApprover struct {
-	in  *bufio.Reader
-	out io.Writer
+	lines     <-chan string // terminalden okunan satırlar; EOF'ta kapanır
+	out       io.Writer
+	warnAfter time.Duration
+	timeout   time.Duration
 }
 
 func newCLIApprover(in io.Reader, out io.Writer) *cliApprover {
-	return &cliApprover{in: bufio.NewReader(in), out: out}
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		r := bufio.NewReader(in)
+		for {
+			line, err := r.ReadString('\n')
+			if line != "" || err == nil {
+				lines <- line
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return &cliApprover{lines: lines, out: out, warnAfter: defaultApprovalWarn, timeout: defaultApprovalTimeout}
 }
 
+// errNoInput, terminal kapandığında (EOF) döner.
+var errNoInput = errors.New("no input")
+
 func (a *cliApprover) Approve(ctx context.Context, reqs []security.ApprovalRequest) ([]security.Response, error) {
+	warn := time.NewTimer(a.warnAfter)
+	defer warn.Stop()
+	expire := time.NewTimer(a.timeout)
+	defer expire.Stop()
+	next := func() (string, error) {
+		for {
+			select {
+			case line, ok := <-a.lines:
+				if !ok {
+					return "", errNoInput
+				}
+				return strings.TrimSpace(line), nil
+			case <-warn.C:
+				fmt.Fprintf(a.out, "\n⚠ Onay %s içinde verilmezse oturum duraklatılacak (approval_expiring_soon).\n", (a.timeout - a.warnAfter).Round(time.Second))
+			case <-expire.C:
+				fmt.Fprintln(a.out, "\nOnay süresi doldu; oturum duraklatıldı.")
+				return "", security.ErrApprovalTimeout
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+	}
+
 	a.printCard(reqs)
 	for attempt := 0; attempt < maxPromptAttempts; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 		fmt.Fprint(a.out, prompt(reqs))
-		line, err := a.in.ReadString('\n')
-		if resp, edit, ok := parseAnswer(strings.TrimSpace(line), reqs); ok {
-			if edit >= 0 {
-				resp[edit] = a.readEdit(reqs[edit])
-			}
-			return resp, nil
-		}
-		if err != nil { // EOF: kimse yanıt vermeyecek
+		line, err := next()
+		switch {
+		case errors.Is(err, errNoInput):
 			fmt.Fprintln(a.out, "\nYanıt alınamadı; tümü reddedildi.")
 			return security.DenyAll{}.Approve(ctx, reqs)
+		case err != nil:
+			return nil, err
+		}
+		if resp, edit, ok := parseAnswer(line, reqs); ok {
+			if edit >= 0 {
+				fmt.Fprintf(a.out, "Şu an: %s\nYeni hali (boş: reddet) > ", reqs[edit].EditValue)
+				edited, err := next()
+				switch {
+				case errors.Is(err, errNoInput) || edited == "":
+					resp[edit] = security.Response{Verdict: security.VerdictDeny}
+				case err != nil:
+					return nil, err
+				default:
+					resp[edit] = security.Response{Verdict: security.VerdictEdit, Edited: edited}
+				}
+			}
+			return resp, nil
 		}
 		fmt.Fprintln(a.out, "Geçersiz yanıt.")
 	}
 	fmt.Fprintln(a.out, "Geçerli yanıt alınamadı; tümü reddedildi.")
 	return security.DenyAll{}.Approve(ctx, reqs)
-}
-
-// readEdit, düzenlenecek değerin yeni halini okur. Boş yanıt reddetmek demektir.
-func (a *cliApprover) readEdit(r security.ApprovalRequest) security.Response {
-	fmt.Fprintf(a.out, "Şu an: %s\nYeni hali (boş: reddet) > ", r.EditValue)
-	line, _ := a.in.ReadString('\n')
-	if line = strings.TrimSpace(line); line == "" {
-		return security.Response{Verdict: security.VerdictDeny}
-	}
-	return security.Response{Verdict: security.VerdictEdit, Edited: line}
 }
 
 func (a *cliApprover) printCard(reqs []security.ApprovalRequest) {

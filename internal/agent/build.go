@@ -1,0 +1,112 @@
+// Package agent, bir ajan oturumunun motorunu araçları, güvenlik katmanı,
+// kalıcılık ve checkpoint'leriyle birlikte kurar. Tek seferlik CLI ve
+// daemon aynı kurulumu kullanır.
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/syhgorath/agatha/internal/audit"
+	"github.com/syhgorath/agatha/internal/engine"
+	"github.com/syhgorath/agatha/internal/events"
+	gitpkg "github.com/syhgorath/agatha/internal/git"
+	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/proc"
+	"github.com/syhgorath/agatha/internal/redact"
+	"github.com/syhgorath/agatha/internal/security"
+	"github.com/syhgorath/agatha/internal/store"
+	"github.com/syhgorath/agatha/internal/tools"
+	"github.com/syhgorath/agatha/internal/tools/shell"
+)
+
+// CheckpointRetention, checkpoint referanslarının saklanma süresidir
+// (policy.default.yaml: store.checkpoint_retention.max_age_days).
+const CheckpointRetention = 7 * 24 * time.Hour
+
+// Options, bir oturumun kurulum ayarlarıdır.
+type Options struct {
+	SessionID string
+	Workspace string // mutlak ya da göreli; çözümlenir
+
+	BaseURL  string
+	APIKey   string
+	Model    string
+	Timeout  time.Duration
+	MaxSteps int
+	ReadOnly bool // true: edit_file ve bash_exec kapalı
+
+	Store    *store.Store // nil: kalıcılık kapalı
+	Audit    *audit.Logger
+	Approver security.Approver
+	Bus      *events.Bus
+	Logger   *slog.Logger
+}
+
+// Session, kurulmuş bir oturumdur.
+type Session struct {
+	Engine    *engine.Engine
+	Workspace string // çözümlenmiş mutlak yol
+	close     []func()
+}
+
+// Close, oturumun kaynaklarını (kabuk) bırakır.
+func (s *Session) Close() {
+	for _, f := range s.close {
+		f()
+	}
+}
+
+// Build, seçeneklere göre oturumu kurar.
+func Build(ctx context.Context, o Options) (*Session, error) {
+	if o.Logger == nil {
+		o.Logger = slog.New(slog.DiscardHandler)
+	}
+	root, err := filepath.Abs(o.Workspace)
+	if err != nil {
+		return nil, fmt.Errorf("workspace çözümlenemedi: %w", err)
+	}
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("workspace bir dizin değil: %s", root)
+	}
+
+	sess := &Session{Workspace: root}
+	cfg := engine.Config{
+		SessionID: o.SessionID, Workspace: root, Provider: "openai-compatible",
+		MaxSteps: o.MaxSteps, Model: o.Model, Approver: o.Approver, Audit: o.Audit,
+		Redactor: redact.New(o.APIKey, os.Getenv("OPENAI_API_KEY"), os.Getenv("ANTHROPIC_API_KEY")),
+		OwnerPID: os.Getpid(),
+	}
+	cfg.OwnerStarted, _ = proc.StartTime(cfg.OwnerPID)
+	if o.Store != nil {
+		cfg.Store = o.Store
+	}
+
+	registry := tools.NewReadOnlyRegistry(root)
+	if !o.ReadOnly {
+		switch cp, err := gitpkg.New(ctx, root, o.SessionID); {
+		case errors.Is(err, gitpkg.ErrNotRepo):
+			o.Logger.Warn("workspace bir git deposunda değil; checkpoint ve geri alma kapalı")
+		case err != nil:
+			o.Logger.Warn("checkpoint kullanılamıyor", "err", err)
+		default:
+			cfg.Checkpointer = cp
+			if n, err := cp.Prune(ctx, CheckpointRetention); err == nil && n > 0 {
+				o.Logger.Debug("eski checkpoint'ler temizlendi", "count", n)
+			}
+		}
+		registry = tools.NewWorkspaceRegistry(root)
+		bash := shell.New(root)
+		sess.close = append(sess.close, func() { bash.Close() })
+		registry.Register(bash)
+	}
+
+	client := llm.NewClient(o.BaseURL, o.APIKey, o.Model, o.Timeout)
+	sess.Engine = engine.New(client, registry, o.Bus, cfg)
+	return sess, nil
+}

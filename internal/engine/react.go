@@ -66,6 +66,8 @@ type Config struct {
 	Checkpointer Checkpointer      // nil: checkpoint/rollback yok
 	Workspace    string            // oturum kaydı için
 	Provider     string            // token kaydı için (ör. "openai-compatible")
+	OwnerPID     int               // oturumu çalıştıran süreç (çökme kurtarma)
+	OwnerStarted string            // o sürecin başlangıç zamanı (PID yeniden kullanımına karşı)
 }
 
 // Recorder, motorun kalıcı kayıt deposudur (store.Store bunu sağlar).
@@ -161,7 +163,8 @@ func (e *Engine) Run(ctx context.Context, prompt string) (res *Result, err error
 	e.audit(audit.Record{Event: audit.EventSessionStart, Model: e.cfg.Model})
 	if e.cfg.Store != nil {
 		if err := e.cfg.Store.CreateSession(ctx, store.Session{ID: e.cfg.SessionID, TraceID: e.cfg.SessionID,
-			ModelProfile: e.cfg.Model, WorkspacePath: e.cfg.Workspace}); err != nil {
+			ModelProfile: e.cfg.Model, WorkspacePath: e.cfg.Workspace,
+			OwnerPID: e.cfg.OwnerPID, OwnerStarted: e.cfg.OwnerStarted}); err != nil {
 			e.audit(audit.Record{Event: audit.EventDBWriteFailed, Error: err.Error()})
 			return res, e.fail(ctx, 0, fmt.Errorf("store: creating session: %w", err))
 		}
@@ -170,7 +173,12 @@ func (e *Engine) Run(ctx context.Context, prompt string) (res *Result, err error
 		rec := audit.Record{Event: audit.EventSessionEnd, Step: res.Steps, Outcome: "ok",
 			PromptTokens: res.Usage.PromptTokens, CompletionTokens: res.Usage.CompletionTokens}
 		status := store.StatusCompleted
-		if err != nil {
+		switch {
+		case errors.Is(err, security.ErrApprovalTimeout):
+			rec.Outcome, rec.Error, status = "paused", e.redact(err.Error()), store.StatusPaused
+		case errors.Is(err, security.ErrAbandoned):
+			rec.Outcome, rec.Error, status = "abandoned", e.redact(err.Error()), store.StatusAbandoned
+		case err != nil:
 			rec.Outcome, rec.Error = "error", e.redact(err.Error())
 			status = store.StatusFailed
 		}

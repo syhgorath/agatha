@@ -21,17 +21,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/syhgorath/agatha/internal/agent"
 	"github.com/syhgorath/agatha/internal/audit"
+	"github.com/syhgorath/agatha/internal/daemon"
 	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/events"
 	"github.com/syhgorath/agatha/internal/events/types"
-	gitpkg "github.com/syhgorath/agatha/internal/git"
-	"github.com/syhgorath/agatha/internal/llm"
-	"github.com/syhgorath/agatha/internal/redact"
+	"github.com/syhgorath/agatha/internal/proc"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/store"
-	"github.com/syhgorath/agatha/internal/tools"
-	"github.com/syhgorath/agatha/internal/tools/shell"
 )
 
 // Version, derleme sırasında -ldflags "-X main.Version=..." ile atanır.
@@ -64,6 +62,14 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			return runCheckpoints(ctx, args[1:], env)
 		case "rollback":
 			return runRollback(ctx, args[1:], env)
+		case "serve":
+			return runServe(ctx, args[1:], env)
+		case "attach":
+			return runAttach(ctx, args[1:], env)
+		case "sessions":
+			return runSessions(ctx, args[1:], env)
+		case "cancel":
+			return runCancel(ctx, args[1:], env)
 		}
 	}
 	stdout, stderr := env.stdout, env.stderr
@@ -71,6 +77,8 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	fl.SetOutput(stderr)
 	fl.Usage = func() {
 		fmt.Fprintf(stderr, "Kullanım: agentd [bayraklar] \"<istek>\"\n"+
+			"         agentd --daemon \"<istek>\"     (isteği arka plandaki daemon'a gönder)\n"+
+			"         agentd serve | sessions | attach <oturum> | cancel <oturum>\n"+
 			"         agentd checkpoints [--workspace dizin]\n"+
 			"         agentd rollback [--workspace dizin] [--yes] <ref>\n\nBayraklar:\n")
 		fl.PrintDefaults()
@@ -87,6 +95,8 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	dbPath := fl.String("db", envOr("AGENTD_DB_PATH", dataPath("agatha.db")), "SQLite veritabanı (boş: kapalı; env AGENTD_DB_PATH)")
 	logLevel := fl.String("log-level", envOr("AGENTD_LOG_LEVEL", "info"), "log seviyesi: debug|info|warn|error (env AGENTD_LOG_LEVEL)")
 	showVersion := fl.Bool("version", false, "sürümü yazdır ve çık")
+	useDaemon := fl.Bool("daemon", false, "isteği çalışan daemon'a gönder (agentd serve)")
+	socket := fl.String("socket", defaultSocket(), "daemon soketi (env AGENTD_SOCKET_PATH)")
 
 	if err := fl.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -105,22 +115,26 @@ func run(ctx context.Context, args []string, env runEnv) int {
 		return 2
 	}
 
+	if *useDaemon {
+		root, err := filepath.Abs(*workspace)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		m := ""
+		if flagSet(fl, "model") {
+			m = *model
+		}
+		return runSubmit(ctx, *socket, daemon.Message{Prompt: prompt, Workspace: root, Model: m,
+			ReadOnly: *readOnly, MaxSteps: *maxSteps}, env)
+	}
+
 	var level slog.Level
 	if err := level.UnmarshalText([]byte(*logLevel)); err != nil {
 		fmt.Fprintf(stderr, "geçersiz log seviyesi %q\n", *logLevel)
 		return 2
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level}))
-
-	root, err := filepath.Abs(*workspace)
-	if err != nil {
-		logger.Error("workspace çözümlenemedi", "err", err)
-		return 1
-	}
-	if info, err := os.Stat(root); err != nil || !info.IsDir() {
-		logger.Error("workspace bir dizin değil", "path", root)
-		return 1
-	}
 
 	apiKey := ""
 	if *apiKeyEnv != "" {
@@ -129,6 +143,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 
 	auditLog := (*audit.Logger)(nil)
 	if *auditPath != "" {
+		var err error
 		if auditLog, err = audit.Open(*auditPath); err != nil {
 			logger.Error("audit log açılamadı", "err", err)
 			return 1
@@ -137,35 +152,15 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	}
 
 	sessionID := newSessionID()
-	cfg := engine.Config{SessionID: sessionID, Workspace: root, Provider: "openai-compatible"}
-
+	var st *store.Store
 	if *dbPath != "" {
-		st, err := store.Open(ctx, *dbPath)
-		if err != nil {
+		var err error
+		if st, err = store.Open(ctx, *dbPath); err != nil {
 			logger.Error("veritabanı açılamadı", "path", *dbPath, "err", err)
 			return 1
 		}
 		defer st.Close()
-		cfg.Store = st
-	}
-
-	registry := tools.NewReadOnlyRegistry(root)
-	if !*readOnly {
-		switch cp, err := gitpkg.New(ctx, root, sessionID); {
-		case errors.Is(err, gitpkg.ErrNotRepo):
-			logger.Warn("workspace bir git deposunda değil; checkpoint ve geri alma kapalı")
-		case err != nil:
-			logger.Warn("checkpoint kullanılamıyor", "err", err)
-		default:
-			cfg.Checkpointer = cp
-			if n, err := cp.Prune(ctx, checkpointRetention); err == nil && n > 0 {
-				logger.Debug("eski checkpoint'ler temizlendi", "count", n)
-			}
-		}
-		registry = tools.NewWorkspaceRegistry(root)
-		bash := shell.New(root)
-		defer bash.Close()
-		registry.Register(bash)
+		recoverSessions(ctx, st, logger)
 	}
 
 	var approver security.Approver = security.DenyAll{}
@@ -178,17 +173,26 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	bus := events.NewBus()
 	subscribeLogs(bus, logger)
 
-	client := llm.NewClient(*baseURL, apiKey, *model, *timeout)
-	cfg.MaxSteps = *maxSteps
-	cfg.Model = *model
-	cfg.Approver = approver
-	cfg.Redactor = redact.New(apiKey, os.Getenv("OPENAI_API_KEY"), os.Getenv("ANTHROPIC_API_KEY"))
-	cfg.Audit = auditLog
-	eng := engine.New(client, registry, bus, cfg)
+	sess, err := agent.Build(ctx, agent.Options{
+		SessionID: sessionID, Workspace: *workspace,
+		BaseURL: *baseURL, APIKey: apiKey, Model: *model, Timeout: *timeout, MaxSteps: *maxSteps, ReadOnly: *readOnly,
+		Store: st, Audit: auditLog, Approver: approver, Bus: bus, Logger: logger,
+	})
+	if err != nil {
+		logger.Error(err.Error())
+		return 1
+	}
+	defer sess.Close()
+	eng, root := sess.Engine, sess.Workspace
 
 	logger.Info("agentd başlıyor", "version", Version, "session", sessionID, "model", *model, "url", *baseURL, "workspace", root)
 	res, err := eng.Run(ctx, prompt)
-	if err != nil {
+	switch {
+	case errors.Is(err, security.ErrApprovalTimeout):
+		logger.Warn("oturum onay beklerken duraklatıldı; tek seferlik kipte devam ettirilemez (daemon kipi: agentd serve)",
+			"session", sessionID)
+		return exitPaused
+	case err != nil:
 		logger.Error("oturum başarısız", "err", err, "steps", res.Steps)
 		return 1
 	}
@@ -197,6 +201,35 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	logger.Info("oturum tamamlandı", "steps", res.Steps,
 		"prompt_tokens", res.Usage.PromptTokens, "completion_tokens", res.Usage.CompletionTokens)
 	return 0
+}
+
+// flagSet, bayrağın komut satırında açıkça verilip verilmediğini söyler.
+func flagSet(fl *flag.FlagSet, name string) bool {
+	found := false
+	fl.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			found = true
+		}
+	})
+	return found
+}
+
+// exitPaused, oturum onay beklerken duraklatıldığında dönen çıkış kodudur.
+const exitPaused = 3
+
+// recoverSessions, sahibi artık çalışmayan yarım oturumları kapatır.
+func recoverSessions(ctx context.Context, st *store.Store, logger *slog.Logger) {
+	rep, err := st.Recover(ctx, proc.Alive)
+	if err != nil {
+		logger.Warn("çökme kurtarma başarısız", "err", err)
+		return
+	}
+	if len(rep.Failed)+len(rep.Abandoned) > 0 {
+		logger.Info("yarım kalan oturumlar kapatıldı", "failed", len(rep.Failed), "abandoned", len(rep.Abandoned))
+	}
+	if len(rep.Skipped) > 0 {
+		logger.Debug("başka bir süreçte çalışan oturumlara dokunulmadı", "count", len(rep.Skipped))
+	}
 }
 
 func subscribeLogs(bus *events.Bus, logger *slog.Logger) {

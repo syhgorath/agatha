@@ -2,7 +2,17 @@ package security
 
 import (
 	"context"
+	"errors"
 	"fmt"
+)
+
+var (
+	// ErrApprovalTimeout, onay süresi dolduğunda Approver'ın döndürdüğü hatadır;
+	// oturum "paused" olarak kapanır.
+	ErrApprovalTimeout = errors.New("approval timed out; session paused")
+	// ErrAbandoned, duraklatılmış oturum süre içinde devam ettirilmediğinde döner;
+	// oturum "abandoned" olarak kapanır.
+	ErrAbandoned = errors.New("session abandoned: not resumed within the pause window")
 )
 
 // String, kararın audit loga yazılan adıdır.
@@ -52,8 +62,8 @@ const (
 
 // Response, kullanıcının tek bir istek için yanıtıdır.
 type Response struct {
-	Verdict Verdict
-	Edited  string // yalnızca VerdictEdit için: EditValue'nun yeni hali
+	Verdict Verdict `json:"verdict"`
+	Edited  string  `json:"edited,omitempty"` // yalnızca VerdictEdit için: EditValue'nun yeni hali
 }
 
 // Approver, onay bekleyen araç çağrılarını kullanıcıya tek bir etkileşimde
