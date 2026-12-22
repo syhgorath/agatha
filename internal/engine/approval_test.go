@@ -92,6 +92,7 @@ func TestApprovalFailureCancelsLaterEdits(t *testing.T) {
 	p := &scriptedProvider{replies: []llm.Message{
 		calls([2]string{"edit_file", "fail"}, [2]string{"edit_file", "B"}),
 		final("ok"),
+		final("ok: düzenleme yapılamadı"), // başarısız değişiklik sonrası uyarıya cevap
 	}}
 	tools := &fakeTools{outputs: map[string]string{"edit_file": "done"}}
 	ap := &scriptedApprover{answers: [][]security.Verdict{{approve, approve}}}
@@ -111,6 +112,7 @@ func TestAssessErrorIsNotShownToUser(t *testing.T) {
 	p := &scriptedProvider{replies: []llm.Message{
 		calls([2]string{"edit_file", "bad"}, [2]string{"edit_file", "B"}),
 		final("ok"),
+		final("ok: düzenleme yapılamadı"), // başarısız değişiklik sonrası uyarıya cevap
 	}}
 	tools := &fakeTools{}
 	ap := &scriptedApprover{}
