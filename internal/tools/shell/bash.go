@@ -6,6 +6,7 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -67,13 +68,16 @@ func (t *BashTool) Definition() llm.ToolDef {
 				"properties": map[string]any{
 					"command":     map[string]any{"type": "string", "description": "Shell command to run"},
 					"timeout_sec": map[string]any{"type": "integer", "description": fmt.Sprintf("Timeout in seconds (default %d, max %d)", DefaultTimeoutSec, MaxTimeoutSec)},
-					"workdir":     map[string]any{"type": "string", "description": "Working directory relative to the workspace root (default: workspace root)"},
+					"workdir":     map[string]any{"type": "string", "description": "Optional directory to run in, as a path relative to the workspace root (for example \"internal/api\"). Leave it out to run in the workspace root."},
 				},
 				"required": []string{"command"},
 			},
 		},
 	}
 }
+
+// workdirHint, geçersiz workdir hatasında modele nasıl düzelteceğini söyler.
+const workdirHint = `workdir is a directory path relative to the workspace root, such as "internal/api"; leave workdir out to run in the workspace root.`
 
 func (t *BashTool) parse(argsJSON string) (bashArgs, string, error) {
 	var a bashArgs
@@ -92,11 +96,16 @@ func (t *BashTool) parse(argsJSON string) (bashArgs, string, error) {
 		wd = "."
 	}
 	dir, err := fs.ResolveInRoot(t.Root, wd)
+	if errors.Is(err, fs.ErrNotFound) {
+		// Gerçek denemede qwen3:8b "workspace root" ifadesini klasör adı sanıp
+		// workdir'e "workspace-root" yazdı ve aynı hatayı üç kez tekrarladı.
+		return a, "", fmt.Errorf("%w: workdir %q does not exist. %s", fs.ErrNotFound, wd, workdirHint)
+	}
 	if err != nil {
 		return a, "", err
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return a, "", fmt.Errorf("INVALID_ARGS: workdir %s is not a directory", wd)
+		return a, "", fmt.Errorf("INVALID_ARGS: workdir %q is not a directory. %s", wd, workdirHint)
 	}
 	return a, dir, nil
 }
