@@ -279,3 +279,120 @@ func TestRunEmptyRepliesCountedConsecutively(t *testing.T) {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
 }
+
+// Gerçek denemede qwen3:8b aynı geçersiz edit_file çağrısını üç kez gönderdi.
+// İkinci tekrarda modele not düşülür, üçüncüde oturum açık bir hatayla durur.
+func TestRepeatedFailingCallStops(t *testing.T) {
+	bad := toolCall("c", "edit_file", "bad")
+	p := &scriptedProvider{replies: []llm.Message{bad, bad, bad, {Role: llm.RoleAssistant, Content: "geç"}}}
+	e := New(p, &fakeTools{}, nil, Config{})
+	res, err := e.Run(context.Background(), "x")
+	if !errors.Is(err, ErrRepeatedFailure) || e.State() != types.StateError || res.Answer != "" || len(p.calls) != 3 {
+		t.Fatalf("res=%+v err=%v state=%s calls=%d", res, err, e.State(), len(p.calls))
+	}
+	if r := lastTool(p.calls[1]); strings.Contains(r, msgFailedRepeat) {
+		t.Fatalf("first failure must not carry the repeat note: %q", r)
+	}
+	if r := lastTool(p.calls[2]); !strings.Contains(r, msgFailedRepeat) {
+		t.Fatalf("second identical failure lacks the note: %q", r)
+	}
+}
+
+// Başarılı bir değişiklik sayacı sıfırlar: düzenlemeden sonra aynı test
+// komutunu yeniden koşmak (ve yine kırmızı görmek) döngü değildir.
+func TestRepeatedFailureResetAfterSuccessfulChange(t *testing.T) {
+	bad := toolCall("c", "edit_file", "fail") // çalışırken hata verir
+	good := toolCall("g", "edit_file", "ok")
+	p := &scriptedProvider{replies: []llm.Message{bad, good, bad, good, bad, {Role: llm.RoleAssistant, Content: "bitmedi: disk dolu"}, {Role: llm.RoleAssistant, Content: "bitmedi: disk dolu"}}}
+	ap := &scriptedApprover{answers: [][]security.Verdict{{security.VerdictSessionAllow}}}
+	e := New(p, &fakeTools{outputs: map[string]string{"edit_file": "done"}}, nil, Config{Approver: ap})
+	if res, err := e.Run(context.Background(), "x"); err != nil || res.Answer != "bitmedi: disk dolu" {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+}
+
+// Farklı argümanlarla yapılan başarısız çağrılar tekrar sayılmaz.
+func TestDifferentFailingCallsAreNotRepeats(t *testing.T) {
+	p := &scriptedProvider{replies: []llm.Message{
+		// bilinmeyen araç: her çağrı "ERROR: INVALID_ARGS: unknown tool" ile döner
+		toolCall("a", "zz", "1"), toolCall("b", "zz", "2"), toolCall("c", "zz", "3"),
+		{Role: llm.RoleAssistant, Content: "yapamadım"},
+	}}
+	e := New(p, &fakeTools{}, nil, Config{})
+	if res, err := e.Run(context.Background(), "x"); err != nil || res.Answer != "yapamadım" {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+}
+
+// Gerçek denemede model, başarısız düzenlemeden sonra "düzeltmeye çalışacağım"
+// deyip bitirdi ve oturum yarım işle tamamlandı sayıldı. Başarısız bir
+// değişiklikten sonraki metin cevabı bir kez sorgulanır.
+func TestAnswerAfterFailedChangeIsQuestionedOnce(t *testing.T) {
+	p := &scriptedProvider{replies: []llm.Message{
+		toolCall("c", "edit_file", "bad"),
+		{Role: llm.RoleAssistant, Content: "Düzeltmeye çalışacağım."},
+		{Role: llm.RoleAssistant, Content: "Bitmedi: old_text bulunamadı."},
+	}}
+	e := New(p, &fakeTools{}, nil, Config{})
+	res, err := e.Run(context.Background(), "x")
+	if err != nil || res.Answer != "Bitmedi: old_text bulunamadı." || len(p.calls) != 3 {
+		t.Fatalf("res=%+v err=%v calls=%d", res, err, len(p.calls))
+	}
+	if last := p.calls[2][len(p.calls[2])-1]; last.Role != llm.RoleUser || last.Content != msgUnresolved {
+		t.Fatalf("model not asked about the failure: %+v", last)
+	}
+}
+
+// Okuma aracının hatası (ör. workspace dışı yol) yarım iş sayılmaz: cevap sorgulanmaz.
+func TestAnswerAfterFailedReadIsAccepted(t *testing.T) {
+	p := &scriptedProvider{replies: []llm.Message{
+		toolCall("c", "read_file", "fail"),
+		{Role: llm.RoleAssistant, Content: "dosya okunamadı"},
+	}}
+	e := New(p, &fakeTools{outputs: map[string]string{"read_file": "x"}}, nil, Config{})
+	if res, err := e.Run(context.Background(), "x"); err != nil || res.Answer != "dosya okunamadı" || len(p.calls) != 2 {
+		t.Fatalf("res=%+v err=%v calls=%d", res, err, len(p.calls))
+	}
+}
+
+func TestSystemPromptAsksForUsersLanguage(t *testing.T) {
+	if !strings.Contains(DefaultSystemPrompt, "Reply in the same language as the user's request.") {
+		t.Fatal("system prompt lost the reply-language rule (model answered a Turkish request in English)")
+	}
+}
+
+func lastTool(msgs []llm.Message) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == llm.RoleTool {
+			return msgs[i].Content
+		}
+	}
+	return ""
+}
+
+// Uyarı her başarısız değişiklik için bir kez verilir: arada başarılı bir adım
+// olduysa sonraki başarısız değişiklikten sonra model yeniden sorgulanır.
+func TestAnswerQuestionedAgainForANewFailure(t *testing.T) {
+	bad := toolCall("c", "edit_file", "bad")
+	p := &scriptedProvider{replies: []llm.Message{
+		bad, {Role: llm.RoleAssistant, Content: "deneyeceğim"}, // 1. hata → sorgu
+		toolCall("g", "edit_file", "ok"),                            // başarılı değişiklik
+		bad, {Role: llm.RoleAssistant, Content: "yine deneyeceğim"}, // 2. hata → yeniden sorgu
+		{Role: llm.RoleAssistant, Content: "bitmedi"},
+	}}
+	ap := &scriptedApprover{answers: [][]security.Verdict{{security.VerdictSessionAllow}}}
+	e := New(p, &fakeTools{outputs: map[string]string{"edit_file": "done"}}, nil, Config{Approver: ap})
+	res, err := e.Run(context.Background(), "x")
+	if err != nil || res.Answer != "bitmedi" {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	nudges := 0
+	for _, m := range p.calls[len(p.calls)-1] {
+		if m.Content == msgUnresolved {
+			nudges++
+		}
+	}
+	if nudges != 2 {
+		t.Fatalf("want 2 questions (one per failure), got %d", nudges)
+	}
+}
