@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/syhgorath/agatha/internal/audit"
@@ -24,6 +25,7 @@ import (
 	"github.com/syhgorath/agatha/internal/store"
 	"github.com/syhgorath/agatha/internal/tools"
 	"github.com/syhgorath/agatha/internal/tools/fs"
+	memtool "github.com/syhgorath/agatha/internal/tools/memory"
 	"github.com/syhgorath/agatha/internal/tools/shell"
 )
 
@@ -98,6 +100,7 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 	cfg.ProjectNotes = projectNotes(root, cfg.Redactor)
 	if o.Store != nil {
 		cfg.Store = o.Store
+		cfg.ProjectMemory = projectMemory(ctx, o.Store, root, cfg.Redactor, o.Logger)
 	}
 
 	registry := tools.NewReadOnlyRegistry(root)
@@ -117,12 +120,34 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 		bash := shell.New(root)
 		sess.close = append(sess.close, func() { bash.Close() })
 		registry.Register(bash)
+		if o.Store != nil {
+			registry.Register(&memtool.RememberTool{Store: o.Store, Workspace: root, SessionID: o.SessionID, Redactor: cfg.Redactor})
+		}
 	}
 
 	client := llm.NewClient(o.BaseURL, o.APIKey, o.Model, o.Timeout)
 	client.ReasoningEffort = o.ReasoningEffort
 	sess.Engine = engine.New(client, registry, o.Bus, cfg)
 	return sess, nil
+}
+
+// MaxMemoryNotes, yeni bir oturuma verilen en fazla proje hafızası notudur (en yeniler).
+const MaxMemoryNotes = 20
+
+// projectMemory, workspace'in son notlarını modele verilecek metne çevirir.
+// Notlar kaydedilirken redakte edilmiştir; eski kayıtlar için yeniden redakte edilir.
+func projectMemory(ctx context.Context, st *store.Store, root string, r *redact.Redactor, logger *slog.Logger) string {
+	notes, err := st.ListMemory(ctx, root, MaxMemoryNotes)
+	if err != nil {
+		logger.Warn("proje hafızası okunamadı", "err", err)
+		return ""
+	}
+	var b strings.Builder
+	for _, n := range notes {
+		text, _ := r.Redact(n.Note)
+		fmt.Fprintf(&b, "- [%s, %s] %s\n", n.ID, n.CreatedAt.Local().Format("2006-01-02"), text)
+	}
+	return b.String()
 }
 
 // maxProjectNotes, AGENT.md'den modele eklenen en fazla bayttır.

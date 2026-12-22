@@ -56,6 +56,10 @@ Model Context Protocol (MCP) standartlarına uygun olarak harici MCP sunucu sür
 > - Arayüz: `agentd --resume <oturum> ["ek talimat"]`, daemon'da `{"type":"resume"}` (`agentd --daemon --resume`). Daemon'da hâlâ çalışan oturum için `resume` reddedilir.
 > - Veritabanının WAL ve paylaşımlı bellek dosyaları da 0600 yapılır (konuşma geçmişi orada da bulunur).
 
+> **Uygulama notu (Faz 3b — proje hafızası):** [`004_project_memory.sql`](../../internal/store/migrations/004_project_memory.sql) ve [`internal/tools/memory`](../../internal/tools/memory). İskeletteki "ajanın öğrendiği hata çözümleri ve notlar" için model `remember` aracını kullanır.
+> - **Kalıcı prompt injection'a karşı:** not sonraki oturumların ilk mesajına girdiği için güvenilmeyen bir araç çıktısı modeli kalıcı not yazmaya yönlendirebilir. Bu yüzden her not tam metniyle onaya gelir ve oturum boyu izin verilmez (`OnceOnly`); not redakte edilir (en fazla 500 karakter) ve sonraki oturumlarda `<untrusted_tool_output tool="project_memory">` zarfıyla, onaylı ama eskimiş olabilecek veri olarak verilir.
+> - Notlar workspace'e göre ayrılır; yeni oturuma en yeni 20 not verilir. Salt okunur oturumda araç yoktur. Yönetim: `agentd memory list | forget <id> | clear --yes`.
+
 ### 3.1. Akıllı Çıktı Kırpma (`internal/memory/truncator.go`)
 
 ```go

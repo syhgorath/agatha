@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"embed"
@@ -508,4 +509,73 @@ func (s *Store) ClaimSession(ctx context.Context, id string, pid int, started st
 		return fmt.Errorf("%w: %s is no longer paused or failed (resumed elsewhere?)", ErrNotResumable, id)
 	}
 	return nil
+}
+
+// MemoryNote, oturumlar arası proje hafızasındaki bir nottur.
+type MemoryNote struct {
+	ID, Workspace, Note, SessionID string
+	CreatedAt                      time.Time
+}
+
+// AddMemory, workspace'e bir not ekler ve kimliğini döner. Not çağıran
+// tarafından redakte edilmiş olmalıdır.
+func (s *Store) AddMemory(ctx context.Context, workspace, note, sessionID string) (string, error) {
+	id := shortID()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO project_memory (id, workspace_path, note, session_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+		id, workspace, note, nullable(sessionID), ts(time.Now()))
+	return id, err
+}
+
+// ListMemory, workspace'in en yeni limit notunu eskiden yeniye döner (limit <= 0: hepsi).
+func (s *Store) ListMemory(ctx context.Context, workspace string, limit int) ([]MemoryNote, error) {
+	q := `SELECT id, workspace_path, note, COALESCE(session_id, ''), created_at FROM project_memory
+		WHERE workspace_path = ? ORDER BY created_at DESC, rowid DESC`
+	if limit > 0 {
+		q += " LIMIT " + strconv.Itoa(limit)
+	}
+	rows, err := s.db.QueryContext(ctx, q, workspace)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MemoryNote
+	for rows.Next() {
+		var n MemoryNote
+		var created string
+		if err := rows.Scan(&n.ID, &n.Workspace, &n.Note, &n.SessionID, &created); err != nil {
+			return nil, err
+		}
+		n.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+		out = append([]MemoryNote{n}, out...)
+	}
+	return out, rows.Err()
+}
+
+// DeleteMemory, workspace'teki bir notu siler; başka workspace'in notuna dokunmaz.
+func (s *Store) DeleteMemory(ctx context.Context, workspace, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM project_memory WHERE workspace_path = ? AND id = ?`, workspace, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("no note %s in this workspace", id)
+	}
+	return nil
+}
+
+// ClearMemory, workspace'in tüm notlarını siler ve sayısını döner.
+func (s *Store) ClearMemory(ctx context.Context, workspace string) (int, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM project_memory WHERE workspace_path = ?`, workspace)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+// shortID, kullanıcının elle yazabileceği kısa bir kimlik üretir.
+func shortID() string {
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
 }
