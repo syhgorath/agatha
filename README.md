@@ -42,7 +42,9 @@ Değişiklikleri sonradan geri almak için:
 
 Geri almadan önce mevcut hal de yedeklenir; geri almanın kendisi de aynı yolla geri alınabilir. `.gitignore`'daki dosyalar checkpoint'e girmez.
 
-Bağlam penceresi `--context-tokens` ile verilir (varsayılan 8192). Ollama kullanıyorsanız sunucunun penceresini de aynı değere ayarlayın (`OLLAMA_CONTEXT_LENGTH=8192 ollama serve`); aksi halde Ollama daha küçük bir pencereyle çalışıp bağlamı sessizce kesebilir.
+Bağlam penceresi `--context-tokens` ile verilir (varsayılan 8192). Ollama kullanıyorsanız sunucunun penceresini de aynı değere ayarlayın (`OLLAMA_CONTEXT_LENGTH=8192 ollama serve`); aksi halde Ollama daha küçük bir pencereyle çalışıp bağlamı sessizce kesebilir. Ajan ilk model çağrısından sonra sunucunun gerçek penceresini sorar (Ollama `/api/ps`, llama.cpp `llama-server` `/props`); sunucununki daha küçükse uyarır ve sıkıştırmayı ona göre yapar.
+
+Model boş bir yanıt verirse (ne metin ne araç çağrısı; düşünme modellerinde, ör. `qwen3`, görülür) ajan en fazla 3 kez yeniden dener, yine boşsa oturumu hata ile bitirir.
 
 Tüm bayraklar için `./bin/agentd -h`. Testler, gerçek model yerine `httptest` ile senaryo yazılmış sahte bir model kullanır:
 

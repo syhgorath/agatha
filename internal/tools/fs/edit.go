@@ -116,7 +116,7 @@ func (t *EditFileTool) prepare(argsJSON string) (editArgs, string, string, error
 	content := string(data)
 	switch n := strings.Count(content, args.OldText); {
 	case n == 0:
-		return args, "", "", fmt.Errorf("INVALID_ARGS: old_text not found in %s; read the file again and copy the exact text", args.Path)
+		return args, "", "", fmt.Errorf("INVALID_ARGS: old_text not found in %s; read the file again and copy the exact text%s", args.Path, whitespaceHint(content, args.OldText))
 	case n > 1:
 		return args, "", "", fmt.Errorf("INVALID_ARGS: old_text occurs %d times in %s; include more surrounding lines to make it unique", n, args.Path)
 	}
@@ -189,4 +189,59 @@ func writeSide(b *strings.Builder, prefix, text string) {
 		}
 		fmt.Fprintf(b, "%s %s\n", prefix, l)
 	}
+}
+
+// maxHintLines, girinti ipucunda gösterilecek en fazla satırdır.
+const maxHintLines = 30
+
+// whitespaceHint, old_text yalnızca boşluklarda (girinti, satır sonu boşluğu,
+// \r) farklı olarak dosyada geçiyorsa bunu ve dosyadaki gerçek satırları
+// gösteren bir ipucu döner. Gerçek bir modelle denemede model tek tab yerine
+// iki tab yazdı ve dosyayı yeniden okuyup aynı hatayı tekrarladı; tablar
+// okunan çıktıda görünmediği için satırlar %q ile (\t açıkça) gösterilir.
+// Düzenleme kendiliğinden uygulanmaz: onay kartındaki fark, dosyaya yazılacak
+// olanın tam kendisi olmalıdır.
+func whitespaceHint(content, old string) string {
+	want := strings.Split(strings.ReplaceAll(old, "\r\n", "\n"), "\n")
+	for len(want) > 0 && strings.TrimSpace(want[0]) == "" {
+		want = want[1:]
+	}
+	for len(want) > 0 && strings.TrimSpace(want[len(want)-1]) == "" {
+		want = want[:len(want)-1]
+	}
+	if len(want) == 0 {
+		return ""
+	}
+	lines := strings.Split(content, "\n")
+	var matches []int
+	for i := 0; i+len(want) <= len(lines); i++ {
+		ok := true
+		for j, w := range want {
+			if strings.TrimSpace(lines[i+j]) != strings.TrimSpace(w) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			matches = append(matches, i)
+		}
+	}
+	switch {
+	case len(matches) == 0:
+		return ""
+	case len(matches) > 1:
+		return fmt.Sprintf(". Ignoring whitespace it matches %d places; include more surrounding lines", len(matches))
+	}
+	first := matches[0]
+	var b strings.Builder
+	fmt.Fprintf(&b, ". It matches lines %d-%d except for whitespace (indentation); ", first+1, first+len(want))
+	if len(want) > maxHintLines {
+		b.WriteString("read those lines and copy their exact indentation")
+		return b.String()
+	}
+	b.WriteString("the exact lines in the file, quoted (\\t is a tab), are:")
+	for j := range want {
+		fmt.Fprintf(&b, "\n%4d | %q", first+j+1, strings.TrimRight(lines[first+j], "\r"))
+	}
+	return b.String()
 }

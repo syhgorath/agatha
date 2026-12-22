@@ -25,6 +25,8 @@ const (
 	EventCheckpoint   = "checkpoint"
 	EventRollback     = "rollback"
 	EventCompaction   = "context_compacted"
+	// EventContextWindow, sunucunun bağlam penceresi varsayılandan küçük çıktığında yazılır.
+	EventContextWindow = "context_window"
 	// EventDBWriteFailed, SQLite kaydı başarısız olduğunda yerel JSON audit'e düşülür.
 	EventDBWriteFailed = "db_write_failed"
 )

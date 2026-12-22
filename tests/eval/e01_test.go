@@ -33,6 +33,10 @@ type fakeModel struct {
 }
 
 func (f *fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+		http.NotFound(w, r) // ör. bağlam sorgusu (/api/ps, /props): bu sunucu desteklemiyor
+		return
+	}
 	var req struct {
 		Messages []llm.Message `json:"messages"`
 		Tools    []llm.ToolDef `json:"tools"`

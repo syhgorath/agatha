@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -27,6 +28,16 @@ const DefaultMaxSteps = 15
 // ErrMaxSteps, model adım sınırında nihai yanıt üretmediğinde döner.
 var ErrMaxSteps = errors.New("max steps reached without a final answer")
 
+// ErrEmptyAnswer, model art arda boş yanıt (ne metin ne araç çağrısı) verdiğinde döner.
+var ErrEmptyAnswer = errors.New("model returned empty replies instead of an answer")
+
+// maxEmptyReplies, oturum hata ile bitmeden önce art arda yeniden denenen boş
+// yanıt sayısıdır. Düşünme modelleri (ör. qwen3:8b) akıl yürütmede "edit_file
+// çağıracağım" deyip çağrıyı üretmeden durabilir; bu sessizce "tamamlandı"
+// sayılmamalı. Gerçek modelle ölçümde tek bir yeniden deneme yaklaşık yarı
+// yarıya yine boş döndü, bu yüzden birkaç kez denenir.
+const maxEmptyReplies = 3
+
 // Modele dönen hata metinleri. Modelin davranışını yönlendirdikleri için sabittir.
 const (
 	msgDenied       = "PERMISSION_DENIED: the user denied this call. Do not retry it; choose a different approach or ask the user what they want."
@@ -34,6 +45,7 @@ const (
 	msgBlocked      = "PERMISSION_DENIED: blocked by the security policy."
 	msgCancelled    = "CANCELLED: not executed because an earlier change in the same step was denied or failed."
 	msgEdited       = "NOTE: the user edited this call before approving it. It was executed as: "
+	msgEmptyReply   = "Your last reply was empty: it had no text and no tool call. Continue the task: call a tool, or reply with your final answer as text."
 )
 
 // DefaultSystemPrompt, ajanın sistem talimatıdır.
@@ -72,6 +84,7 @@ type Config struct {
 	Truncator     *memory.Truncator // nil: araç çıktısı kırpılmaz
 	ContextTokens int               // modelin bağlam penceresi; 0: sıkıştırma kapalı
 	ProjectNotes  string            // AGENT.md içeriği (redakte edilmiş); asıl isteğe eklenir
+	Logger        *slog.Logger      // kullanıcıya uyarılar; nil: yazılmaz
 }
 
 // Recorder, motorun kalıcı kayıt deposudur (store.Store bunu sağlar).
@@ -110,6 +123,7 @@ type Engine struct {
 	lastPrompt int // sağlayıcının son bildirdiği prompt token sayısı
 	lastLen    int // o istekte gönderilen mesaj sayısı
 	usage      *llm.Usage
+	probed     bool // sunucunun gerçek bağlam penceresi soruldu mu
 
 	denied     map[string]bool // reddedilen (araç, argüman) çiftleri
 	allowances []allowance     // oturum boyu izinler
@@ -147,6 +161,9 @@ func New(provider llm.Provider, tools Executor, bus *events.Bus, cfg Config) *En
 	}
 	if cfg.Approver == nil {
 		cfg.Approver = security.DenyAll{}
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
 	e := &Engine{
 		provider: provider, tools: tools, bus: bus, cfg: cfg, state: types.StateIdle,
@@ -210,6 +227,7 @@ func (e *Engine) Run(ctx context.Context, prompt string) (res *Result, err error
 		}
 	}()
 
+	empty := 0 // art arda boş yanıt sayısı
 	for step := 1; step <= e.cfg.MaxSteps; step++ {
 		if err := ctx.Err(); err != nil {
 			return res, e.fail(ctx, step, err)
@@ -227,6 +245,7 @@ func (e *Engine) Run(ctx context.Context, prompt string) (res *Result, err error
 		res.Usage = res.Usage.Add(completion.Usage)
 		e.lastPrompt, e.lastLen = completion.Usage.PromptTokens, sent
 		e.auditLLM(step, completion, time.Since(start))
+		e.probeContext(ctx, step)
 
 		msg := completion.Message
 		msg.Role = llm.RoleAssistant
@@ -236,8 +255,22 @@ func (e *Engine) Run(ctx context.Context, prompt string) (res *Result, err error
 				msg.ToolCalls[i].ID = fmt.Sprintf("call_%d_%d", step, i)
 			}
 		}
+		if len(msg.ToolCalls) == 0 && strings.TrimSpace(msg.Content) == "" {
+			// Boş yanıt geçmişe eklenmez: gerçek modelle ölçümde boş bir asistan
+			// mesajı geçmişte kaldığında model dürtmeye rağmen 8/8 yine boş döndü.
+			// Dürtme mesajı art arda boşlukların ilkinde bir kez eklenir.
+			if empty >= maxEmptyReplies {
+				return res, e.fail(ctx, step, ErrEmptyAnswer)
+			}
+			if empty == 0 {
+				e.messages = append(e.messages, llm.Message{Role: llm.RoleUser, Content: msgEmptyReply})
+			}
+			empty++
+			e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "empty_reply", Detail: fmt.Sprintf("retry %d/%d", empty, maxEmptyReplies)})
+			continue
+		}
 		e.messages = append(e.messages, msg)
-
+		empty = 0
 		if len(msg.ToolCalls) == 0 {
 			res.Answer = strings.TrimSpace(msg.Content)
 			e.setState(ctx, types.StateCompleted, step)
@@ -601,6 +634,31 @@ func (e *Engine) maybeCompact(ctx context.Context, step int, defs []llm.ToolDef)
 	e.audit(rec)
 	e.publish(ctx, types.KindContextCompacted, types.ContextCompacted{Method: out.Method,
 		BeforeTokens: out.Before, AfterTokens: out.After, Messages: out.Summarized, Step: step})
+}
+
+// probeContext, ilk model çağrısından sonra (Ollama modeli ancak o zaman
+// yükler) sunucunun gerçek bağlam penceresini bir kez sorar. Sunucu daha küçük
+// bir pencereyle çalışıyorsa sıkıştırma eşiği ona göre düşürülür: aksi halde
+// sunucu eski mesajları sessizce atar ve ajan bunu hiç fark etmez.
+func (e *Engine) probeContext(ctx context.Context, step int) {
+	if e.probed || e.compactor == nil {
+		return
+	}
+	p, ok := e.provider.(llm.ContextProber)
+	if !ok {
+		return
+	}
+	e.probed = true
+	server, ok := p.ServerContextWindow(ctx)
+	if !ok || server >= e.compactor.ContextTokens {
+		return
+	}
+	configured := e.compactor.ContextTokens
+	e.compactor.ContextTokens = server
+	detail := fmt.Sprintf("server=%d configured=%d", server, configured)
+	e.audit(audit.Record{Event: audit.EventContextWindow, Step: step, Outcome: "reduced", Detail: detail})
+	e.cfg.Logger.Warn("model sunucusu daha küçük bir bağlam penceresiyle çalışıyor; sıkıştırma eşiği ona göre düşürüldü "+
+		"(Ollama'da OLLAMA_CONTEXT_LENGTH ile büyütülebilir)", "server_tokens", server, "configured_tokens", configured)
 }
 
 // summarize, sıkıştırma için aynı modelden konuşma özeti ister (araçsız).

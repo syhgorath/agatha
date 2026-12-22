@@ -32,6 +32,10 @@ type tokenModel struct {
 }
 
 func (m *tokenModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+		http.NotFound(w, r) // ör. bağlam sorgusu (/api/ps, /props): bu sunucu desteklemiyor
+		return
+	}
 	var req struct {
 		Messages []llm.Message `json:"messages"`
 	}
@@ -58,11 +62,10 @@ func catCall(id, file string) llm.Message {
 		Function: llm.FunctionCall{Name: "bash_exec", Arguments: string(args)}}}}
 }
 
-// E07 — Uzun Çıktı Kırpma & Compaction: 500 satırlık test çıktısı log
-// dosyasına yazılır, modele baş/son satırlar gider; bağlam %75'e ulaşınca
-// eski adımlar özetlenir, asıl istek korunur ve geçmiş geçerli kalır.
-func TestE07TruncationAndCompaction(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+// e07Workspace, E07 senaryosunun deposunu ve modelini kurar: 500 satırlık bir
+// test logu (ortasında bir sır) ve bağlamı dolduran altı gürültü logu.
+func e07Workspace(t *testing.T) (string, *tokenModel) {
+	t.Helper()
 	repo := t.TempDir()
 	var big strings.Builder
 	for i := 1; i <= 500; i++ {
@@ -89,6 +92,15 @@ func TestE07TruncationAndCompaction(t *testing.T) {
 			return llm.Message{Role: llm.RoleAssistant, Content: "TestParse kırmızı."}
 		}
 	}
+	return repo, model
+}
+
+// E07 — Uzun Çıktı Kırpma & Compaction: 500 satırlık test çıktısı log
+// dosyasına yazılır, modele baş/son satırlar gider; bağlam %75'e ulaşınca
+// eski adımlar özetlenir, asıl istek korunur ve geçmiş geçerli kalır.
+func TestE07TruncationAndCompaction(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	repo, model := e07Workspace(t)
 	srv := httptest.NewServer(model)
 	defer srv.Close()
 
@@ -209,5 +221,40 @@ func TestProjectNotesAreEnvelopedAndRedacted(t *testing.T) {
 	}
 	if model.requests[0][0].Role != llm.RoleSystem || strings.Contains(model.requests[0][0].Content, "make test") {
 		t.Fatal("project notes must not be part of the system prompt")
+	}
+}
+
+// Gerçek denemede Ollama modeli 4096 bağlamla çalıştırırken ajan 8192
+// varsayıyordu. Sunucu daha küçük pencere bildirirse sıkıştırma ona göre
+// tetiklenmeli: burada ajan 200000 sanıyor, sunucu 3000 diyor.
+func TestE07CompactionFollowsServerContextWindow(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	repo, model := e07Workspace(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/ps", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"models":[{"name":"fake:latest","model":"fake:latest","context_length":3000}]}`))
+	})
+	mux.Handle("/", model)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	var log bytes.Buffer
+	sess, err := agent.Build(context.Background(), agent.Options{
+		SessionID: "e07w", Workspace: repo, BaseURL: srv.URL + "/v1", Model: "fake", Timeout: 5 * time.Second,
+		ContextTokens: 200000, LogDir: filepath.Join(t.TempDir(), "logs"),
+		Approver: &approverFunc{decide: alwaysApprove}, Audit: audit.New(&log),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	if _, err := sess.Engine.Run(context.Background(), "go test çıktısında hangi test kırmızı?"); err != nil {
+		t.Fatal(err)
+	}
+	if model.summaries == 0 {
+		t.Fatal("no compaction although the server window (3000) was exceeded")
+	}
+	if !strings.Contains(log.String(), "server=3000 configured=200000") {
+		t.Fatalf("window reduction not audited:\n%s", log.String())
 	}
 }
