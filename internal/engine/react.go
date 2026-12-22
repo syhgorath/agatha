@@ -680,6 +680,7 @@ func (e *Engine) askApproval(ctx context.Context, step int, pending []*callState
 		reqs[i] = security.ApprovalRequest{
 			CallID: cs.call.ID, Tool: cs.call.Function.Name,
 			Summary: e.redact(summary), Detail: e.redact(cs.assess.Detail), Risk: risk,
+			OnceOnly: cs.assess.OnceOnly,
 		}
 		if cs.assess.Edit != nil {
 			reqs[i].EditValue = cs.assess.EditValue

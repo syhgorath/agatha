@@ -48,6 +48,9 @@ type ApprovalRequest struct {
 	// EditValue doluysa kullanıcı onaylamadan önce bu değeri (ör. kabuk
 	// komutunu) düzenleyebilir.
 	EditValue string `json:"edit_value,omitempty"`
+	// OnceOnly, bu çağrı için oturum boyu izin verilemeyeceğini söyler (ör.
+	// metakarakterli komut, remember); arayüz bu seçeneği göstermemeli.
+	OnceOnly bool `json:"once_only,omitempty"`
 }
 
 // Verdict, kullanıcının tek bir istek için verdiği karardır.

@@ -199,3 +199,25 @@ func verdictStrings(v []security.Verdict) []string {
 	}
 	return out
 }
+
+// Oturum izni verilemeyen çağrıda (metakarakterli komut, remember) kart "[s]"
+// göstermiyordu ama "s" sessizce yalnızca onaya dönüşüyordu: kullanıcı izin
+// verdiğini sanıyordu.
+func TestPromptHidesSessionAllowForOnceOnly(t *testing.T) {
+	once := []security.ApprovalRequest{{Summary: "remember: x", OnceOnly: true}}
+	if p := prompt(once); strings.Contains(p, "[s]") || !strings.Contains(p, "verilemez") {
+		t.Fatalf("single once-only prompt = %q", p)
+	}
+	if p := prompt([]security.ApprovalRequest{{Summary: "edit_file a"}}); !strings.Contains(p, "[s] oturum boyu izin") {
+		t.Fatalf("normal prompt lost [s]: %q", p)
+	}
+	mixed := []security.ApprovalRequest{{Summary: "edit_file a"}, {Summary: "cat a | wc", OnceOnly: true}}
+	if p := prompt(mixed); !strings.Contains(p, "s yalnızca onaylar") {
+		t.Fatalf("mixed prompt does not explain: %q", p)
+	}
+	var out strings.Builder
+	(&cliApprover{out: &out}).printCard(mixed)
+	if !strings.Contains(out.String(), "cat a | wc   (risk: )") || !strings.Contains(out.String(), "(risk: ) *") {
+		t.Fatalf("once-only item not marked on the card:\n%s", out.String())
+	}
+}

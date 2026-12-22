@@ -371,3 +371,19 @@ func TestToolErrorKeepsOutput(t *testing.T) {
 		t.Fatalf("reply = %q", r)
 	}
 }
+
+// Oturum izni verilemeyen çağrı onay isteğinde işaretlenir; arayüz "[s]"
+// seçeneğini buna göre gizler.
+func TestApprovalRequestCarriesOnceOnly(t *testing.T) {
+	p := &scriptedProvider{replies: []llm.Message{
+		calls([2]string{"cmd", "cat a | wc -l"}, [2]string{"cmd", "go test ./..."}),
+		final("ok"),
+	}}
+	ap := &scriptedApprover{answers: [][]security.Verdict{{approve, approve}}}
+	if _, err := New(p, &fakeTools{outputs: map[string]string{"cmd": "x"}}, nil, Config{Approver: ap}).Run(context.Background(), "x"); err != nil {
+		t.Fatal(err)
+	}
+	if len(ap.asked) != 1 || !ap.asked[0][0].OnceOnly || ap.asked[0][1].OnceOnly {
+		t.Fatalf("once-only flags = %+v", ap.asked)
+	}
+}
