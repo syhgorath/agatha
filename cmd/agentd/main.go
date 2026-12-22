@@ -39,7 +39,7 @@ var Version = "dev"
 
 const (
 	defaultOllamaURL = "http://localhost:11434/v1"
-	defaultModel     = "qwen2.5-coder:7b"
+	defaultModel     = "qwen3:8b"
 )
 
 func main() {
