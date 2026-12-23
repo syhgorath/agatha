@@ -41,6 +41,14 @@ Kesilen oturumu sürdürmek için (tek seferlik kipte onay zaman aşımı, Ctrl+
 ./bin/agentd --daemon --resume <oturum>     # daemon'da sürdür
 ```
 
+Proje hafızası: ajan `remember` aracıyla bu workspace için kısa bir not (bir kural, çalışan bir komut, bir tuzak ve çözümü) bırakabilir; her not tam metniyle onaya gelir, oturum boyu izin verilmez. Aynı workspace'te açılan sonraki oturumlara son 20 not, güvenilmez veri olarak verilir. Notları yönetmek için:
+
+```bash
+./bin/agentd memory --workspace /path/to/project list
+./bin/agentd memory --workspace /path/to/project forget <id>
+./bin/agentd memory --workspace /path/to/project clear --yes
+```
+
 Konuşma geçmişi redakte edilerek SQLite'a (`~/.agentd/agatha.db`, 0600) yazılır; workspace, model ve salt okunur kip kayıtlı oturumdan gelir. Sonucu kaydedilmemiş araç çağrıları yeniden çalıştırılmaz: modele etkilerinin belirsiz olduğu, önce durumu kontrol etmesi söylenir. Sürdürülebilir oturum: `paused` ya da `failed`, sahibi çalışmıyor; 24 saat içinde sürdürülmeyen oturum `abandoned` olur.
 
 Değişiklikleri sonradan geri almak için:

@@ -115,7 +115,11 @@ func (a *cliApprover) Approve(ctx context.Context, reqs []security.ApprovalReque
 func (a *cliApprover) printCard(reqs []security.ApprovalRequest) {
 	fmt.Fprintln(a.out, "\n┌─ ONAY GEREKİYOR ─────────────────────────────────────────────")
 	for i, r := range reqs {
-		fmt.Fprintf(a.out, "│ [%d] %s   (risk: %s)\n", i+1, r.Summary, r.Risk)
+		star := ""
+		if r.OnceOnly && len(reqs) > 1 {
+			star = " *"
+		}
+		fmt.Fprintf(a.out, "│ [%d] %s   (risk: %s)%s\n", i+1, r.Summary, r.Risk, star)
 		for _, l := range strings.Split(strings.TrimRight(r.Detail, "\n"), "\n") {
 			if l != "" {
 				fmt.Fprintf(a.out, "│       %s\n", l)
@@ -131,14 +135,25 @@ func prompt(reqs []security.ApprovalRequest) string {
 		if reqs[0].EditValue != "" {
 			edit = "  [e] düzenleyip onayla"
 		}
-		return "[a] onayla  [d] reddet  [s] oturum boyu izin" + edit + " > "
+		session := "  [s] oturum boyu izin"
+		if reqs[0].OnceOnly {
+			// Oturum izni verilemez; "s" yalnızca onaylardı, kullanıcıyı yanıltmasın.
+			session = "  (oturum boyu izin verilemez)"
+		}
+		return "[a] onayla  [d] reddet" + session + edit + " > "
 	}
 	for _, r := range reqs {
 		if r.EditValue != "" {
 			edit = "  eN: N'yi düzenle, kalanları onayla"
 		}
 	}
-	return "[a] hepsini onayla  [d] hepsini reddet  [s] hepsine oturum boyu izin  ya da onaylananların numaraları (ör. 1,3)" + edit + " > "
+	once := ""
+	for _, r := range reqs {
+		if r.OnceOnly {
+			once = "  (* oturum boyu izin verilemez; s yalnızca onaylar)"
+		}
+	}
+	return "[a] hepsini onayla  [d] hepsini reddet  [s] hepsine oturum boyu izin  ya da onaylananların numaraları (ör. 1,3)" + edit + once + " > "
 }
 
 // parseAnswer, kullanıcının yanıtını isteklerle aynı sırada kararlara çevirir.

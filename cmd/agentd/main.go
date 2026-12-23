@@ -72,6 +72,8 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			return runSessions(ctx, args[1:], env)
 		case "cancel":
 			return runCancel(ctx, args[1:], env)
+		case "memory":
+			return runMemory(ctx, args[1:], env)
 		}
 	}
 	stdout, stderr := env.stdout, env.stderr
@@ -82,6 +84,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			"         agentd --daemon \"<istek>\"     (isteği arka plandaki daemon'a gönder)\n"+
 			"         agentd serve | sessions | attach <oturum> | cancel <oturum>\n"+
 			"         agentd --resume <oturum> [\"ek talimat\"]   (kesilmiş oturumu sürdür)\n"+
+			"         agentd memory [--workspace dizin] list | forget <id> | clear --yes   (proje hafızası)\n"+
 			"         agentd checkpoints [--workspace dizin]\n"+
 			"         agentd rollback [--workspace dizin] [--yes] <ref>\n\nBayraklar:\n")
 		fl.PrintDefaults()

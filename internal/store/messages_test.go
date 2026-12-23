@@ -185,3 +185,36 @@ func TestDatabaseSidecarFilesArePrivate(t *testing.T) {
 		t.Fatalf("expected the WAL sidecar to exist while open, checked %d files", checked)
 	}
 }
+
+func TestProjectMemory(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	var ids []string
+	for i := 0; i < 3; i++ {
+		id, err := s.AddMemory(ctx, "/a", fmt.Sprintf("not %d", i), "s1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if _, err := s.AddMemory(ctx, "/b", "başka proje", ""); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.ListMemory(ctx, "/a", 2) // en yeni 2, eskiden yeniye
+	if len(got) != 2 || got[0].Note != "not 1" || got[1].Note != "not 2" || got[1].SessionID != "s1" {
+		t.Fatalf("list = %+v", got)
+	}
+	// Başka workspace'in notu silinemez.
+	if err := s.DeleteMemory(ctx, "/b", ids[0]); err == nil {
+		t.Fatal("deleted a note of another workspace")
+	}
+	if err := s.DeleteMemory(ctx, "/a", ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.ClearMemory(ctx, "/a"); err != nil || n != 2 {
+		t.Fatalf("clear = %d %v", n, err)
+	}
+	if b, _ := s.ListMemory(ctx, "/b", 0); len(b) != 1 {
+		t.Fatalf("other workspace affected: %+v", b)
+	}
+}

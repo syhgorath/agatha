@@ -39,7 +39,7 @@
 ### Faz 3 dilimleri
 
 - **3a — bağlam yönetimi:** `internal/memory` çıktı kırpma (200 satır / 8 KB üstü: tam çıktı redakte edilip `~/.agentd/logs/<oturum>/` altına 0600 izinle yazılır, modele baş/son 30 satır gider) ve bağlam sıkıştırma (%75'te; sistem mesajı ve asıl istek korunur, araç çağrıları yanıtlarından ayrılmaz, özet `system` değil veri olarak işaretli `user` mesajıdır, özetleme başarısızsa en eski adımlar atılır); `AGENT.md` proje notları (güvenilmez veri zarfıyla). Eval: E07.
-- **3b — kalıcı konuşma geçmişi:** oturum mesajlarının SQLite'ta tutulması, daemon yeniden başladıktan sonra yarım oturumun sürdürülmesi (`agentd --resume`; uygulandı), oturumlar arası proje hafızası.
+- **3b — kalıcı konuşma geçmişi:** oturum mesajlarının SQLite'ta tutulması, daemon yeniden başladıktan sonra yarım oturumun sürdürülmesi (`agentd --resume`) ve oturumlar arası proje hafızası (`remember` aracı, `agentd memory`); uygulandı.
 - **3c — MCP istemcisi:** stdio MCP sunucuları, `mcp:<sunucu>:<araç>` izin ve redaksiyon. Eval: E08.
 - **3d — dayanıklılık:** sağlayıcı retry/backoff, circuit breaker, görev bazlı token bütçesi.
 
