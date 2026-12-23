@@ -277,6 +277,24 @@ func TestReadOnlyRegistersOnlyAllowedTools(t *testing.T) {
 	}
 }
 
+func TestToolsListExposesOnlyListedTools(t *testing.T) {
+	cfg := fakeConfig("legacy")
+	cfg.Tools = []string{"echo", "env", "drop_table"}
+	cfg.Allow = []string{"echo"}
+	set := open(t, cfg, OpenOptions{})
+	var names []string
+	for _, tl := range set.Tools {
+		names = append(names, tl.name)
+	}
+	// drop_table tools'ta olsa da deny'da: gizli kalır.
+	if strings.Join(names, ",") != "echo,env" {
+		t.Fatalf("tools = %v, want only echo,env", names)
+	}
+	if !tool(t, set, "echo").Allowed() || tool(t, set, "env").Allowed() {
+		t.Fatal("allow must still decide approval inside the tools list")
+	}
+}
+
 func TestFormatMixedContent(t *testing.T) {
 	set := open(t, fakeConfig("legacy"), OpenOptions{})
 	out, err := call(t, set, "rich", `{}`)
@@ -342,6 +360,8 @@ func TestLoadConfig(t *testing.T) {
 		`{"servers":{"a":{"command":"x","transport":"http"}}}`,
 		`{"servers":{"a":{"command":"x","comand":"y"}}}`,
 		`{"servers":{"a":{"command":"x","env":["BAD-NAME"]}}}`,
+		`{"servers":{"a":{"command":"x","tools":["*"]}}}`,
+		`{"servers":{"a":{"command":"x","tools":[""]}}}`,
 	} {
 		if _, err := Load(writeConfig(t, bad, 0o600)); err == nil {
 			t.Errorf("accepted invalid config %s", bad)

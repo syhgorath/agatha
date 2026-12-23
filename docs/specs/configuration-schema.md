@@ -267,7 +267,7 @@ mcp:
   # Uygulama (Faz 3c): bu bölüm şimdilik ayrı bir JSON dosyasından,
   # ~/.agentd/mcp.json'dan okunur (yalnızca kullanıcının dosyası, 0600;
   # workspace'teki bir dosyadan asla). servers bir ad → ayar nesnesidir;
-  # sunucu başına ek alanlar: workspaces, allow, deny, timeout_sec, disabled.
+  # sunucu başına ek alanlar: workspaces, tools, allow, deny, timeout_sec, disabled.
   # max_retries: çöken sunucu bir sonraki çağrıda bir kez yeniden başlatılır;
   # araç çağrıları (yan etkili olabilir) tekrarlanmaz. Ayrıntı: README ve
   # docs/phases/phase-3-context-compaction-mcp.md (Uygulama notu, Faz 3c).
