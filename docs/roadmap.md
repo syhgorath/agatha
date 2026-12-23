@@ -43,6 +43,18 @@
 - **3c — MCP istemcisi:** stdio MCP sunucuları, `mcp:<sunucu>:<araç>` izin ve redaksiyon. Eval: E08 (uygulandı; HTTP taşıma, sampling, resources ve agentd'nin kendisini MCP sunucusu olarak açması sonraki dilimlerde).
 - **3d — dayanıklılık:** sağlayıcı retry/backoff, circuit breaker, görev bazlı token bütçesi (uygulandı).
 
+### Sonraki MCP dilimleri (planlandı, sıra önerisi)
+
+1. **Projelerin kendi MCP sunucuları:** her proje kendi stdio sunucusunu yazar, `~/.agentd/mcp.json`'da `workspaces` + `tools` ile bağlanır. Bugünkü istemciyle çalışır; gerçek bir proje sunucusuyla denenecek.
+2. **Uzak sunucular (connector'lar) — Streamable HTTP + OAuth:**
+   - Streamable HTTP taşıma katmanı (uzak MCP sunucusu).
+   - OAuth yetkilendirme akışı (tarayıcıda izin, token yenileme); token'lar düz dosyada değil işletim sisteminin anahtar deposunda (macOS Anahtar Zinciri, Linux Secret Service).
+   - **Güvenlik kuralları:** dışarı yazan araçlar (mesaj gönderme, PR açma, istek yapma) için oturum boyu izin yok, her çağrı onaylı (`remember` gibi). Oturumda güvenilmez içerik okunduktan sonra dışarı yazan bir araç çağrılırsa onay kartı bunu açıkça uyarır (özel veri + güvenilmez içerik + dışarı gönderme birleşimi). Araçlar okuma/yazma diye yapılandırmada işaretlenir; sunucunun kendi işaretlerine güvenilmez.
+   - Eval: sahte uzak sunucu + sahte OAuth sağlayıcısıyla izin, token saklama ve sızma senaryosu.
+3. **Kişisel veriye dokunan connector'lar** (Gmail, Slack, Drive vb.): 2. dilimin güvenlik kuralları yerleştikten sonra.
+4. **agentd'nin MCP sunucusu olması (çift yönlü):** daemon'un önüne MCP katmanı; `run_task`, `status`, `resume` gibi araçlar. Riskli adımların onayı her zaman insanda kalır, çağıran ajan onay veremez; varsayılan salt okunur.
+5. **Diğer MCP yetenekleri:** resources, prompts; sampling (sunucunun ajanın modelini ve token bütçesini kullanması: ayrı güvenlik sınırı gerektirir).
+
 ### Faz 2 dilimleri
 
 Faz 2 üç PR'da teslim edilir:
