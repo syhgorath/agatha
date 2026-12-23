@@ -33,6 +33,7 @@ const DefaultTimeout = 30 * time.Second
 //	      "args": ["--stdio"],
 //	      "env": ["PROJE_A_TOKEN", "LOG_LEVEL=warn"],
 //	      "workspaces": ["~/Developer/proje-a"],
+//	      "tools": ["search", "get_issue"],
 //	      "allow": ["search"],
 //	      "deny": ["drop_table"]
 //	    }
@@ -66,6 +67,9 @@ type ServerConfig struct {
 	// Workspaces doluysa sunucu yalnızca bu dizinlerde (ya da altlarında)
 	// çalışan oturumlarda açılır; boşsa her oturumda açılır.
 	Workspaces []string `json:"workspaces,omitempty"`
+	// Tools doluysa yalnızca bu araçlar açılır; sunucu sonradan yeni bir araç
+	// eklese de kendiliğinden modele sunulmaz. Boşsa sunucunun tüm araçları.
+	Tools []string `json:"tools,omitempty"`
 	// Allow'daki araçlar onaysız çalışır ("*": hepsi). Deny'daki araçlar
 	// modele hiç gösterilmez. Diğerleri her çağrıda onay ister.
 	Allow      []string `json:"allow,omitempty"`
@@ -153,6 +157,11 @@ func (c *Config) Validate() error {
 			k, _, _ := strings.Cut(e, "=")
 			if !envNameRE.MatchString(k) {
 				return fmt.Errorf("server %q: invalid env entry %q", name, e)
+			}
+		}
+		for _, n := range s.Tools {
+			if strings.TrimSpace(n) == "" || n == "*" {
+				return fmt.Errorf("server %q: tools lists tool names to expose; %q is not a tool name", name, n)
 			}
 		}
 		for _, w := range s.Workspaces {

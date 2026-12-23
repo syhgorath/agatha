@@ -152,6 +152,9 @@ func buildTools(srv *Server, infos []ToolInfo, o OpenOptions) []*Tool {
 		if info.Name == "" {
 			continue
 		}
+		if len(cfg.Tools) > 0 && !slices.Contains(cfg.Tools, info.Name) {
+			continue
+		}
 		if slices.Contains(cfg.Deny, info.Name) {
 			continue
 		}
@@ -182,7 +185,7 @@ func buildTools(srv *Server, infos []ToolInfo, o OpenOptions) []*Tool {
 			def: llm.ToolDef{Type: "function", Function: llm.FunctionDef{
 				Name: fn, Description: description(cfg.Name, info, o.Redactor), Parameters: schema}}})
 	}
-	for _, list := range [][]string{cfg.Allow, cfg.Deny} {
+	for _, list := range [][]string{cfg.Tools, cfg.Allow, cfg.Deny} {
 		for _, n := range list {
 			if n != "*" && !known[n] {
 				o.Logger.Warn("MCP yapılandırmasındaki araç sunucuda yok", "server", cfg.Name, "tool", n)
