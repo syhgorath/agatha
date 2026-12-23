@@ -358,3 +358,26 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// Faz 3b: daemon'da hâlâ çalışan bir oturum için "resume" reddedilir; aynı
+// kimlikle ikinci bir motor başlatılıp canlı oturumun yerine geçmemeli.
+func TestResumeRejectsLiveSessionAndMissingID(t *testing.T) {
+	e := startDaemon(t, slow)
+	c, id := start(t, e)
+	until(t, c, daemon.TypeApprovalRequest) // oturum canlı, onay bekliyor
+
+	r, err := daemon.Request(e.socket, daemon.Message{Type: daemon.TypeResume, SessionID: id})
+	if err != nil || r.Type != daemon.TypeError || !strings.Contains(r.Error, "already running") {
+		t.Fatalf("resume of a live session → %+v, %v", r, err)
+	}
+	r, err = daemon.Request(e.socket, daemon.Message{Type: daemon.TypeResume})
+	if err != nil || r.Type != daemon.TypeError || !strings.Contains(r.Error, "session_id is required") {
+		t.Fatalf("resume without id → %+v, %v", r, err)
+	}
+	// Canlı oturum etkilenmedi: onay verilince tamamlanır.
+	approve(t, c, id)
+	until(t, c, daemon.TypeResult)
+	if got := fileContent(t, e); got != "x := 2\n" {
+		t.Fatalf("live session disturbed: %q", got)
+	}
+}

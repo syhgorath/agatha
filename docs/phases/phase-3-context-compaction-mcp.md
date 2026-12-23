@@ -49,6 +49,13 @@ Model Context Protocol (MCP) standartlarına uygun olarak harici MCP sunucu sür
 > - Kabuk aracının 16 KB'lık kendi kesmesi kaldırıldı (tam log eksik kalıyordu); `read_file` aralıksız okumada 200 satır döner (kırpma eşiğiyle aynı).
 > - Bağlam penceresi `--context-tokens` (varsayılan 8192) ile verilir. Ollama'nın OpenAI uyumlu uç noktası pencereyi istek başına ayarlamaz; sunucuda `OLLAMA_CONTEXT_LENGTH` aynı değere ayarlanmalıdır.
 
+> **Uygulama notu (Faz 3b — kalıcı geçmiş ve sürdürme):** [`internal/store/migrations/003_messages.sql`](../../internal/store/migrations/003_messages.sql) `messages` tablosunu ve `sessions.read_only` sütununu ekler.
+> - Motor konuşmayı her adımdan sonra, araç çağrısını ise **onay sorulmadan önce** kaydeder; içerik ve araç argümanları redakte edilir. Sıkıştırma geçmişi kısalttığı için kayıt eklenmez, değiştirilir.
+> - `Engine.Resume`: güncel sistem talimatı geçerlidir; yanıtı kaydedilmemiş araç çağrılarına `INTERRUPTED` sonucu eklenir (yeniden **çalıştırılmaz**) ve modele kesinti notu ile kullanıcının isteğe bağlı ek talimatı verilir. Oturum `ClaimSession` ile atomik sahiplenilir (`paused`/`failed` → `active`); iki süreç aynı oturumu sürdüremez, sahiplenme başarısızsa oturumun durumuna dokunulmaz.
+> - Çökme kurtarma: geçmişi kayıtlı, sahibi ölmüş `active` oturum `failed` yerine `paused` olur; `paused` oturum 24 saat (`store.ResumeWindow`) içinde sürdürülmezse `abandoned`. Geçmişsiz (Faz 3b öncesi) oturumlar eskisi gibi kapatılır.
+> - Arayüz: `agentd --resume <oturum> ["ek talimat"]`, daemon'da `{"type":"resume"}` (`agentd --daemon --resume`). Daemon'da hâlâ çalışan oturum için `resume` reddedilir.
+> - Veritabanının WAL ve paylaşımlı bellek dosyaları da 0600 yapılır (konuşma geçmişi orada da bulunur).
+
 ### 3.1. Akıllı Çıktı Kırpma (`internal/memory/truncator.go`)
 
 ```go

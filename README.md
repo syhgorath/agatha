@@ -33,6 +33,16 @@ Arka plan (daemon) kipi: oturumlar terminal kapansa da sürer, onay daha sonra v
 
 Daemon'da onay 30 dakika içinde verilmezse oturum duraklatılır ama bekler; 24 saat içinde `attach` ile onay verilirse kaldığı yerden sürer, verilmezse terk edilir.
 
+Kesilen oturumu sürdürmek için (tek seferlik kipte onay zaman aşımı, Ctrl+C, çökme ya da daemon'un yeniden başlaması):
+
+```bash
+./bin/agentd sessions                       # ya da açılıştaki "sürdürülebilir" uyarısı
+./bin/agentd --resume <oturum> ["ek talimat"]
+./bin/agentd --daemon --resume <oturum>     # daemon'da sürdür
+```
+
+Konuşma geçmişi redakte edilerek SQLite'a (`~/.agentd/agatha.db`, 0600) yazılır; workspace, model ve salt okunur kip kayıtlı oturumdan gelir. Sonucu kaydedilmemiş araç çağrıları yeniden çalıştırılmaz: modele etkilerinin belirsiz olduğu, önce durumu kontrol etmesi söylenir. Sürdürülebilir oturum: `paused` ya da `failed`, sahibi çalışmıyor; 24 saat içinde sürdürülmeyen oturum `abandoned` olur.
+
 Değişiklikleri sonradan geri almak için:
 
 ```bash

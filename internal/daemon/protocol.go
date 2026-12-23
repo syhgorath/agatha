@@ -13,6 +13,9 @@
 //	istemci → {"type":"approve", "session_id":..., "responses":[...]}
 //	sunucu  → {"type":"result", ...} | {"type":"error", ...}
 //
+// Kesilmiş (paused/failed) bir oturum {"type":"resume", "session_id":...,
+// "prompt": isteğe bağlı ek talimat} ile sürdürülür; akış start ile aynıdır.
+//
 // İstemci koparsa oturum sürer; "attach" ile yeniden bağlanılır. Tek
 // seferlik istekler: "list", "cancel".
 package daemon
@@ -32,6 +35,7 @@ const (
 	TypeApprove = "approve"
 	TypeList    = "list"
 	TypeCancel  = "cancel"
+	TypeResume  = "resume" // kesilmiş oturumu kayıtlı geçmişinden sürdür (Faz 3b)
 
 	// Sunucudan istemciye.
 	TypeStarted         = "started"

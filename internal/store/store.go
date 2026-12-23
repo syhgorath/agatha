@@ -12,6 +12,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -25,6 +26,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/syhgorath/agatha/internal/events/types"
+	"github.com/syhgorath/agatha/internal/llm"
 )
 
 //go:embed migrations/*.sql
@@ -65,8 +67,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	// Veritabanı dosyası yalnızca sahibine okunabilir olsun (audit içeriği taşır).
-	_ = os.Chmod(path, 0o600)
+	// Veritabanı dosyası yalnızca sahibine okunabilir olsun (audit içeriği ve
+	// Faz 3b'den beri konuşma geçmişi taşır). WAL ve paylaşımlı bellek dosyaları
+	// da aynı veriyi içerir; umask'la herkese okunur oluşabilirler.
+	for _, f := range []string{path, path + "-wal", path + "-shm"} {
+		if _, err := os.Stat(f); err == nil {
+			_ = os.Chmod(f, 0o600)
+		}
+	}
 	return s, nil
 }
 
@@ -132,6 +140,7 @@ type Session struct {
 	// Oturumu çalıştıran süreç (çökme kurtarma için).
 	OwnerPID     int
 	OwnerStarted string
+	ReadOnly     bool // sürdürmede aynı araç setiyle kurmak için
 }
 
 // CreateSession, yeni bir oturum kaydı ekler.
@@ -151,9 +160,9 @@ func (s *Store) CreateSession(ctx context.Context, se Session) error {
 		pid, started = se.OwnerPID, se.OwnerStarted
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions
-		(id, trace_id, created_at, updated_at, status, model_profile, workspace_path, parent_session_id, owner_pid, owner_started)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		se.ID, se.TraceID, ts(se.CreatedAt), ts(se.CreatedAt), se.Status, se.ModelProfile, se.WorkspacePath, parent, pid, started)
+		(id, trace_id, created_at, updated_at, status, model_profile, workspace_path, parent_session_id, owner_pid, owner_started, read_only)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		se.ID, se.TraceID, ts(se.CreatedAt), ts(se.CreatedAt), se.Status, se.ModelProfile, se.WorkspacePath, parent, pid, started, boolInt(se.ReadOnly))
 	return err
 }
 
@@ -327,18 +336,25 @@ func (s *Store) ListSessions(ctx context.Context, limit int) ([]SessionInfo, err
 
 // RecoveryReport, Recover'ın yaptıklarıdır.
 type RecoveryReport struct {
-	Failed    []string // sahibi ölmüş çalışan oturumlar
-	Abandoned []string // sahibi ölmüş duraklatılmış oturumlar
+	Failed    []string // sahibi ölmüş, geçmişi kayıtlı olmayan çalışan oturumlar
+	Abandoned []string // sahibi ölmüş, süresi geçmiş ya da geçmişsiz duraklatılmış oturumlar
+	Resumable []string // sahibi ölmüş, geçmişi kayıtlı: "agentd --resume" ile sürdürülebilir
 	Skipped   []string // sahibi hâlâ çalışan oturumlar (dokunulmadı)
 }
 
-// Recover, sahibi artık çalışmayan yarım oturumları kapatır
+// ResumeWindow, duraklatılmış bir oturumun sürdürülebileceği süredir; sonra
+// abandoned sayılır (docs/architecture/03 §3, daemon'daki 24 saat kuralı).
+const ResumeWindow = 24 * time.Hour
+
+// Recover, sahibi artık çalışmayan yarım oturumları düzenler
 // (docs/architecture/03 §3 "Daemon Restart & Crash Recovery"):
 //
 //   - Sahibi hâlâ çalışıyorsa (PID + başlangıç zamanı aynı) oturuma dokunulmaz.
-//   - Sahibi ölmüş "active" oturum "failed" olur.
-//   - Sahibi ölmüş "paused" oturum "abandoned" olur: konuşma geçmişi henüz
-//     kalıcı olmadığı için (Faz 3) devam ettirilemez.
+//   - Konuşma geçmişi kayıtlıysa (Faz 3b) oturum sürdürülebilir: sahibi ölmüş
+//     "active" oturum "paused" olur, "paused" oturum öyle kalır; ResumeWindow
+//     içinde sürdürülmezse "abandoned" olur.
+//   - Geçmişi kayıtlı değilse (Faz 3b öncesi) sürdürülemez: "active" → "failed",
+//     "paused" → "abandoned".
 //
 // alive, (pid, başlangıç zamanı) çiftinin hâlâ yaşayan aynı süreç olup
 // olmadığını söyler.
@@ -356,18 +372,140 @@ func (s *Store) Recover(ctx context.Context, alive func(pid int, started string)
 			rep.Skipped = append(rep.Skipped, si.ID)
 			continue
 		}
-		next := StatusFailed
-		if si.Status == StatusPaused {
+		has, err := s.hasMessages(ctx, si.ID)
+		if err != nil {
+			return rep, err
+		}
+		var next string
+		switch {
+		case has && time.Since(si.UpdatedAt) <= ResumeWindow:
+			next = StatusPaused
+			rep.Resumable = append(rep.Resumable, si.ID)
+		case si.Status == StatusPaused || has:
 			next = StatusAbandoned
+			rep.Abandoned = append(rep.Abandoned, si.ID)
+		default:
+			next = StatusFailed
+			rep.Failed = append(rep.Failed, si.ID)
+		}
+		if next == si.Status {
+			continue // updated_at'i yenileyip sürdürme süresini uzatma
 		}
 		if err := s.SetSessionStatus(ctx, si.ID, next); err != nil {
 			return rep, err
 		}
-		if next == StatusFailed {
-			rep.Failed = append(rep.Failed, si.ID)
-		} else {
-			rep.Abandoned = append(rep.Abandoned, si.ID)
-		}
 	}
 	return rep, nil
+}
+
+func (s *Store) hasMessages(ctx context.Context, id string) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE session_id = ?`, id).Scan(&n)
+	return n > 0, err
+}
+
+// SaveMessages, oturumun konuşma geçmişini tek işlemde yerine yazar
+// (sıkıştırma geçmişi kısalttığı için ekleme değil, değiştirme). İçerik
+// çağıran tarafından redakte edilmiş olmalıdır.
+func (s *Store) SaveMessages(ctx context.Context, sessionID string, msgs []llm.Message) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ?`, sessionID); err != nil {
+		return err
+	}
+	for i, m := range msgs {
+		b, err := json.Marshal(m)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO messages (session_id, seq, role, message_json) VALUES (?, ?, ?, ?)`,
+			sessionID, i, m.Role, string(b)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// LoadMessages, oturumun kayıtlı konuşma geçmişini sırasıyla döner.
+func (s *Store) LoadMessages(ctx context.Context, sessionID string) ([]llm.Message, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT message_json FROM messages WHERE session_id = ? ORDER BY seq`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []llm.Message
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var m llm.Message
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			return nil, fmt.Errorf("stored message: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ErrNotResumable, oturum sürdürülemiyorsa döner; neden mesajdadır.
+var ErrNotResumable = errors.New("session cannot be resumed")
+
+// ResumeInfo, sürdürülecek bir oturumun bilgileridir.
+type ResumeInfo struct {
+	SessionInfo
+	ReadOnly bool
+	Messages []llm.Message
+}
+
+// LoadForResume, oturumun sürdürülebilir olduğunu doğrular ve geçmişini
+// döner; durumunu değiştirmez (sahiplenme ClaimSession'dadır). Sürdürülebilir
+// oturum: "paused" ya da "failed", sahibi çalışmıyor, geçmişi kayıtlı.
+func (s *Store) LoadForResume(ctx context.Context, id string, alive func(pid int, started string) bool) (ResumeInfo, error) {
+	var ri ResumeInfo
+	var created, updated string
+	var ro int
+	err := s.db.QueryRowContext(ctx, `SELECT id, status, workspace_path, model_profile, created_at, updated_at,
+		COALESCE(owner_pid, 0), COALESCE(owner_started, ''), read_only FROM sessions WHERE id = ?`, id).Scan(
+		&ri.ID, &ri.Status, &ri.Workspace, &ri.Model, &created, &updated, &ri.OwnerPID, &ri.OwnerStarted, &ro)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ri, fmt.Errorf("%w: no session %s", ErrNotResumable, id)
+	}
+	if err != nil {
+		return ri, err
+	}
+	ri.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+	ri.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
+	ri.ReadOnly = ro != 0
+	switch {
+	case ri.Status != StatusPaused && ri.Status != StatusFailed:
+		return ri, fmt.Errorf("%w: status is %s (only paused or failed sessions can be resumed)", ErrNotResumable, ri.Status)
+	case ri.OwnerPID > 0 && alive(ri.OwnerPID, ri.OwnerStarted):
+		return ri, fmt.Errorf("%w: still owned by running process %d", ErrNotResumable, ri.OwnerPID)
+	}
+	if ri.Messages, err = s.LoadMessages(ctx, id); err != nil {
+		return ri, err
+	}
+	if len(ri.Messages) == 0 {
+		return ri, fmt.Errorf("%w: no stored conversation (session predates persistent history)", ErrNotResumable)
+	}
+	return ri, nil
+}
+
+// ClaimSession, oturumu bu süreç adına atomik olarak sahiplenir ve "active"
+// yapar. Yalnızca "paused" ya da "failed" oturum sahiplenilebilir; aynı
+// oturumu iki süreç aynı anda sürdüremez.
+func (s *Store) ClaimSession(ctx context.Context, id string, pid int, started string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET status = ?, owner_pid = ?, owner_started = ?, updated_at = ?
+		WHERE id = ? AND status IN (?, ?)`, StatusActive, pid, started, ts(time.Now()), id, StatusPaused, StatusFailed)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%w: %s is no longer paused or failed (resumed elsewhere?)", ErrNotResumable, id)
+	}
+	return nil
 }

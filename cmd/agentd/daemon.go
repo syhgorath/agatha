@@ -15,6 +15,7 @@ import (
 	"github.com/syhgorath/agatha/internal/agent"
 	"github.com/syhgorath/agatha/internal/audit"
 	"github.com/syhgorath/agatha/internal/daemon"
+	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/events"
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/security"
@@ -82,6 +83,21 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 		if req.Model != "" {
 			m = req.Model
 		}
+		var resume *store.ResumeInfo
+		if req.Type == daemon.TypeResume {
+			if st == nil {
+				return nil, "", nil, errors.New("resume requires persistent history (--db)")
+			}
+			ri, err := st.LoadForResume(ctx, id, otherOwnerAlive)
+			if err != nil {
+				return nil, "", nil, err
+			}
+			resume = &ri
+			req.Workspace, req.ReadOnly = ri.Workspace, ri.ReadOnly
+			if req.Model == "" {
+				m = ri.Model
+			}
+		}
 		sess, err := agent.Build(ctx, agent.Options{
 			SessionID: id, Workspace: req.Workspace, BaseURL: *baseURL, APIKey: apiKey, Model: m,
 			Timeout: *timeout, MaxSteps: req.MaxSteps, ReadOnly: req.ReadOnly,
@@ -90,6 +106,9 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 		})
 		if err != nil {
 			return nil, "", nil, err
+		}
+		if resume != nil {
+			return resumeRunner{sess.Engine, resume.Messages}, sess.Workspace, sess.Close, nil
 		}
 		return sess.Engine, sess.Workspace, sess.Close, nil
 	}
@@ -112,6 +131,17 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	return 0
 }
 
+// resumeRunner, daemon'ın Run çağrısını kayıtlı geçmişle Resume'a çevirir;
+// prompt ek talimattır.
+type resumeRunner struct {
+	eng     *engine.Engine
+	history []llm.Message
+}
+
+func (r resumeRunner) Run(ctx context.Context, prompt string) (*engine.Result, error) {
+	return r.eng.Resume(ctx, r.history, prompt)
+}
+
 // runSubmit, isteği daemon'a gönderir ve oturumu izler.
 func runSubmit(ctx context.Context, socket string, req daemon.Message, env runEnv) int {
 	c, err := daemon.Dial(socket)
@@ -120,7 +150,9 @@ func runSubmit(ctx context.Context, socket string, req daemon.Message, env runEn
 		return 1
 	}
 	defer c.Close()
-	req.Type = daemon.TypeStart
+	if req.Type == "" {
+		req.Type = daemon.TypeStart
+	}
 	if err := c.Send(req); err != nil {
 		fmt.Fprintln(env.stderr, err)
 		return 1

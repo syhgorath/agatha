@@ -161,7 +161,7 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		}
 	case TypeApprove:
 		s.approve(first, reply)
-	case TypeStart:
+	case TypeStart, TypeResume:
 		ss, err := s.start(ctx, first)
 		if err != nil {
 			code := ErrCodeBadReq
@@ -233,10 +233,22 @@ func (s *Server) approve(m Message, reply func(Message)) {
 var errBusy = errors.New("workspace is in use by another session")
 
 func (s *Server) start(ctx context.Context, req Message) (*session, error) {
-	if req.Prompt == "" || req.Workspace == "" {
-		return nil, errors.New("prompt and workspace are required")
-	}
 	id := newID()
+	switch req.Type {
+	case TypeResume:
+		// Workspace, model ve araç seti kayıtlı oturumdan gelir (BuildFunc).
+		if req.SessionID == "" {
+			return nil, errors.New("session_id is required")
+		}
+		if s.get(req.SessionID) != nil {
+			return nil, fmt.Errorf("session %s is already running in this daemon", req.SessionID)
+		}
+		id = req.SessionID
+	default:
+		if req.Prompt == "" || req.Workspace == "" {
+			return nil, errors.New("prompt and workspace are required")
+		}
+	}
 	sctx, cancel := context.WithCancel(ctx)
 	ss := newSession(id, "", req.Model, cancel, s.cfg.Timing)
 	if s.cfg.Store != nil {
