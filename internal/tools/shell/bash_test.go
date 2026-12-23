@@ -28,6 +28,7 @@ func args(cmd string, extra ...any) string {
 func TestAssess(t *testing.T) {
 	root := t.TempDir()
 	os.Mkdir(filepath.Join(root, "sub"), 0o755)
+	os.WriteFile(filepath.Join(root, "notes.txt"), []byte("x"), 0o644)
 	tool := New(root)
 
 	cases := []struct {
@@ -55,6 +56,9 @@ func TestAssess(t *testing.T) {
 		{"bad timeout", args("ls", "timeout_sec", 999), 0, "", false, "timeout_sec"},
 		{"workdir escape", args("ls", "workdir", ".."), 0, "", false, "PERMISSION_DENIED"},
 		{"workdir missing", args("ls", "workdir", "nope"), 0, "", false, "NOT_FOUND"},
+		// Gerçek denemede model "workspace root" ifadesini klasör adı sandı.
+		{"workdir hint", args("ls", "workdir", "workspace-root"), 0, "", false, "leave workdir out to run in the workspace root"},
+		{"workdir is a file", args("ls", "workdir", "notes.txt"), 0, "", false, "is not a directory. workdir is a directory path"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
