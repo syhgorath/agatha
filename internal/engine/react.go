@@ -31,6 +31,13 @@ var ErrMaxSteps = errors.New("max steps reached without a final answer")
 // ErrEmptyAnswer, model art arda boş yanıt (ne metin ne araç çağrısı) verdiğinde döner.
 var ErrEmptyAnswer = errors.New("model returned empty replies instead of an answer")
 
+// ErrTokenBudget, bir sonraki model çağrısı oturumun token bütçesini aşacaksa döner.
+var ErrTokenBudget = errors.New("token budget exceeded")
+
+// driftWarnPct, sağlayıcının bildirdiği ile yerel tahmin arasındaki fark bu
+// yüzdeyi aşarsa audit'e token_usage_drift düşülür (docs/architecture/02).
+const driftWarnPct = 5
+
 // ErrRepeatedFailure, model aynı başarısız çağrıyı art arda tekrarladığında döner.
 var ErrRepeatedFailure = errors.New("model repeated the same failing tool call")
 
@@ -100,6 +107,7 @@ type Config struct {
 	Logger        *slog.Logger      // kullanıcıya uyarılar; nil: yazılmaz
 	ReadOnly      bool              // oturum kaydı için (sürdürmede aynı araç seti)
 	ProjectMemory string            // önceki oturumların onaylı notları (redakte); asıl isteğe eklenir
+	TokenBudget   int               // oturum başına en fazla token (prompt + completion); 0: sınırsız
 }
 
 // Recorder, motorun kalıcı kayıt deposudur (store.Store bunu sağlar).
@@ -142,6 +150,9 @@ type Engine struct {
 	lastLen    int // o istekte gönderilen mesaj sayısı
 	usage      *llm.Usage
 	probed     bool // sunucunun gerçek bağlam penceresi soruldu mu
+
+	spent   int  // bütçeye sayılan token (güvenli taraf: sağlayıcı ile tahminin büyüğü)
+	drifted bool // token_usage_drift bu oturumda bildirildi mi
 
 	failures   map[string]int // başarısız (araç, argüman, hata) üçlüleri; başarılı bir değişiklik sıfırlar
 	stepFailed bool           // son araç adımında bir değişiklik (edit_file, onaylı komut) hata verdi
@@ -357,6 +368,13 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 
 		e.setState(ctx, types.StateThinking, step)
 		e.maybeCompact(ctx, step, defs)
+		est := freshEstimate(e.messages, defs)
+		// Kontrol güvenli taraftan: sağlayıcının son bildirdiği prompt boyutu
+		// (e.estimate) yerel tahminden büyükse o esas alınır; yoksa sağlayıcı
+		// tahminden çok sayarken bir çağrı bütçeyi aşabiliyordu.
+		if err := e.checkBudget(max(est, e.estimate(defs))); err != nil {
+			return res, e.fail(ctx, step, err)
+		}
 		start := time.Now()
 		sent := len(e.messages)
 		completion, err := e.provider.Complete(ctx, e.messages, defs)
@@ -366,6 +384,7 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 		res.Usage = res.Usage.Add(completion.Usage)
 		e.lastPrompt, e.lastLen = completion.Usage.PromptTokens, sent
 		e.auditLLM(step, completion, time.Since(start))
+		e.charge(step, completion, est)
 		e.probeContext(ctx, step)
 
 		msg := completion.Message
@@ -760,11 +779,48 @@ func (e *Engine) estimate(defs []llm.ToolDef) int {
 	if e.lastPrompt > 0 && e.lastLen <= len(e.messages) {
 		return e.lastPrompt + memory.EstimateTokens(e.messages[e.lastLen:])
 	}
+	return freshEstimate(e.messages, defs)
+}
+
+// freshEstimate, bir isteğin prompt token sayısının yerel tahminidir (chars/4 × 1.2).
+func freshEstimate(msgs []llm.Message, defs []llm.ToolDef) int {
 	defChars := 0
 	for _, d := range defs {
 		defChars += len(d.Function.Name) + len(d.Function.Description) + 200
 	}
-	return memory.EstimateTokens(e.messages) + defChars/4
+	return memory.EstimateTokens(msgs) + defChars/4
+}
+
+// checkBudget, tahmini promptTokens'lık bir çağrının bütçeyi aşıp aşmayacağını söyler.
+func (e *Engine) checkBudget(promptTokens int) error {
+	if e.cfg.TokenBudget <= 0 || e.spent+promptTokens <= e.cfg.TokenBudget {
+		return nil
+	}
+	return fmt.Errorf("%w: %d tokens used, next call needs about %d, budget is %d", ErrTokenBudget, e.spent, promptTokens, e.cfg.TokenBudget)
+}
+
+// charge, bir model çağrısının tokenlarını bütçeye sayar. Güvenli taraf kuralı
+// (docs/architecture/02): sağlayıcının bildirdiği ile yerel tahminin büyüğü
+// sayılır; fark %5'i aşarsa oturumda bir kez token_usage_drift bildirilir.
+func (e *Engine) charge(step int, c *llm.Completion, est int) {
+	provider := c.Usage.PromptTokens
+	completion := c.Usage.CompletionTokens
+	if completion == 0 {
+		completion = memory.EstimateTokens([]llm.Message{c.Message})
+	}
+	e.spent += max(provider, est) + completion
+	if provider > 0 && !e.drifted && abs(provider-est)*100 > driftWarnPct*provider {
+		e.drifted = true
+		e.audit(audit.Record{Event: audit.EventTokenDrift, Step: step, PromptTokens: provider, Outcome: "warning",
+			Detail: fmt.Sprintf("provider=%d estimate=%d; budget counts the larger", provider, est)})
+	}
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
 
 // maybeCompact, bağlam eşiği aşıldıysa eski adımları sıkıştırır.
@@ -822,13 +878,19 @@ func (e *Engine) probeContext(ctx context.Context, step int) {
 
 // summarize, sıkıştırma için aynı modelden konuşma özeti ister (araçsız).
 func (e *Engine) summarize(ctx context.Context, msgs []llm.Message) (string, error) {
-	c, err := e.provider.Complete(ctx, []llm.Message{
+	req := []llm.Message{
 		{Role: llm.RoleSystem, Content: memory.SummaryPrompt},
 		{Role: llm.RoleUser, Content: memory.Transcript(msgs, 2000)},
-	}, nil)
+	}
+	est := freshEstimate(req, nil)
+	if err := e.checkBudget(est); err != nil {
+		return "", err // sıkıştırma özetsiz yönteme (en eski adımları atma) düşer
+	}
+	c, err := e.provider.Complete(ctx, req, nil)
 	if err != nil {
 		return "", err
 	}
+	e.charge(0, c, est)
 	if e.usage != nil {
 		*e.usage = e.usage.Add(c.Usage)
 	}

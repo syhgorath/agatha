@@ -248,12 +248,12 @@ func TestRedactionAndAudit(t *testing.T) {
 		}
 		events = append(events, r.Event+":"+r.Tool+":"+r.Verdict+":"+r.Outcome)
 	}
-	want := "session_start:::|llm_call:::|approval:edit_file:approve:|tool_call:read_file:auto:ok|tool_call:edit_file:approve:ok|llm_call:::|session_end:::ok"
+	want := "session_start:::|llm_call:::|token_usage_drift:::warning|approval:edit_file:approve:|tool_call:read_file:auto:ok|tool_call:edit_file:approve:ok|llm_call:::|session_end:::ok"
 	if got := strings.Join(events, "|"); got != want {
 		t.Fatalf("audit events:\n got %s\nwant %s", got, want)
 	}
-	if records[3].Redactions != 3 {
-		t.Fatalf("read_file redactions = %d, want 3", records[3].Redactions)
+	if records[4].Redactions != 3 { // 4: read_file tool_call (token_usage_drift kaydından sonra)
+		t.Fatalf("read_file redactions = %d, want 3", records[4].Redactions)
 	}
 	if records[1].TokenCountSource != "provider" {
 		t.Fatalf("token source = %q", records[1].TokenCountSource)

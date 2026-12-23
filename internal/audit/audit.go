@@ -27,6 +27,10 @@ const (
 	EventCompaction   = "context_compacted"
 	// EventContextWindow, sunucunun bağlam penceresi varsayılandan küçük çıktığında yazılır.
 	EventContextWindow = "context_window"
+	// EventTokenDrift, sağlayıcının token sayısı ile yerel tahmin %5'ten fazla ayrıştığında yazılır.
+	EventTokenDrift = "token_usage_drift"
+	// EventLLMRetry, geçici bir sağlayıcı hatasından sonra yeniden denemeden önce yazılır.
+	EventLLMRetry = "llm_retry"
 	// EventDBWriteFailed, SQLite kaydı başarısız olduğunda yerel JSON audit'e düşülür.
 	EventDBWriteFailed = "db_write_failed"
 )
