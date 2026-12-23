@@ -18,6 +18,7 @@ import (
 	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/events"
 	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/mcp"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/store"
 )
@@ -41,6 +42,7 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	contextTokens := fl.Int("context-tokens", envInt("AGENTD_CONTEXT_TOKENS", defaultContextTokens), "modelin bağlam penceresi (token); %75'inde eski adımlar özetlenir, 0: kapalı (env AGENTD_CONTEXT_TOKENS)")
 	logDir := fl.String("log-dir", dataPath("logs"), "kırpılan araç çıktılarının tam halinin yazıldığı dizin (boş: yazılmaz)")
 	logLevel := fl.String("log-level", envOr("AGENTD_LOG_LEVEL", "info"), "log seviyesi")
+	mcpConfig := fl.String("mcp-config", envOr("AGENTD_MCP_CONFIG", dataPath("mcp.json")), "MCP sunucu yapılandırması (yoksa MCP kapalı; env AGENTD_MCP_CONFIG). Her oturum kendi sunucu süreçlerini açar")
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}
@@ -58,6 +60,11 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	apiKey := ""
 	if *apiKeyEnv != "" {
 		apiKey = os.Getenv(*apiKeyEnv)
+	}
+	mcpCfg, err := mcp.Load(*mcpConfig)
+	if err != nil {
+		logger.Error("MCP yapılandırması okunamadı", "err", err)
+		return 1
 	}
 	var auditLog *audit.Logger
 	if *auditPath != "" {
@@ -106,6 +113,7 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 			SessionID: id, Workspace: req.Workspace, BaseURL: *baseURL, APIKey: apiKey, Model: m,
 			Timeout: *timeout, MaxSteps: req.MaxSteps, ReadOnly: req.ReadOnly,
 			ContextTokens: *contextTokens, LogDir: *logDir, ReasoningEffort: *reasoning, TokenBudget: *tokenBudget, Retry: &retryPolicy, Breaker: breaker,
+			MCP: mcpCfg, Version: Version,
 			Store: st, Audit: auditLog, Approver: ap, Bus: bus, Logger: logger.With("session", id),
 		})
 		if err != nil {

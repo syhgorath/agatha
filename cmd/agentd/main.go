@@ -29,6 +29,7 @@ import (
 	"github.com/syhgorath/agatha/internal/events"
 	"github.com/syhgorath/agatha/internal/events/types"
 	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/mcp"
 	"github.com/syhgorath/agatha/internal/proc"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/store"
@@ -74,6 +75,8 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			return runCancel(ctx, args[1:], env)
 		case "memory":
 			return runMemory(ctx, args[1:], env)
+		case "mcp":
+			return runMCP(ctx, args[1:], env)
 		}
 	}
 	stdout, stderr := env.stdout, env.stderr
@@ -85,6 +88,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			"         agentd serve | sessions | attach <oturum> | cancel <oturum>\n"+
 			"         agentd --resume <oturum> [\"ek talimat\"]   (kesilmiş oturumu sürdür)\n"+
 			"         agentd memory [--workspace dizin] list | forget <id> | clear --yes   (proje hafızası)\n"+
+			"         agentd mcp [--workspace dizin] list   (bu workspace'te açılan MCP sunucuları ve araçları)\n"+
 			"         agentd checkpoints [--workspace dizin]\n"+
 			"         agentd rollback [--workspace dizin] [--yes] <ref>\n\nBayraklar:\n")
 		fl.PrintDefaults()
@@ -107,6 +111,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	showVersion := fl.Bool("version", false, "sürümü yazdır ve çık")
 	useDaemon := fl.Bool("daemon", false, "isteği çalışan daemon'a gönder (agentd serve)")
 	socket := fl.String("socket", defaultSocket(), "daemon soketi (env AGENTD_SOCKET_PATH)")
+	mcpConfig := fl.String("mcp-config", envOr("AGENTD_MCP_CONFIG", dataPath("mcp.json")), "MCP sunucu yapılandırması (yoksa MCP kapalı; env AGENTD_MCP_CONFIG)")
 	resumeID := fl.String("resume", "", "kesilmiş (paused/failed) oturumu kayıtlı geçmişinden sürdür; istek metni verilirse ek talimattır")
 
 	if err := fl.Parse(args); err != nil {
@@ -206,6 +211,12 @@ func run(ctx context.Context, args []string, env runEnv) int {
 		}
 	}
 
+	mcpCfg, err := mcp.Load(*mcpConfig)
+	if err != nil {
+		logger.Error("MCP yapılandırması okunamadı", "err", err)
+		return 1
+	}
+
 	var approver security.Approver = security.DenyAll{}
 	if env.interactive {
 		approver = newCLIApprover(env.stdin, stderr)
@@ -220,6 +231,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 		SessionID: sessionID, Workspace: *workspace,
 		BaseURL: *baseURL, APIKey: apiKey, Model: *model, Timeout: *timeout, MaxSteps: *maxSteps, ReadOnly: *readOnly,
 		ContextTokens: *contextTokens, LogDir: *logDir, ReasoningEffort: *reasoning, TokenBudget: *tokenBudget, Retry: &retryPolicy,
+		MCP: mcpCfg, Version: Version,
 		Store: st, Audit: auditLog, Approver: approver, Bus: bus, Logger: logger,
 	})
 	if err != nil {

@@ -51,6 +51,30 @@ Proje hafızası: ajan `remember` aracıyla bu workspace için kısa bir not (bi
 
 Konuşma geçmişi redakte edilerek SQLite'a (`~/.agentd/agatha.db`, 0600) yazılır; workspace, model ve salt okunur kip kayıtlı oturumdan gelir. Sonucu kaydedilmemiş araç çağrıları yeniden çalıştırılmaz: modele etkilerinin belirsiz olduğu, önce durumu kontrol etmesi söylenir. Sürdürülebilir oturum: `paused` ya da `failed`, sahibi çalışmıyor; 24 saat içinde sürdürülmeyen oturum `abandoned` olur.
 
+MCP sunucuları: ajan, kullanıcının `~/.agentd/mcp.json` dosyasında tanımladığı stdio MCP sunucularının araçlarını kullanabilir (env `AGENTD_MCP_CONFIG`, bayrak `--mcp-config`; dosya yoksa MCP kapalı). Her proje kendi sunucusunu tanımlar; `workspaces` verilen sunucu yalnızca o dizinlerde (ve altlarında) açılır:
+
+```json
+{
+  "servers": {
+    "proje-a": {
+      "command": "proje-a-mcp",
+      "args": ["--stdio"],
+      "env": ["PROJE_A_TOKEN"],
+      "workspaces": ["~/Developer/proje-a"],
+      "allow": ["search"],
+      "deny": ["drop_table"]
+    }
+  }
+}
+```
+
+```bash
+chmod 600 ~/.agentd/mcp.json
+./bin/agentd mcp --workspace ~/Developer/proje-a list   # açılan sunucular, araçlar ve izinleri
+```
+
+Araçlar modele `mcp__<sunucu>__<araç>` adıyla sunulur; onay kartında `mcp:<sunucu>:<araç>` görünür. `allow` listesindeki araçlar onaysız çalışır (`"*"`: hepsi), `deny` listesindekiler modele hiç gösterilmez, diğerleri her çağrıda onay ister (`s` yalnızca o aracı kapsar). Salt okunur oturumda yalnızca `allow` listesindeki araçlar açılır. Sunucuya yalnızca `PATH`, `HOME` gibi temel ortam değişkenleri ve `env`'de adı verilenler geçer (`"AD=değer"` doğrudan değer atar); model API anahtarları geçmez. Araç çıktısı ve açıklaması redakte edilir, çıktı güvenilmez veri zarfıyla verilir. Yapılandırma yalnızca kullanıcının kendi dosyasından okunur (workspace içindeki bir dosyadan asla); dosya başkalarınca yazılabiliyorsa agentd açılmaz. İstemci MCP `2026-07-28` (`server/discover`) ve eski `initialize` el sıkışmasını (`2025-11-25` ve öncesi) konuşur.
+
 Değişiklikleri sonradan geri almak için:
 
 ```bash

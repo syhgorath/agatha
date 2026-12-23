@@ -9,11 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/syhgorath/agatha/internal/mcp/mcptest"
 )
 
 // TestMain, testlerin varsayılan yolları (~/.agentd/audit.jsonl,
 // ~/.agentd/agatha.db) kullanıp gerçek ev dizinine yazmasını önler.
 func TestMain(m *testing.M) {
+	mcptest.MaybeRun() // MCP testlerinde bu ikili sahte MCP sunucusu olarak da başlatılır
 	home, err := os.MkdirTemp("", "agentd-test-home-*")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
