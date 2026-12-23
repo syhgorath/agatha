@@ -93,6 +93,10 @@ func (b *Breaker) release() {
 	b.mu.Unlock()
 }
 
+// Release, sonucu bilinmeyen (ör. kullanıcının iptal ettiği) bir isteğin
+// yarı açık deneme hakkını bırakır; başarı ya da hata sayılmaz.
+func (b *Breaker) Release() { b.release() }
+
 // Failure, geçici bir hatayı bildirir.
 func (b *Breaker) Failure() {
 	b.mu.Lock()

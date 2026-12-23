@@ -18,6 +18,7 @@ import (
 	"github.com/syhgorath/agatha/internal/events"
 	gitpkg "github.com/syhgorath/agatha/internal/git"
 	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/mcp"
 	"github.com/syhgorath/agatha/internal/memory"
 	"github.com/syhgorath/agatha/internal/proc"
 	"github.com/syhgorath/agatha/internal/redact"
@@ -53,6 +54,10 @@ type Options struct {
 	Breaker *llm.Breaker
 	Retry   *llm.RetryPolicy // nil: llm.DefaultRetry
 	LogDir  string           // kırpılan çıktıların tam halinin yazıldığı dizin; "": yazılmaz
+	// MCP, kullanıcının MCP sunucu yapılandırmasıdır; nil: MCP kapalı. Bu
+	// workspace için tanımlı sunucular başlatılır, araçları kaydedilir.
+	MCP     *mcp.Config
+	Version string // MCP sunucularına bildirilen istemci sürümü
 
 	Store    *store.Store // nil: kalıcılık kapalı
 	Audit    *audit.Logger
@@ -127,6 +132,25 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 		registry.Register(bash)
 		if o.Store != nil {
 			registry.Register(&memtool.RememberTool{Store: o.Store, Workspace: root, SessionID: o.SessionID, Redactor: cfg.Redactor})
+		}
+	}
+
+	if servers := o.MCP.ForWorkspace(root); len(servers) > 0 {
+		set, errs := mcp.Open(ctx, servers, mcp.OpenOptions{Dir: root, DefaultTimeout: o.MCP.Timeout(),
+			ClientVersion: o.Version, Logger: o.Logger, Redactor: cfg.Redactor, ReadOnly: o.ReadOnly})
+		for _, err := range errs {
+			text, _ := cfg.Redactor.Redact(err.Error())
+			o.Logger.Warn("MCP sunucusu açılamadı; araçları bu oturumda kullanılamaz", "err", text)
+		}
+		sess.close = append(sess.close, set.Close)
+		for _, t := range set.Tools {
+			registry.Register(t)
+		}
+		for _, srv := range set.Servers {
+			o.Logger.Debug("MCP sunucusu hazır", "server", srv.Name())
+		}
+		if len(set.Tools) > 0 {
+			o.Logger.Info("MCP araçları eklendi", "servers", len(set.Servers), "tools", len(set.Tools))
 		}
 	}
 
