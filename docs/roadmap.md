@@ -22,7 +22,7 @@
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Çoklu Ajan | Alt Ajan (Sub-agent) Delegasyonu | Ana orkestratörün izole bağlamlı alt ajan başlatıp sonuç raporu alması | Yüksek | Uygulandı (4a: salt okunur, 4b-1: yazma yetkili) |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | İzolasyon | Git Worktree Paralel Çalışma | Paralel ajanların birbirini ezmemesi için görev bazlı geçici git worktree yönetimi | Orta | Uygulandı (4b-1: yalıtım ve onayla uygulama, 4b-2: paralel çalışma) |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Arayüz | Bölünmüş Ekran TUI Kokpiti | Sol panelde ajan sohbeti ve onaylar sağ panelde canlı PTY akışı sunan TUI | Orta | Uygulandı (4e) |
-| Faz 4: Orkestrasyon & TUI | Hafta 4 | Departman & Konsey | Departman Topolojisi ve TaskArtifact Protokolü | 8 uzman departman rolü, API kontrat hakemi ve standart görev kartı (TaskArtifact) iletişimi | Yüksek | Planlandı (konseyin araştırmacı ve kontrolcü rolleri 4d'de) |
+| Faz 4: Orkestrasyon & TUI | Hafta 4 | Departman & Konsey | Departman Topolojisi ve TaskArtifact Protokolü | 8 uzman departman rolü, API kontrat hakemi ve standart görev kartı (TaskArtifact) iletişimi | Yüksek | Uygulandı (4f) |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Görsel Planlama (DAG) | DAG Planlama Motoru ve 3 Halkalı Bağlam Dilimleme (`internal/planner`) | Kök->Dal->Yaprak grafı, depends_on bağımlılıkları, STALE dalgalanma ve Context Slicing (E09 kapısı) | Kritik | Uygulandı (4c) |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Departman & Konsey | Beyin Fırtınası (BRAINSTORM -> BUILD) Konsey Modu | Salt-okunur çoklu ajan tartışması, Karar Defteri (Decision Log) ve doğal konuşma Intent Parser | Yüksek | Uygulandı (4d) |
 | Faz 5: Uzak SSH & Model Router | Hafta 5 | Uzak Yönetim & PTY | Uzak SSH Düğüm Havuzu ve Çoklu Sunucu PTY Yönetimi | SSH tünelleme ile uzak sunucularda eşzamanlı PTY oturumu çalıştırma ve komut senkronizasyonu | Yüksek | Planlandı |
@@ -42,8 +42,9 @@
 - **4b-1 — yazma yetkili alt ajan ve git worktree:** alt ajan kendi worktree'sinde çalışır, sonucu diff olarak kullanıcının onayına sunulur (`apply_subagent_changes`); uygulandı.
 - **4b-2 — paralel alt ajanlar:** aynı adımda başlatılan en fazla 3 alt ajan aynı anda çalışır; onaylar sıraya girer, bütçe paylaşılır, sağlayıcıya giden istekler sınırlanır (`llmSem`); uygulandı.
 - **4c — DAG planlayıcı:** `agentd plan` isteği görevlere böler, kullanıcı onaylar, hazır görevler paralel alt ajanlarla çalışır; bağımlılıklar, STALE dalgalanma ve bağlam dilimleme (`internal/planner`). Eval: E09; uygulandı.
-- **4d — konsey modu:** `agentd council` konuyu araştırmacı ve kontrolcü rolleriyle salt okunur tartışır, kararları kullanıcı kesinleştirir, "planı kilitle" onaylı kararlardan 4c planı yazdırır (`internal/council`); uygulandı. Kalan departman rolleri ve `TaskArtifact` sonraki dilime bırakıldı.
+- **4d — konsey modu:** `agentd council` konuyu araştırmacı ve kontrolcü rolleriyle salt okunur tartışır, kararları kullanıcı kesinleştirir, "planı kilitle" onaylı kararlardan 4c planı yazdırır (`internal/council`); uygulandı.
 - **4e — TUI kokpiti:** `agentd tui` solda sohbeti, sağda ajanın komutlarının canlı ve maskeli çıktısını, altta onay kartını gösterir; aynı konuşmada art arda istek yazılabilir (`internal/tui`); uygulandı.
+- **4f — departman rolleri:** her plan görevinin bir rolü vardır; yetkilerini kod sınırlar, mimarın sözleşmesi kilitlidir, kontrolcünün ya da testlerin reddi işi en fazla 2 kez geri gönderir (`agentd plan role`, `agentd plan card`); uygulandı.
 
 ### Faz 3 dilimleri
 

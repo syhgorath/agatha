@@ -15,6 +15,7 @@ import (
 
 	gitpkg "github.com/syhgorath/agatha/internal/git"
 	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/planner"
 	"github.com/syhgorath/agatha/internal/security"
 )
 
@@ -66,6 +67,7 @@ type SubAgentReport struct {
 	// ChangeID doluysa değişiklikler apply_subagent_changes ile uygulanabilir.
 	ChangeID   string `json:"change_id,omitempty"`
 	Unverified string `json:"unverified,omitempty"` // testler düştü ya da değişiklik test edilmedi
+	Verdict    string `json:"verdict,omitempty"`    // denetleyen rolün kararı (planner.Approved, planner.Rejected)
 	Next       string `json:"next,omitempty"`
 	Error      string `json:"error,omitempty"`
 }
@@ -136,9 +138,14 @@ const (
 	profileWrite = "workspace-write"
 )
 
+// Role ve Locked'ı yalnızca plan yürüten motor doldurur; araç tanımında yoktur.
+// Rol yetki eklemez, profilin verdiğini daraltır.
 type spawnArgs struct {
-	Task    string `json:"task"`
-	Profile string `json:"profile"`
+	Task    string       `json:"task"`
+	Profile string       `json:"profile"`
+	Role    planner.Role `json:"role,omitempty"`
+	Locked  []string     `json:"locked,omitempty"`
+	Rework  bool         `json:"rework,omitempty"` // reddedilen iş yeniden yapılıyor
 }
 
 func (t *SpawnTool) parse(argsJSON string) (spawnArgs, error) {
@@ -154,6 +161,8 @@ func (t *SpawnTool) parse(argsJSON string) (spawnArgs, error) {
 		return a, errors.New("INVALID_ARGS: profile workspace-write is not available here (it needs a writable session in a git repository)")
 	case a.Profile != "" && a.Profile != profileRead && a.Profile != profileWrite:
 		return a, fmt.Errorf("INVALID_ARGS: unknown profile %q", a.Profile)
+	case a.Role != "" && !slices.Contains(planner.Roles, a.Role):
+		return a, fmt.Errorf("INVALID_ARGS: unknown role %q", a.Role)
 	}
 	return a, nil
 }
@@ -180,7 +189,7 @@ func (t *SpawnTool) Execute(ctx context.Context, argsJSON string) (string, error
 
 	cfg := t.parent.cfg
 	cfg.ParentID, cfg.SessionID = cfg.SessionID, newID()
-	cfg.SystemPrompt, cfg.MaxSteps, cfg.TokenBudget = subAgentPrompt, SubAgentMaxSteps, budget
+	cfg.SystemPrompt, cfg.MaxSteps, cfg.TokenBudget = rolePrompt(subAgentPrompt, args.Role), SubAgentMaxSteps, budget
 	cfg.Approver, cfg.Checkpointer, cfg.ReadOnly = security.DenyAll{}, nil, true
 	cfg.ProjectMemory = "" // temiz bağlam; gerekli bilgi görev metnindedir
 	if cfg.Truncator != nil {
@@ -192,11 +201,22 @@ func (t *SpawnTool) Execute(ctx context.Context, argsJSON string) (string, error
 	}
 
 	if args.Profile == profileWrite {
-		return t.runWriter(ctx, cfg, args.Task)
+		return t.runWriter(ctx, cfg, args)
 	}
 
 	rec := &recordingTools{Executor: t.tools}
 	cfg.checkAnswer = rec.unsupported
+	gate := args.Role.Gate()
+	if gate {
+		cfg.maxRejects = 2
+		cfg.checkAnswer = func(answer string) string {
+			if note := rec.unsupported(answer); note != "" {
+				return note
+			}
+			_, _, problem := verdict(answer)
+			return problem
+		}
+	}
 	child := New(t.parent.provider, rec, t.parent.bus, cfg)
 	res, err := child.Run(ctx, args.Task)
 	t.parent.absorb(child, res)
@@ -207,6 +227,11 @@ func (t *SpawnTool) Execute(ctx context.Context, argsJSON string) (string, error
 	}
 
 	report := t.report(rec, res, err)
+	if err == nil && gate {
+		if err := report.setVerdict(res.Answer, nil); err != nil {
+			report.Status, report.Error = "failed", err.Error()
+		}
+	}
 	if err == nil {
 		report.UnreadCited = rec.unreadCited(res.Answer)
 	}
@@ -216,7 +241,8 @@ func (t *SpawnTool) Execute(ctx context.Context, argsJSON string) (string, error
 // runWriter, alt ajanı workspace'in şu anki halinden açılan bir worktree'de
 // çalıştırır. Değişiklikler bir git referansına kaydedilir; kullanıcının
 // dosyalarına ancak apply_subagent_changes ile ve onayla geçer.
-func (t *SpawnTool) runWriter(ctx context.Context, cfg Config, task string) (string, error) {
+func (t *SpawnTool) runWriter(ctx context.Context, cfg Config, args spawnArgs) (string, error) {
+	task, role, gate := args.Task, roles[args.Role], args.Role.Gate()
 	wt, err := t.Write.Git.OpenWorktree(ctx, cfg.SessionID)
 	if err != nil {
 		return "", fmt.Errorf("could not create an isolated copy of the workspace: %s", t.parent.redact(err.Error()))
@@ -231,8 +257,8 @@ func (t *SpawnTool) runWriter(ctx context.Context, cfg Config, task string) (str
 	tools, closeTools := t.Write.Tools(wt.Root)
 	defer closeTools()
 
-	rec := &recordingTools{Executor: tools}
-	cfg.SystemPrompt, cfg.Workspace, cfg.ReadOnly = writeAgentPrompt, wt.Root, false
+	rec := &recordingTools{Executor: scopedTools{tools, args.Role, args.Locked}}
+	cfg.SystemPrompt, cfg.Workspace, cfg.ReadOnly = rolePrompt(writeAgentPrompt, args.Role), wt.Root, false
 	cfg.Checkpointer, cfg.isolated = wt.Checkpointer, true
 	cfg.Approver = &childApprover{inner: t.parent.cfg.Approver, turn: t.parent.approvalTurn, id: cfg.SessionID, task: t.parent.redact(task), root: wt.Root, diff: func() string {
 		d, err := wt.Diff(ctx)
@@ -252,26 +278,62 @@ func (t *SpawnTool) runWriter(ctx context.Context, cfg Config, task string) (str
 			return "You changed files but did not run any test, so your report cannot say that the change works. If the project has tests for this code, run them now with bash_exec, then report the real result. If not, say in your report that nothing was tested."
 		case len(files) > 0:
 			return ""
+		case args.Rework && len(rec.files) == 0:
+			return "Your report was rejected: you have not opened any file, so you cannot know whether the problems are fixed. Read the files that the problems are about. Fix the problems that belong to your task; if none does, say so in your report."
 		}
 		return "Your report was rejected: no file is changed in your copy of the project. If the task needs a change, make it now with edit_file. If it does not, say clearly in your report that you changed nothing, and why."
 	}
+	if gate {
+		cfg.reportOnly, cfg.maxRejects = true, 2
+		cfg.checkAnswer = func(answer string) string {
+			if rec.commands == 0 && !child.verify.denied {
+				return "Your report was rejected: you have not run any command, so it cannot say that the build or the tests work. Run them now with bash_exec, then report the real result."
+			}
+			_, _, problem := verdict(answer)
+			return problem
+		}
+	}
 	child = New(t.parent.provider, rec, t.parent.bus, cfg)
+	child.verify.denied = !role.shell // komutu olmayan rolden test istenmez
 	res, err := child.Run(ctx, task)
 	t.parent.absorb(child, res)
 	if errors.Is(err, security.ErrApprovalTimeout) || errors.Is(err, security.ErrAbandoned) {
 		return "", err // ana oturum da duraklar
 	}
 
+	if gate {
+		// Komutların bıraktığı dosyalar worktree ile birlikte silinir.
+		if err == nil && rec.commands == 0 {
+			err = errors.New("the sub-agent ran no command, so its report was discarded")
+		}
+		report := t.report(rec, res, err)
+		if err == nil {
+			if err := report.setVerdict(res.Answer, &child.verify); err != nil {
+				report.Status, report.Error = "failed", err.Error()
+			} else if child.verify.last == "" {
+				report.Unverified = "no test was run, only other commands"
+			}
+		}
+		return encodeReport(report)
+	}
+
 	files, serr := wt.Files(cleanup)
-	if err == nil && serr == nil && len(files) == 0 && len(rec.files) == 0 {
+	if why := outOfScope(args.Role, args.Locked, files); err == nil && serr == nil && why != "" {
+		// edit_file engellenir; bu, bir komutun yaptığı değişiklikleri yakalar.
+		err = errors.New("the changes were discarded: " + why)
+	}
+	if err == nil && serr == nil && len(files) == 0 && len(rec.files) == 0 && !(args.Rework && rec.commands > 0) {
 		// Gerçek denemede bu profille başlatılan iki araştırma, hiç dosya
-		// açmadan "ortam bozuk" diye rapor verdi.
+		// açmadan "ortam bozuk" diye rapor verdi. Reddedilen bir işte ise
+		// düzeltilecek şey başka bir görevin olabilir: test çalıştırmış olmak yeter.
 		err = errors.New("the sub-agent neither read nor changed any file, so its report was discarded")
 	}
 	report := t.report(rec, res, err)
 	var note string
 	report.Unverified, note = child.verify.problem()
-	if child.verify.last == "" {
+	if !role.shell {
+		report.Unverified, note = "", ""
+	} else if child.verify.last == "" {
 		// Gerçek denemede alt ajan istenen testi çalıştırmadan işini bitirdi.
 		report.Unverified, note = "the sub-agent did not run any test on its changes", "alt ajan değişikliklerini test etmedi"
 	}
@@ -476,12 +538,16 @@ func (e *Engine) absorb(child *Engine, res *Result) {
 // recordingTools, alt ajanın gerçekten okuduğu ve listelediği dosyaları tutar.
 type recordingTools struct {
 	Executor
-	files  []string // okunanlar
-	listed []string // list_dir çıktısında görülen dosyalar
+	files    []string // okunanlar
+	listed   []string // list_dir çıktısında görülen dosyalar
+	commands int      // çalışan (başarılı ya da başarısız) kabuk komutları
 }
 
 func (r *recordingTools) Execute(ctx context.Context, name, argsJSON string) (string, error) {
 	out, err := r.Executor.Execute(ctx, name, argsJSON)
+	if name == shellToolName && (err == nil || out != "") { // boş çıktılı hata: komut hiç çalışmadı
+		r.commands++
+	}
 	if err != nil {
 		return out, err
 	}

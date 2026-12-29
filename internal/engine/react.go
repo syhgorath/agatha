@@ -121,6 +121,9 @@ type Config struct {
 	// rapor yazması).
 	checkAnswer func(answer string) string
 	maxRejects  int
+	// reportOnly: oturum bir işi denetler ve sonucunu bildirir; düşen bir test
+	// ya da komut ondan düzeltmesi beklenen bir sorun değildir.
+	reportOnly bool
 	// isolated: oturum kendi worktree'sinde çalışır; dosya düzenlemeleri onay
 	// istemez (bkz. autoEdits).
 	isolated    bool
@@ -480,7 +483,7 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 				warnPending += "; "
 			}
 			warning = warnPending + warning
-			if problem != "" {
+			if problem != "" && !e.cfg.reportOnly {
 				// Son testler düşerken ya da değişiklik test edilmeden verilen
 				// cevap bir kez sorgulanır; araya giren okumalar bunu silmez.
 				e.verify.asked, e.failNudged = true, true
@@ -488,7 +491,7 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 				e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "unverified_answer", Detail: e.redact(problem)})
 				continue
 			}
-			if e.stepFailed && !e.failNudged {
+			if e.stepFailed && !e.failNudged && !e.cfg.reportOnly {
 				e.failNudged = true
 				e.messages = append(e.messages, llm.Message{Role: llm.RoleUser, Content: msgUnresolved})
 				e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "unresolved_failure", Detail: "final answer after a failed tool call; model asked to fix or report"})

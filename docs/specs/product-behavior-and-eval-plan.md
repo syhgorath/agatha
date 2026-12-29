@@ -70,6 +70,8 @@ docs/specs/product-behavior-and-eval-plan.md
 
 ## BÖLÜM 2 — 8 UZMAN DEPARTMAN ROLÜ + TASKARTIFACT PROTOKOLÜ (Öncelik 2)
 
+> **Uygulama notu (Faz 4f):** Roller uygulandı; farklar [Departman Topolojisi](../architecture/04-agent-topology-and-protocol.md) belgesinin başındadır. Araştırmacı yalnızca projeyi okur, internete çıkmaz.
+
 ### 8 Rol ve Tek Cümlelik Görevleri
 1. **Müdür (`orchestrator`):** Kullanıcı talebini DAG görev ağacına böler, hazır yaprakları ilgili departmanlara dağıtır ve süreci yönetir. Çekirdek rol setinde (Mimar devreye girene kadar) API/veri kontratı hakemliğini de üstlenir.
 2. **Sistem Mimarı (`architect`):** Kod yazılmadan önce veri modellerini, klasör yapısını ve API sözleşmelerini (OpenAPI/JSON Schema/Go Struct) kilitler.
