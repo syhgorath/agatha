@@ -16,6 +16,7 @@ import (
 
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/security"
+	"github.com/syhgorath/agatha/internal/tui"
 )
 
 func env(stdin string, interactive bool) (runEnv, *bytes.Buffer, *bytes.Buffer) {
@@ -147,9 +148,9 @@ func TestParseAnswer(t *testing.T) {
 		{"", []security.ApprovalRequest{plain}, nil, -1, false},
 	}
 	for _, c := range cases {
-		got, edit, ok := parseAnswer(c.in, c.reqs)
+		got, edit, ok := tui.ParseAnswer(c.in, c.reqs)
 		if ok != c.ok || edit != c.editIdx || strings.Join(vs(got), ",") != strings.Join(verdictStrings(c.want), ",") {
-			t.Errorf("parseAnswer(%q, %d reqs) = %v,%d,%v want %v,%d,%v", c.in, len(c.reqs), vs(got), edit, ok, c.want, c.editIdx, c.ok)
+			t.Errorf("tui.ParseAnswer(%q, %d reqs) = %v,%d,%v want %v,%d,%v", c.in, len(c.reqs), vs(got), edit, ok, c.want, c.editIdx, c.ok)
 		}
 	}
 }
@@ -209,14 +210,14 @@ func verdictStrings(v []security.Verdict) []string {
 // verdiğini sanıyordu.
 func TestPromptHidesSessionAllowForOnceOnly(t *testing.T) {
 	once := []security.ApprovalRequest{{Summary: "remember: x", OnceOnly: true}}
-	if p := prompt(once); strings.Contains(p, "[s]") || !strings.Contains(p, "verilemez") {
+	if p := tui.Prompt(once); strings.Contains(p, "[s]") || !strings.Contains(p, "verilemez") {
 		t.Fatalf("single once-only prompt = %q", p)
 	}
-	if p := prompt([]security.ApprovalRequest{{Summary: "edit_file a"}}); !strings.Contains(p, "[s] oturum boyu izin") {
+	if p := tui.Prompt([]security.ApprovalRequest{{Summary: "edit_file a"}}); !strings.Contains(p, "[s] oturum boyu izin") {
 		t.Fatalf("normal prompt lost [s]: %q", p)
 	}
 	mixed := []security.ApprovalRequest{{Summary: "edit_file a"}, {Summary: "cat a | wc", OnceOnly: true}}
-	if p := prompt(mixed); !strings.Contains(p, "s yalnızca onaylar") {
+	if p := tui.Prompt(mixed); !strings.Contains(p, "s yalnızca onaylar") {
 		t.Fatalf("mixed prompt does not explain: %q", p)
 	}
 	var out strings.Builder

@@ -2,7 +2,7 @@
 
 Go ile yazılan, tek ikili dosya (single binary) olarak dağıtılan, yerel ve bulut modelleri birlikte kullanabilen otonom kodlama ajanı ve orkestrasyon platformu.
 
-> **Durum: Faz 4d.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
+> **Durum: Faz 4e.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
 
 ## Hızlı başlangıç
 
@@ -96,6 +96,14 @@ Model, çok dosya okumayı gerektiren bir araştırmayı `spawn_subagent` ile sa
 Git deposunda model, ayrı bir kod değişikliğini de alt ajana verebilir. Alt ajan projenin geçici bir kopyasında (git worktree) çalışır; senin dosyaların değişmez. Bitince farkın tamamı onay kartında gösterilir ve ancak onaylarsan projeye geçer. Alt ajanın çalıştırmak istediği komutlar da ayrıca onayını ister, kartta o ana kadar yazdığı kod görünür.
 
 Bağımsız işler için en fazla üç alt ajan aynı anda çalışır; onay kartları yine tek tek sorulur. Yerel Ollama istekleri varsayılan olarak sırayla işlediğinden model tarafı hızlanmaz; kazanç, biri komut çalıştırırken ya da onay beklerken diğerinin ilerlemesidir. Bilgisayarın kaldırıyorsa Ollama'yı `OLLAMA_NUM_PARALLEL=2` ile başlatıp `--llm-concurrency 2` verebilirsin.
+
+Uzun bir çalışmayı bölünmüş ekranda izleyip aynı konuşmada sürdürebilirsin:
+
+```bash
+agentd tui                     # ya da: agentd tui "istek"
+```
+
+Solda sohbet, sağda ajanın çalıştırdığı komutların canlı çıktısı, altta onay kartı vardır. Karta `a`, `d`, `s` ya da `e` yazıp Enter'a basarsın; uzun kartı onaylamadan önce PgDn ya da End ile sonuna kadar görmen gerekir. Tab paneller arasında geçer, Ctrl-C çalışan isteği durdurur, boştayken çıkar.
 
 Büyük bir işi önce görevlere böldürebilirsin:
 

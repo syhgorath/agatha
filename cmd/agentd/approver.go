@@ -7,12 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/syhgorath/agatha/internal/security"
+	"github.com/syhgorath/agatha/internal/tui"
 )
 
 // maxPromptAttempts, geçersiz yanıttan sonra kaç kez yeniden sorulacağıdır.
@@ -87,7 +86,7 @@ func (a *cliApprover) Approve(ctx context.Context, reqs []security.ApprovalReque
 
 	a.printCard(reqs)
 	for attempt := 0; attempt < maxPromptAttempts; attempt++ {
-		fmt.Fprint(a.out, prompt(reqs))
+		fmt.Fprint(a.out, tui.Prompt(reqs))
 		line, err := next()
 		switch {
 		case errors.Is(err, errNoInput):
@@ -96,9 +95,9 @@ func (a *cliApprover) Approve(ctx context.Context, reqs []security.ApprovalReque
 		case err != nil:
 			return nil, err
 		}
-		if resp, edit, ok := parseAnswer(line, reqs); ok {
+		if resp, edit, ok := tui.ParseAnswer(line, reqs); ok {
 			if edit >= 0 {
-				fmt.Fprintf(a.out, "Şu an: %s\nYeni hali (boş: reddet) > ", visible(reqs[edit].EditValue))
+				fmt.Fprintf(a.out, "Şu an: %s\nYeni hali (boş: reddet) > ", tui.Visible(reqs[edit].EditValue))
 				edited, err := next()
 				switch {
 				case errors.Is(err, errNoInput) || edited == "":
@@ -119,102 +118,10 @@ func (a *cliApprover) Approve(ctx context.Context, reqs []security.ApprovalReque
 
 func (a *cliApprover) printCard(reqs []security.ApprovalRequest) {
 	fmt.Fprintln(a.out, "\n┌─ ONAY GEREKİYOR ─────────────────────────────────────────────")
-	for i, r := range reqs {
-		star := ""
-		if r.OnceOnly && len(reqs) > 1 {
-			star = " *"
-		}
-		fmt.Fprintf(a.out, "│ [%d] %s   (risk: %s)%s\n", i+1, visible(r.Summary), r.Risk, star)
-		for _, l := range strings.Split(strings.TrimRight(r.Detail, "\n"), "\n") {
-			if l != "" {
-				fmt.Fprintf(a.out, "│       %s\n", visible(l))
-			}
-		}
+	for _, l := range tui.CardLines(reqs) {
+		fmt.Fprintln(a.out, "│ "+l)
 	}
 	fmt.Fprintln(a.out, "└──────────────────────────────────────────────────────────────")
-}
-
-// visible, terminali etkileyen karakterleri (ESC, satır başı, yön değiştirme)
-// görünür kaçışlara çevirir: bir dosyanın ya da komutun içeriği onay kartının
-// başka bir şey göstermesini sağlayamaz.
-func visible(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
-			b.WriteString(strings.Trim(strconv.QuoteRuneToASCII(r), "'"))
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-func prompt(reqs []security.ApprovalRequest) string {
-	edit := ""
-	if len(reqs) == 1 {
-		if reqs[0].EditValue != "" {
-			edit = "  [e] düzenleyip onayla"
-		}
-		session := "  [s] oturum boyu izin"
-		if reqs[0].OnceOnly {
-			// Oturum izni verilemez; "s" yalnızca onaylardı, kullanıcıyı yanıltmasın.
-			session = "  (oturum boyu izin verilemez)"
-		}
-		return "[a] onayla  [d] reddet" + session + edit + " > "
-	}
-	for _, r := range reqs {
-		if r.EditValue != "" {
-			edit = "  eN: N'yi düzenle, kalanları onayla"
-		}
-	}
-	once := ""
-	for _, r := range reqs {
-		if r.OnceOnly {
-			once = "  (* oturum boyu izin verilemez; s yalnızca onaylar)"
-		}
-	}
-	return "[a] hepsini onayla  [d] hepsini reddet  [s] hepsine oturum boyu izin  ya da onaylananların numaraları (ör. 1,3)" + edit + once + " > "
-}
-
-// parseAnswer, kullanıcının yanıtını isteklerle aynı sırada kararlara çevirir.
-// Numara listesinde yer almayan istekler reddedilir. Düzenleme istendiyse
-// düzenlenecek isteğin indeksi döner (yoksa -1).
-func parseAnswer(s string, reqs []security.ApprovalRequest) ([]security.Response, int, bool) {
-	n := len(reqs)
-	switch strings.ToLower(s) {
-	case "a", "evet", "y", "yes":
-		return security.All(n, security.VerdictApprove), -1, true
-	case "e": // tek istekte düzenle; toplu kartta "eN" kullanılır
-		if n == 1 && reqs[0].EditValue != "" {
-			return security.All(n, security.VerdictApprove), 0, true
-		}
-		return nil, -1, false
-	case "d", "h", "hayır", "n", "no":
-		return security.All(n, security.VerdictDeny), -1, true
-	case "s":
-		return security.All(n, security.VerdictSessionAllow), -1, true
-	case "":
-		return nil, -1, false
-	}
-	if n == 1 {
-		return nil, -1, false
-	}
-	if rest, ok := strings.CutPrefix(strings.ToLower(s), "e"); ok {
-		i, err := strconv.Atoi(rest)
-		if err != nil || i < 1 || i > n || reqs[i-1].EditValue == "" {
-			return nil, -1, false
-		}
-		return security.All(n, security.VerdictApprove), i - 1, true
-	}
-	out := security.All(n, security.VerdictDeny)
-	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' }) {
-		i, err := strconv.Atoi(f)
-		if err != nil || i < 1 || i > n {
-			return nil, -1, false
-		}
-		out[i-1].Verdict = security.VerdictApprove
-	}
-	return out, -1, true
 }
 
 // isTerminal, f'nin etkileşimli bir terminal olup olmadığını söyler.

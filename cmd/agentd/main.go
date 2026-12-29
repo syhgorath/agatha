@@ -76,6 +76,8 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			return runPlan(ctx, args[1:], env)
 		case "council":
 			return runCouncil(ctx, args[1:], env)
+		case "tui":
+			return runTUI(ctx, args[1:], env)
 		case "mcp":
 			return runMCP(ctx, args[1:], env)
 		}
@@ -85,6 +87,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	fl.SetOutput(stderr)
 	fl.Usage = func() {
 		fmt.Fprintf(stderr, "Kullanım: agentd [bayraklar] \"<istek>\"\n"+
+			"         agentd tui [bayraklar] [\"<istek>\"]   (bölünmüş ekran: sohbet, onaylar ve canlı terminal)\n"+
 			"         agentd --daemon \"<istek>\"     (isteği arka plandaki daemon'a gönder)\n"+
 			"         agentd serve | sessions | attach <oturum> | cancel <oturum>\n"+
 			"         agentd --resume <oturum> [\"ek talimat\"]   (kesilmiş oturumu sürdür)\n"+
@@ -146,31 +149,14 @@ func run(ctx context.Context, args []string, env runEnv) int {
 		return code
 	}
 	defer svc.Close()
-	logger, st, sessionID := svc.logger, svc.store, newSessionID()
+	logger, sessionID := svc.logger, newSessionID()
 
-	var resume *store.ResumeInfo
-	if *resumeID != "" {
-		if st == nil {
-			logger.Error("--resume kalıcı geçmiş gerektirir; --db boş olamaz")
-			return 2
-		}
-		ri, err := st.LoadForResume(ctx, *resumeID, otherOwnerAlive)
-		if err != nil {
-			logger.Error("oturum sürdürülemiyor", "session", *resumeID, "err", err)
-			return 1
-		}
-		if flagSet(fl, "workspace") {
-			if abs, _ := filepath.Abs(*workspace); abs != ri.Workspace {
-				logger.Error("oturum başka bir workspace'e ait", "session", ri.ID, "workspace", ri.Workspace)
-				return 2
-			}
-		}
-		resume = &ri
-		sessionID, *workspace = ri.ID, ri.Workspace
-		*readOnly = *readOnly || ri.ReadOnly
-		if !flagSet(fl, "model") {
-			*common.model = ri.Model
-		}
+	resume, code := common.loadResume(ctx, svc, fl, *resumeID, workspace, readOnly)
+	if code != 0 {
+		return code
+	}
+	if resume != nil {
+		sessionID = resume.ID
 	}
 
 	var approver security.Approver = security.DenyAll{}

@@ -57,6 +57,20 @@ func EstimateTokens(msgs []llm.Message) int {
 	return int(float64(chars)/4*1.2) + 4*len(msgs)
 }
 
+// FollowUpPrefix, aynı oturumdaki sonraki kullanıcı isteklerinin başıdır.
+// Sıkıştırma ve sürdürme, güncel isteği bununla tanır.
+const FollowUpPrefix = "New request from the user:\n"
+
+// LastFollowUp, son devam isteğinin yerini döner; yoksa -1.
+func LastFollowUp(msgs []llm.Message) int {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == llm.RoleUser && strings.HasPrefix(msgs[i].Content, FollowUpPrefix) {
+			return i
+		}
+	}
+	return -1
+}
+
 // Outcome, bir sıkıştırmanın sonucudur.
 type Outcome struct {
 	Compacted      bool
@@ -88,12 +102,21 @@ func (c *Compactor) Compact(ctx context.Context, msgs []llm.Message) ([]llm.Mess
 		return msgs, out
 	}
 	middle := msgs[prefix:start]
+	// join, atılan bölümün yerine not koyar; güncel istek atılanlar arasındaysa
+	// asıl istek gibi olduğu gibi korunur.
+	join := func(note llm.Message, cut int) []llm.Message {
+		res := append(append([]llm.Message{}, msgs[:prefix]...), note)
+		if i := LastFollowUp(msgs); i >= prefix && i < cut {
+			res = append(res, msgs[i])
+		}
+		return append(res, msgs[cut:]...)
+	}
 
 	summary, err := c.Summarize(ctx, middle)
 	if err == nil && strings.TrimSpace(summary) != "" {
 		summary = strings.ReplaceAll(summary, summaryClose, "&lt;/conversation_summary>")
 		note := llm.Message{Role: llm.RoleUser, Content: summaryOpen + "\n" + strings.TrimSpace(summary) + "\n" + summaryClose + "\n" + summaryNote}
-		res := append(append(append([]llm.Message{}, msgs[:prefix]...), note), msgs[start:]...)
+		res := join(note, start)
 		out.Compacted, out.Method, out.Summarized, out.After = true, "summary", len(middle), EstimateTokens(res)
 		return res, out
 	}
@@ -111,7 +134,7 @@ func (c *Compactor) Compact(ctx context.Context, msgs []llm.Message) ([]llm.Mess
 			cut++
 		}
 		dropped := llm.Message{Role: llm.RoleUser, Content: fmt.Sprintf("[%d earlier messages of this session were dropped to fit the context window; summarizing them failed.]", cut-prefix)}
-		res := append(append(append([]llm.Message{}, msgs[:prefix]...), dropped), msgs[cut:]...)
+		res := join(dropped, cut)
 		if EstimateTokens(res) < c.Threshold() || cut >= start {
 			out.Compacted, out.Method, out.Summarized, out.After = true, "fallback", cut-prefix, EstimateTokens(res)
 			return res, out

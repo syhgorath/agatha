@@ -20,6 +20,7 @@ import (
 	"github.com/syhgorath/agatha/internal/proc"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/store"
+	"github.com/syhgorath/agatha/internal/tui"
 )
 
 const planUsage = `Kullanım: agentd plan [bayraklar] <komut>
@@ -87,7 +88,7 @@ func runPlan(ctx context.Context, args []string, env runEnv) int {
 					done++
 				}
 			}
-			fmt.Fprintf(env.stdout, "%s  %s  %d/%d bitti  %s\n", r.ID, r.CreatedAt.Local().Format("2006-01-02 15:04"), done, len(r.Plan.Leaves()), visible(oneLine(r.Plan.Request)))
+			fmt.Fprintf(env.stdout, "%s  %s  %d/%d bitti  %s\n", r.ID, r.CreatedAt.Local().Format("2006-01-02 15:04"), done, len(r.Plan.Leaves()), tui.Visible(oneLine(r.Plan.Request)))
 		}
 		if len(plans) == 0 {
 			fmt.Fprintln(env.stdout, "bu workspace için plan yok")
@@ -256,15 +257,15 @@ func planRun(ctx context.Context, common *commonFlags, svc *services, logOut *he
 // terminali etkileyen karakterler görünür hale getirilir.
 func printPlan(w io.Writer, r *store.PlanRecord) {
 	p := r.Plan
-	fmt.Fprintf(w, "Plan %s: %s\n", r.ID, visible(oneLine(p.Request)))
+	fmt.Fprintf(w, "Plan %s: %s\n", r.ID, tui.Visible(oneLine(p.Request)))
 	for _, n := range p.Nodes {
 		switch n.Kind {
 		case planner.Root:
-			fmt.Fprintf(w, "Hedef (%s): %s\n", n.ID, visible(oneLine(n.Description)))
+			fmt.Fprintf(w, "Hedef (%s): %s\n", n.ID, tui.Visible(oneLine(n.Description)))
 		case planner.Branch:
-			fmt.Fprintf(w, "\n%s (%s)", visible(oneLine(n.Title)), n.ID)
+			fmt.Fprintf(w, "\n%s (%s)", tui.Visible(oneLine(n.Title)), n.ID)
 			if n.Description != "" {
-				fmt.Fprintf(w, ": %s", visible(oneLine(n.Description)))
+				fmt.Fprintf(w, ": %s", tui.Visible(oneLine(n.Description)))
 			}
 			fmt.Fprintln(w)
 			for _, l := range p.Leaves() {
@@ -285,10 +286,10 @@ func printLeaf(w io.Writer, p *planner.Plan, n *planner.Node) {
 	if n.Writes {
 		kind = "dosya değiştirir"
 	}
-	fmt.Fprintf(w, "  [%s] %s: %s (%s)\n", status, n.ID, visible(oneLine(n.Title)), kind)
+	fmt.Fprintf(w, "  [%s] %s: %s (%s)\n", status, n.ID, tui.Visible(oneLine(n.Title)), kind)
 	line := func(label, text string) {
 		if text = oneLine(text); text != "" {
-			fmt.Fprintf(w, "       %s%s\n", label, visible(text))
+			fmt.Fprintf(w, "       %s%s\n", label, tui.Visible(text))
 		}
 	}
 	line("", n.Description)

@@ -97,6 +97,7 @@ Komut denylist'ine ek olarak, `read_file` veya `bash_exec` çıktıları LLM'e g
 
 - Hassas veri kalıpları (`.env` değişkenleri, API anahtarları, Bearer token'lar, `~/.ssh/id_*` özel anahtar blokları) tespit edilerek `[REDACTED_SECRET]` etiketi ile maskelenir.
 - Çok satırlı gizli anahtar bloklarını (`-----BEGIN ... PRIVATE KEY-----`) yakalamak için satır-bazlı scanner yerine minimum 4KB kayan blok tamponu (sliding block buffer) ve DOTALL regex kullanılır; `-----BEGIN` tetikleyicisi görüldüğünde blok moduna geçilerek tüm anahtar bloğu tek parça maskelenir.
+  - **Uygulama notu (Faz 4e):** Bu kural modele giden bütün çıktıda DOTALL regex ile uygulanır. Yalnızca ekrana giden canlı çıktı (`redact.Stream`) tamamlanan satırlarla maskelenir; `-----BEGIN` görülünce END satırına kadar her şey gizlenir, 64 KB'ı aşan satır gösterilmez.
 ### 5. Prompt Injection Savunması ve Veri/Talimat Ayrımı
 
 Repo dosyaları, web çıktıları, MCP araç yanıtları ve terminal logları "güvenilmez veri (untrusted data)" kabul edilir.
