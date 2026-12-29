@@ -15,6 +15,7 @@ import (
 	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/events"
 	"github.com/syhgorath/agatha/internal/store"
+	"github.com/syhgorath/agatha/internal/tui"
 )
 
 const councilUsage = `Kullanım: agentd council [bayraklar] <komut>
@@ -97,7 +98,7 @@ func runCouncil(ctx context.Context, args []string, env runEnv) int {
 			if r.Session.PlanID != "" {
 				state = "kilitli, plan " + r.Session.PlanID
 			}
-			fmt.Fprintf(env.stdout, "%s  %s  %s  %s\n", r.ID, r.CreatedAt.Local().Format("2006-01-02 15:04"), state, visible(oneLine(r.Session.Topic)))
+			fmt.Fprintf(env.stdout, "%s  %s  %s  %s\n", r.ID, r.CreatedAt.Local().Format("2006-01-02 15:04"), state, tui.Visible(oneLine(r.Session.Topic)))
 		}
 		if len(list) == 0 {
 			fmt.Fprintln(env.stdout, "bu workspace için konsey yok")
@@ -142,7 +143,7 @@ func runCouncil(ctx context.Context, args []string, env runEnv) int {
 
 	switch cmd {
 	case "show":
-		fmt.Fprintf(env.stdout, "Konsey %s: %s\n", rec.ID, visible(oneLine(s.Topic)))
+		fmt.Fprintf(env.stdout, "Konsey %s: %s\n", rec.ID, tui.Visible(oneLine(s.Topic)))
 		for i := range s.Rounds {
 			printRoundN(env.stdout, s, i)
 		}
@@ -248,7 +249,7 @@ func (c *councilRun) lock(ctx context.Context, rec *store.CouncilRecord) int {
 }
 
 func printRound(w io.Writer, r *store.CouncilRecord) {
-	fmt.Fprintf(w, "Konsey %s: %s\n", r.ID, visible(oneLine(r.Session.Topic)))
+	fmt.Fprintf(w, "Konsey %s: %s\n", r.ID, tui.Visible(oneLine(r.Session.Topic)))
 	printRoundN(w, r.Session, len(r.Session.Rounds)-1)
 }
 
@@ -261,7 +262,7 @@ func printRoundN(w io.Writer, s *council.Session, i int) {
 		}
 		fmt.Fprintln(w, "  "+head)
 		for _, t := range items {
-			fmt.Fprintf(w, "    - %s\n", visible(oneLine(t)))
+			fmt.Fprintf(w, "    - %s\n", tui.Visible(oneLine(t)))
 		}
 	}
 	if r.User != "" {
@@ -283,12 +284,12 @@ func printLedger(w io.Writer, r *store.CouncilRecord) {
 	fmt.Fprintln(w, "\nKarar defteri")
 	names := map[council.Status]string{council.Proposed: "ÖNERİ", council.Decided: "KARAR", council.Rejected: "RET"}
 	for _, d := range r.Session.Decisions {
-		fmt.Fprintf(w, "  [%s] %s %s: %s\n", names[d.Status], d.ID, visible(oneLine(d.Topic)), visible(oneLine(d.Text)))
+		fmt.Fprintf(w, "  [%s] %s %s: %s\n", names[d.Status], d.ID, tui.Visible(oneLine(d.Topic)), tui.Visible(oneLine(d.Text)))
 		if d.Reason != "" {
-			fmt.Fprintf(w, "       neden: %s\n", visible(oneLine(d.Reason)))
+			fmt.Fprintf(w, "       neden: %s\n", tui.Visible(oneLine(d.Reason)))
 		}
 		if d.Note != "" {
-			fmt.Fprintf(w, "       not: %s\n", visible(oneLine(d.Note)))
+			fmt.Fprintf(w, "       not: %s\n", tui.Visible(oneLine(d.Note)))
 		}
 	}
 	if len(r.Session.Decisions) == 0 {

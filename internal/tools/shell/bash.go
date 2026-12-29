@@ -38,6 +38,9 @@ var highRiskPrefixes = []string{"rm", "curl", "wget", "ssh", "scp", "rsync", "gi
 type BashTool struct {
 	Root   string
 	Policy *security.Engine
+	// Output doluysa çalışan komutu ve çıktısını canlı alır; done, komutun
+	// bittiğini söyler. Metin redakte edilmemiştir.
+	Output func(text string, done bool)
 
 	mu      sync.Mutex
 	session *pty.Session
@@ -182,7 +185,18 @@ func (t *BashTool) Execute(ctx context.Context, argsJSON string) (string, error)
 	if timeout == 0 {
 		timeout = DefaultTimeoutSec
 	}
+	if t.Output != nil {
+		t.Output("$ "+a.Command+"\n", false)
+	}
 	res, err := sess.Run(ctx, a.Command, dir, time.Duration(timeout)*time.Second)
+	if t.Output != nil {
+		end := fmt.Sprintf("[çıkış kodu %d]", res.ExitCode)
+		if res.TimedOut {
+			end = "[kesildi]"
+		}
+		t.Output("", true)
+		t.Output(end, true)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -226,7 +240,11 @@ func (t *BashTool) shell() (*pty.Session, error) {
 		return nil, pty.ErrClosed
 	}
 	if t.session == nil {
-		s, err := pty.Start(pty.Options{Env: guardGit(scrubEnv(os.Environ()))})
+		opts := pty.Options{Env: guardGit(scrubEnv(os.Environ()))}
+		if t.Output != nil {
+			opts.OnOutput = func(text string) { t.Output(text, false) }
+		}
+		s, err := pty.Start(opts)
 		if err != nil {
 			return nil, err
 		}

@@ -67,6 +67,9 @@ type Options struct {
 	Store    *store.Store // nil: kalıcılık kapalı
 	Audit    *audit.Logger
 	Approver security.Approver
+	// Terminal doluysa kabuk komutlarının çıktısını çalışırken, redakte
+	// edilmiş satırlar halinde alır. source boş: ana ajan; değilse alt ajan.
+	Terminal func(source, line string)
 	Bus      *events.Bus
 	Logger   *slog.Logger
 }
@@ -138,7 +141,7 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 			}
 		}
 		registry = tools.NewWorkspaceRegistry(root)
-		bash := shell.New(root)
+		bash := newShell(root, "", o.Terminal, cfg.Redactor)
 		sess.close = append(sess.close, func() { bash.Close() })
 		registry.Register(bash)
 		if o.Store != nil {
@@ -195,7 +198,7 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 		spawn := engine.NewSpawnTool(sess.Engine, tools.NewReadOnlyRegistry(root))
 		if repo != nil {
 			spawn.Write = &engine.WriteSupport{Git: repo, Tools: func(root string) (engine.Executor, func()) {
-				r, bash := tools.NewWorkspaceRegistry(root), shell.New(root)
+				r, bash := tools.NewWorkspaceRegistry(root), newShell(root, "alt ajan", o.Terminal, cfg.Redactor)
 				r.Register(bash)
 				return r, func() { bash.Close() }
 			}}
@@ -204,6 +207,24 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 		registry.Register(spawn)
 	}
 	return sess, nil
+}
+
+// newShell, bash_exec aracını kurar ve istenirse çıktısını canlı iletir.
+func newShell(root, source string, terminal func(source, line string), r *redact.Redactor) *shell.BashTool {
+	bash := shell.New(root)
+	if terminal != nil {
+		s := &redact.Stream{Redactor: r}
+		bash.Output = func(text string, done bool) {
+			lines := s.Write(text)
+			if done {
+				lines = append(lines, s.Flush()...)
+			}
+			for _, l := range lines {
+				terminal(source, l)
+			}
+		}
+	}
+	return bash
 }
 
 // NewBreaker, varsayılan ayarlı sağlayıcı devre kesicisidir

@@ -12,7 +12,7 @@
 | Faz 2: PTY & Güvenlik | Hafta 2 | PTY Yöneticisi | ANSI Temizleyici ve Zaman Aşımı | Terminal renk kodlarını filtreleme ve asılı kalan komutları kesme mekanizması | Yüksek | Tamamlandı (2b) |
 | Faz 2: PTY & Güvenlik | Hafta 2 | Güvenlik Kalkanı | Komut Risk Sınıflandırıcı | Komutları Read-Only / Mutating / Blocked olarak ayıran kural ve onay motoru | Kritik | Tamamlandı (2b) |
 | Faz 2: PTY & Güvenlik | Hafta 2 | Yerleşik Araçlar | Hedefli edit_file Aracı | Unified diff / search-replace tabanlı atomik dosya düzenleme aracı | Yüksek | Tamamlandı (2a) |
-| Faz 2: PTY & Güvenlik | Hafta 2 | Güvenlik Kalkanı | Hassas Veri Redaksiyonu & Prompt Injection Zarfı | Giden bağlam regex secret maskeleme ve untrusted_tool_output veri izolasyonu | Kritik | Tamamlandı (2b; canlı akış tamponu Faz 4 TUI ile) |
+| Faz 2: PTY & Güvenlik | Hafta 2 | Güvenlik Kalkanı | Hassas Veri Redaksiyonu & Prompt Injection Zarfı | Giden bağlam regex secret maskeleme ve untrusted_tool_output veri izolasyonu | Kritik | Tamamlandı (2b; canlı akış tamponu 4e) |
 | Faz 2: PTY & Güvenlik | Hafta 2 | Kalıcılık | SQLite WAL Şeması & Migration (`internal/store`) | Oturum, `tool_calls`, onay ve audit tabloları; `embed.FS` migration. 2 fazlı tutarlılık kuralı ve audit kaydı bu katmana dayanır | Kritik | Tamamlandı (2c) |
 | Faz 2: PTY & Güvenlik | Hafta 2 | Gözlemlenebilirlik | Yapılandırılmış Audit Log & Onay UX | Komut/onay/token JSON denetim kaydı, session-allow ve git checkpoint rollback | Kritik | Tamamlandı (2c-2) |
 | Faz 3: Hafıza & MCP | Hafta 3 | Bağlam Yönetimi | Çıktı Kırpma (Truncation) | Uzun logları geçici dosyaya yazıp modele özet baş/son satırları verme | Yüksek | Tamamlandı (3a) |
@@ -21,7 +21,7 @@
 | Faz 3: Hafıza & MCP | Hafta 3 | Dayanıklılık & Veri | Retry/Circuit Breaker, Token Bütçesi & Proje Hafızası | Provider retry/backoff, görev bazlı token limiti ve Faz 2'de kurulan SQLite deposu üzerinde karar/hafıza tabloları | Yüksek | Tamamlandı (3b, 3d) |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Çoklu Ajan | Alt Ajan (Sub-agent) Delegasyonu | Ana orkestratörün izole bağlamlı alt ajan başlatıp sonuç raporu alması | Yüksek | Uygulandı (4a: salt okunur, 4b-1: yazma yetkili) |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | İzolasyon | Git Worktree Paralel Çalışma | Paralel ajanların birbirini ezmemesi için görev bazlı geçici git worktree yönetimi | Orta | Uygulandı (4b-1: yalıtım ve onayla uygulama, 4b-2: paralel çalışma) |
-| Faz 4: Orkestrasyon & TUI | Hafta 4 | Arayüz | Bölünmüş Ekran TUI Kokpiti | Sol panelde ajan sohbeti ve onaylar sağ panelde canlı PTY akışı sunan TUI | Orta | Planlandı |
+| Faz 4: Orkestrasyon & TUI | Hafta 4 | Arayüz | Bölünmüş Ekran TUI Kokpiti | Sol panelde ajan sohbeti ve onaylar sağ panelde canlı PTY akışı sunan TUI | Orta | Uygulandı (4e) |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Departman & Konsey | Departman Topolojisi ve TaskArtifact Protokolü | 8 uzman departman rolü, API kontrat hakemi ve standart görev kartı (TaskArtifact) iletişimi | Yüksek | Planlandı (konseyin araştırmacı ve kontrolcü rolleri 4d'de) |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Görsel Planlama (DAG) | DAG Planlama Motoru ve 3 Halkalı Bağlam Dilimleme (`internal/planner`) | Kök->Dal->Yaprak grafı, depends_on bağımlılıkları, STALE dalgalanma ve Context Slicing (E09 kapısı) | Kritik | Uygulandı (4c) |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Departman & Konsey | Beyin Fırtınası (BRAINSTORM -> BUILD) Konsey Modu | Salt-okunur çoklu ajan tartışması, Karar Defteri (Decision Log) ve doğal konuşma Intent Parser | Yüksek | Uygulandı (4d) |
@@ -43,7 +43,7 @@
 - **4b-2 — paralel alt ajanlar:** aynı adımda başlatılan en fazla 3 alt ajan aynı anda çalışır; onaylar sıraya girer, bütçe paylaşılır, sağlayıcıya giden istekler sınırlanır (`llmSem`); uygulandı.
 - **4c — DAG planlayıcı:** `agentd plan` isteği görevlere böler, kullanıcı onaylar, hazır görevler paralel alt ajanlarla çalışır; bağımlılıklar, STALE dalgalanma ve bağlam dilimleme (`internal/planner`). Eval: E09; uygulandı.
 - **4d — konsey modu:** `agentd council` konuyu araştırmacı ve kontrolcü rolleriyle salt okunur tartışır, kararları kullanıcı kesinleştirir, "planı kilitle" onaylı kararlardan 4c planı yazdırır (`internal/council`); uygulandı. Kalan departman rolleri ve `TaskArtifact` sonraki dilime bırakıldı.
-- **4e — TUI kokpiti.**
+- **4e — TUI kokpiti:** `agentd tui` solda sohbeti, sağda ajanın komutlarının canlı ve maskeli çıktısını, altta onay kartını gösterir; aynı konuşmada art arda istek yazılabilir (`internal/tui`); uygulandı.
 
 ### Faz 3 dilimleri
 

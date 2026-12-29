@@ -54,6 +54,9 @@ type Options struct {
 	Shell     string   // varsayılan: /bin/bash
 	Env       []string // kabuğun ortamı; nil ise os.Environ()
 	MaxOutput int      // varsayılan: DefaultMaxOutput
+	// OnOutput doluysa komut çalışırken çıktısı (ANSI'siz) parça parça verilir.
+	// Komutun okunmasını bekletir; hızlı dönmelidir.
+	OnOutput func(string)
 }
 
 // Session, tek bir kalıcı kabuk sürecidir. Run çağrıları sıraya alınır.
@@ -192,6 +195,10 @@ func (s *Session) collect(ctx context.Context, marker string, max int) (*capped,
 	out := newCapped(max)
 	// printf'in yazdığı "\n" PTY'de "\r\n" olur; işaretten önceki bu satır sonu da tüketilir.
 	re := regexp.MustCompile(`(?:\r?\n)?` + regexp.QuoteMeta(marker) + `:(\d+)\r?\n`)
+	live := tap{marker: []byte(marker)}
+	if max > 0 { // kabuğun kendi hazırlık komutları gösterilmez
+		live.out = s.opts.OnOutput
+	}
 	var pending []byte // işaret iki parçaya bölünmüş gelebilir diye sonun bir kısmı tutulur
 	keep := len(marker) + 16
 	for {
@@ -204,6 +211,7 @@ func (s *Session) collect(ctx context.Context, marker string, max int) (*capped,
 				out.Write(clean(pending))
 				return out, -1, errShellExited
 			}
+			live.write(chunk)
 			pending = append(pending, chunk...)
 			if loc := re.FindSubmatchIndex(pending); loc != nil {
 				out.Write(clean(pending[:loc[0]]))
@@ -217,6 +225,44 @@ func (s *Session) collect(ctx context.Context, marker string, max int) (*capped,
 			}
 		}
 	}
+}
+
+// tap, canlı çıktıyı işaret satırını göstermeden iletir. Yalnızca işaretin ya
+// da bir kaçış dizisinin başı olabilecek son baytlar bekletilir; yavaş bir
+// komutun kısa son satırı hemen görünür.
+type tap struct {
+	out    func(string)
+	marker []byte
+	buf    []byte
+	done   bool
+}
+
+func (t *tap) write(chunk []byte) {
+	if t.out == nil || t.done {
+		return
+	}
+	t.buf = append(t.buf, chunk...)
+	cut := len(t.buf)
+	if i := bytes.Index(t.buf, t.marker); i >= 0 {
+		cut, t.done = i, true
+	} else {
+		for n := min(len(t.marker)-1, len(t.buf)); n > 0; n-- {
+			if bytes.HasSuffix(t.buf, t.marker[:n]) {
+				cut -= n
+				break
+			}
+		}
+		if i := bytes.LastIndexByte(t.buf[:cut], 0x1b); i >= 0 && cut-i < 64 && ansiRe.FindIndex(t.buf[i:cut]) == nil {
+			cut = i
+		}
+		if cut > 0 && t.buf[cut-1] == '\r' {
+			cut--
+		}
+	}
+	if text := clean(t.buf[:cut]); len(text) > 0 {
+		t.out(string(text))
+	}
+	t.buf = append([]byte(nil), t.buf[cut:]...)
 }
 
 // interrupt, çalışan komutu Ctrl-C ile keser ve kabuğun yeniden işaret

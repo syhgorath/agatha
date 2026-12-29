@@ -12,6 +12,15 @@ Bu fazın temel amacı, tekil ajan yürütme döngüsünü birden fazla paralel 
 > **Uygulama notu (Faz 4c):** Görev planı `agentd plan` komutuyla çalışır: [Görsel DAG ve Bağlam Dilimleme](../architecture/05-visual-dag-and-context-slicing.md) belgesindeki Faz 4c notu.
 >
 > **Uygulama notu (Faz 4d):** Konsey `agentd council` komutuyla çalışır: [Beyin Fırtınası Konseyi](../architecture/06-brainstorm-council-and-intents.md) belgesindeki Faz 4d notu.
+>
+> **Uygulama notu (Faz 4e):** Kokpit `agentd tui` komutudur (`internal/tui`). §3.3'teki iskelet ilk tasarımdır; farklar:
+>
+> - `bubbletea` ve `lipgloss` kullanılmaz: `bubbletea` v1 pakete eklendiği anda, TUI açılmasa da her `agentd` komutunda terminale renk sorgusu gönderir (yanıt vermeyen terminalde 5 sn'ye kadar bekler). Yerine `golang.org/x/term` (ham kip), `charmbracelet/x/ansi` (karakter genişliği) ve küçük bir çizim döngüsü vardır.
+> - Onay kartı iki panelin altında, tam genişliktedir; metni ve yanıtları satır tabanlı CLI ile aynıdır (`a`, `d`, `s`, `e`, `1,3` ve Enter). Kart belirdiği anda yazılmakta olan tuşlar yanıt sayılmaz (700 ms sessizlik beklenir), sığmayan kart sonuna kadar görülmeden onaylanamaz, 40×12'den küçük pencerede yanıt alınmaz.
+> - Sağ panel ajanın kabuğunun çıktısını komut çalışırken gösterir; satırlar tamamlandıkça maskelenir (`redact.Stream`), yarım satır komut bitince görünür. Bu panel yalnızca izlenir, kabuğa yazılamaz. Salt okunur araçların çıktısı gösterilmez.
+> - Yazanlar ekranı beklemez: `tui.Hub` son 5000 terminal satırını ve 1000 sohbet kaydını tutar, ekran 80 ms'de bir okur.
+> - Aynı konuşmada art arda istek yazılabilir (`Engine.Continue`). Adım sınırı ve token bütçesi her istekte baştan başlar; bağlam sıkıştırma güncel isteği olduğu gibi korur.
+> - 90 sütundan dar pencerede paneller Tab ile değişir. Kokpit kendi oturumunu çalıştırır; daemon oturumuna bağlanmaz, plan ve konsey komutları ayrı kalır.
 
 ## 2. Mimari Bileşenler
 
@@ -19,7 +28,7 @@ Bu fazın temel amacı, tekil ajan yürütme döngüsünü birden fazla paralel 
 | --- | --- | --- |
 | **Alt Ajan Delegasyon Motoru** | `internal/engine/subagent.go` | Ana orkestratörün `spawn_subagent` aracı ile temiz bağlamlı (clean-context) alt ajanlar başlatması. `read-only` veya `workspace-write` yetki profillerinin atanması, maksimum 15 adım sınırı kontrolü ve görev sonunda yapılandırılmış JSON özet raporunun üretilmesi. |
 | **Git Worktree İzolasyon Yöneticisi** | `internal/git/worktree.go` | Paralel görevler için `.agent-worktrees/<task_id>` dizin yapısı altında geçici branch ve çalışma alanlarının oluşturulması. Görev tamamlandığında diff üretimi, birleştirme veya güvenli temizlik operasyonları. |
-| **Bölünmüş Ekran TUI Kokpiti** | `internal/tui/cockpit.go` | `charmbracelet/bubbletea` ve `lipgloss` kütüphaneleri kullanılarak geliştirilen etkileşimli arayüz. Sol panelde ajan düşünce/araç akışı ve onay mekanizması (`WAITING_APPROVAL`), sağ panelde canlı PTY terminal çıktısı. |
+| **Bölünmüş Ekran TUI Kokpiti** | `internal/tui/cockpit.go` | Etkileşimli arayüz (ilk tasarımda `bubbletea`/`lipgloss`; Faz 4e notuna bakın). Sol panelde ajan düşünce/araç akışı ve onay mekanizması (`WAITING_APPROVAL`), sağ panelde canlı PTY terminal çıktısı. |
 
 ## 3. Tam Çalışan Go Kod İskeletleri
 

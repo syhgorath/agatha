@@ -149,3 +149,44 @@ func TestTranscriptCapsMessages(t *testing.T) {
 		t.Fatalf("transcript (%d bytes):\n%s", len(tr), tr)
 	}
 }
+
+// Sohbetin güncel isteği, uzun bir araç dizisinin ardından da özete karışmaz.
+func TestCompactKeepsLatestFollowUp(t *testing.T) {
+	msgs := []llm.Message{{Role: llm.RoleSystem, Content: "s"}, {Role: llm.RoleUser, Content: "ilk"}, {Role: llm.RoleAssistant, Content: "cevap"},
+		{Role: llm.RoleUser, Content: FollowUpPrefix + "eski"}, {Role: llm.RoleAssistant, Content: "cevap"},
+		{Role: llm.RoleUser, Content: FollowUpPrefix + "güncel"}}
+	for range 8 {
+		msgs = append(msgs, llm.Message{Role: llm.RoleAssistant, Content: strings.Repeat("uzun ", 50)})
+	}
+	for name, sum := range map[string]Summarizer{
+		"summary":  func(context.Context, []llm.Message) (string, error) { return "özet", nil },
+		"fallback": func(context.Context, []llm.Message) (string, error) { return "", errors.New("x") },
+	} {
+		c := NewCompactor(200, sum)
+		got := msgs
+		for round := range 2 {
+			var out Outcome
+			got, out = c.Compact(context.Background(), got)
+			count := 0
+			for _, m := range got {
+				if m.Content == FollowUpPrefix+"güncel" {
+					count++
+				}
+				if strings.Contains(m.Content, "eski") {
+					t.Fatalf("%s: old request kept", name)
+				}
+			}
+			if !out.Compacted || count != 1 || got[1].Content != "ilk" {
+				t.Fatalf("%s round %d: compacted=%v count=%d %+v", name, round, out.Compacted, count, got)
+			}
+			for range 6 {
+				got = append(got, llm.Message{Role: llm.RoleAssistant, Content: strings.Repeat("yeni ", 50)})
+			}
+		}
+		// İstek zaten korunan kuyruktaysa ikinci kez eklenmez.
+		got, _ = c.Compact(context.Background(), append(got, llm.Message{Role: llm.RoleUser, Content: FollowUpPrefix + "en yeni"}))
+		if i := LastFollowUp(got); i != len(got)-1 || LastFollowUp(got[:i]) >= 0 {
+			t.Fatalf("%s: the request is repeated: %+v", name, got)
+		}
+	}
+}

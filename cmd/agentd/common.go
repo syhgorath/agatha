@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/syhgorath/agatha/internal/agent"
@@ -136,4 +137,34 @@ func parseCommand(fl *flag.FlagSet, args []string, want map[string][2]int) (cmd 
 		return "", nil, 2
 	}
 	return cmd, rest, 0
+}
+
+// loadResume, --resume verildiyse oturumu yükler; workspace, model ve salt
+// okunur kip kayıtlı oturumdan gelir. id boşsa nil döner. Oturum
+// sürdürülemiyorsa nedenini loglar ve sıfırdan farklı çıkış kodu döner.
+func (c *commonFlags) loadResume(ctx context.Context, svc *services, fl *flag.FlagSet, id string, workspace *string, readOnly *bool) (*store.ResumeInfo, int) {
+	if id == "" {
+		return nil, 0
+	}
+	if svc.store == nil {
+		svc.logger.Error("--resume kalıcı geçmiş gerektirir; --db boş olamaz")
+		return nil, 2
+	}
+	ri, err := svc.store.LoadForResume(ctx, id, otherOwnerAlive)
+	if err != nil {
+		svc.logger.Error("oturum sürdürülemiyor", "session", id, "err", err)
+		return nil, 1
+	}
+	if flagSet(fl, "workspace") {
+		if abs, _ := filepath.Abs(*workspace); abs != ri.Workspace {
+			svc.logger.Error("oturum başka bir workspace'e ait", "session", ri.ID, "workspace", ri.Workspace)
+			return nil, 2
+		}
+	}
+	*workspace = ri.Workspace
+	*readOnly = *readOnly || ri.ReadOnly
+	if !flagSet(fl, "model") {
+		*c.model = ri.Model
+	}
+	return &ri, 0
 }

@@ -1,10 +1,9 @@
 // Package redact, LLM'e giden bağlamdaki gizli bilgileri (özel anahtar
 // blokları, API anahtarları, Bearer token'lar, .env sırları) maskeler.
 //
-// Faz 2a'da araç çıktıları bütün halinde gelir ve DOTALL düzenli ifadelerle
-// tek seferde taranır. PTY akışı (Faz 2b) parça parça geleceği için orada
-// docs/architecture/02-security-and-tool-contracts.md §4'teki en az 4 KB'lık
-// kayan blok tamponu kullanılacaktır.
+// Modele giden araç çıktıları bütün halinde gelir ve DOTALL düzenli ifadelerle
+// tek seferde taranır (Redactor). Ekrana parça parça gelen canlı çıktı satır
+// satır maskelenir (Stream).
 package redact
 
 import (
