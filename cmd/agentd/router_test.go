@@ -65,7 +65,7 @@ func TestHybridRouting(t *testing.T) {
 		t.Errorf("the user was not told:\n%s", errOut)
 	}
 	log, _ := os.ReadFile(filepath.Join(dir, "audit.jsonl"))
-	if !strings.Contains(string(log), `"model":"buyuk"`) || !strings.Contains(string(log), "2 failures in a row") {
+	if !strings.Contains(string(log), `"model":"buyuk"`) || !strings.Contains(string(log), "2 failures") {
 		t.Errorf("route is not in the audit log:\n%s", log)
 	}
 

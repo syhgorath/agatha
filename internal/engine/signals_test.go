@@ -4,11 +4,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/planner"
+	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/tools"
 )
 
@@ -21,6 +24,61 @@ type signalProvider struct {
 func (p *signalProvider) Complete(ctx context.Context, m []llm.Message, d []llm.ToolDef) (*llm.Completion, error) {
 	p.got = append(p.got, llm.SignalsFrom(ctx))
 	return p.scriptedProvider.Complete(ctx, m, d)
+}
+
+// Takılan iş, testler geçene kadar güçlü modelde kalır; ayrı dosyalardaki
+// başarısız düzenlemeler birlikte sayılır.
+func TestStuckLastsUntilTheTestsPass(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"a.txt", "b.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("eski\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(f, old string) [2]string {
+		return [2]string{"edit_file", `{"path":"` + f + `","old_text":"` + old + `","new_text":"yeni"}`}
+	}
+	p := &signalProvider{scriptedProvider: scriptedProvider{replies: []llm.Message{
+		calls(edit("a.txt", "yok"), edit("b.txt", "yok")),
+		calls(edit("a.txt", "eski"), edit("b.txt", "eski")),
+		toolCall("t1", "cmd", `"go test ./a"`), // düşer
+		toolCall("t2", "cmd", `"go test ./b"`), // geçer ama a hâlâ kırık
+		toolCall("t3", "cmd", `"go test ./..."`),
+		final("bitti"),
+	}}}
+	tools := &editAndCheck{Executor: tools.NewWorkspaceRegistry(dir), checks: checkTools{results: []error{errExit, nil, nil}}}
+	if _, err := New(p, tools, nil, Config{Approver: approveAll{}}).Run(context.Background(), "düzelt"); err != nil {
+		t.Fatal(err)
+	}
+	var got []bool
+	for _, s := range p.got {
+		got = append(got, s.Stuck)
+	}
+	if want := []bool{false, true, true, true, true, false}; !slices.Equal(got, want) {
+		t.Errorf("stuck = %v, want %v", got, want)
+	}
+}
+
+// editAndCheck, gerçek dosya araçlarını checkTools'un sahte komutlarıyla birleştirir.
+type editAndCheck struct {
+	Executor
+	checks checkTools
+	ran    []string
+}
+
+func (e *editAndCheck) Assess(name, args string) security.Assessment {
+	if name == "cmd" {
+		return e.checks.Assess(name, strings.Trim(args, `"`)) // argüman geçerli JSON olsun diye tırnaklıdır
+	}
+	return e.Executor.Assess(name, args)
+}
+
+func (e *editAndCheck) Execute(ctx context.Context, name, args string) (string, error) {
+	if name == "cmd" {
+		e.ran = append(e.ran, args)
+		return e.checks.Execute(ctx, name, strings.Trim(args, `"`))
+	}
+	return e.Executor.Execute(ctx, name, args)
 }
 
 func TestSignals(t *testing.T) {
@@ -42,6 +100,9 @@ func TestSignals(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := [][2]int{{0, 0}, {1, 1}, {2, 2}, {0, 3}, {1, 2}, {2, 2}, {0, 1}} // başarısızlık, son düzenlemeler
+	if p.got[1].Stuck || !p.got[2].Stuck || !p.got[3].Stuck || !p.got[6].Stuck {
+		t.Errorf("stuck must start at the second failure and outlive it: %+v", p.got)
+	}
 	for i, w := range want {
 		s := p.got[i]
 		if s.Failures != w[0] || s.RecentEdits != w[1] || s.Tag != llm.TagSecurity || s.Tokens == 0 {

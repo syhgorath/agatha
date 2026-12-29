@@ -191,6 +191,7 @@ func (t *SpawnTool) Execute(ctx context.Context, argsJSON string) (string, error
 	cfg := t.parent.cfg
 	cfg.ParentID, cfg.SessionID = cfg.SessionID, newID()
 	cfg.SystemPrompt, cfg.MaxSteps, cfg.TokenBudget = rolePrompt(subAgentPrompt, args.Role), SubAgentMaxSteps, budget
+	cfg.autoSteps = true // yalnızca dosya değiştikçe uzar; okuyan alt ajanda etkisizdir
 	cfg.Approver, cfg.Checkpointer, cfg.ReadOnly = security.DenyAll{}, nil, true
 	if cfg.Tag == "" {
 		cfg.Tag = roles[args.Role].tag

@@ -38,7 +38,7 @@ func runTUI(ctx context.Context, args []string, env runEnv) int {
 	}
 	common := addCommonFlags(fl)
 	workspace := fl.String("workspace", ".", "çalışma dizini (workspace root)")
-	maxSteps := fl.Int("max-steps", engine.DefaultMaxSteps, "istek başına en fazla model çağrısı")
+	maxSteps := fl.Int("max-steps", 0, "istek başına en fazla model çağrısı; 0: 15, dosyalar değişmeye devam ettikçe 45 adıma kadar uzar")
 	readOnly := fl.Bool("read-only", false, "yalnızca okuma araçları (edit_file ve bash_exec kapalı)")
 	resumeID := fl.String("resume", "", "kesilmiş (paused/failed) oturumu sürdür")
 	if err := fl.Parse(args); err != nil {

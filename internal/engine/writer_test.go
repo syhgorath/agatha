@@ -233,6 +233,27 @@ func TestWriterClaimWithoutChange(t *testing.T) {
 	}
 }
 
+// Dosya değiştiren alt ajanın adım sınırı da iş ilerledikçe uzar; kullanıcının
+// ana oturuma verdiği sınır bunu etkilemez.
+func TestWriterStepLimitGrowsWithProgress(t *testing.T) {
+	replies := []llm.Message{toolCall("s", SpawnToolName, writeTask)}
+	for range SubAgentMaxSteps - 2 {
+		replies = append(replies, toolCall("r", "read_file", `{"path":"a.txt"}`))
+	}
+	replies = append(replies, toolCall("e", "edit_file", editA), toolCall("r", "read_file", `{"path":"a.txt"}`), final("- düzelttim"), final("- düzelttim"), final("bitti"), final("bitti"))
+	s := newWriteSession(t, &scriptedApprover{}, Config{MaxSteps: 40}, replies...)
+	s.run(t)
+	for _, m := range s.Messages() {
+		if strings.Contains(m.Content, "change_id") && strings.HasPrefix(m.Content, "<untrusted") {
+			if r := parseReport(t, m.Content); r.Status != "success" {
+				t.Fatalf("report = %+v", r)
+			}
+			return
+		}
+	}
+	t.Fatal("no report")
+}
+
 func TestUnfinishedWriterOffersPartialChanges(t *testing.T) {
 	replies := []llm.Message{toolCall("s", SpawnToolName, writeTask), toolCall("e", "edit_file", editA)}
 	for range SubAgentMaxSteps - 1 {

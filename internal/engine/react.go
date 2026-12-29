@@ -27,8 +27,15 @@ import (
 	"github.com/syhgorath/agatha/internal/tools/fs"
 )
 
-// DefaultMaxSteps, bir oturumda izin verilen en fazla model çağrısıdır.
-const DefaultMaxSteps = 15
+// DefaultMaxSteps, sınır verilmemiş bir oturumda izin verilen model çağrısıdır.
+// Son extraSteps adımda bir dosya değiştiyse sınır extraSteps uzar, en çok
+// MaxAutoSteps'e kadar: ölçümde 14B model altı hatanın beşini düzeltmişken 15.
+// adımda kesildi. Kullanıcının verdiği sınır uzatılmaz.
+const (
+	DefaultMaxSteps = 15
+	extraSteps      = 5
+	MaxAutoSteps    = 45
+)
 
 // ErrMaxSteps, model adım sınırında nihai yanıt üretmediğinde döner.
 var ErrMaxSteps = errors.New("max steps reached without a final answer")
@@ -109,7 +116,8 @@ type Executor interface {
 
 // Config, motor ayarlarıdır. Sıfır değerler varsayılanlarla doldurulur.
 type Config struct {
-	MaxSteps      int
+	MaxSteps      int // 0: DefaultMaxSteps, iş ilerledikçe uzar
+	autoSteps     bool
 	SystemPrompt  string
 	SessionID     string
 	ParentID      string            // alt ajan oturumunda ana oturumun kimliği
@@ -191,6 +199,8 @@ type Engine struct {
 	usage      *llm.Usage
 	probed     map[string]bool // gerçek bağlam penceresi sorulan modeller
 	badReplies int             // art arda kullanılamayan model yanıtları
+	lastEdit   int             // son başarılı düzenlemenin adımı
+	hard       bool            // model takıldı; testler geçene kadar güçlü model istenir
 
 	spent   int  // bütçeye sayılan token (güvenli taraf: sağlayıcı ile tahminin büyüğü)
 	drifted bool // token_usage_drift bu oturumda bildirildi mi
@@ -238,7 +248,7 @@ func (e *Engine) sessionAllowed(tool string, a security.Assessment) bool {
 // New, bir motor oluşturur. bus nil olabilir.
 func New(provider llm.Provider, tools Executor, bus *events.Bus, cfg Config) *Engine {
 	if cfg.MaxSteps <= 0 {
-		cfg.MaxSteps = DefaultMaxSteps
+		cfg.MaxSteps, cfg.autoSteps = DefaultMaxSteps, true
 	}
 	if cfg.SystemPrompt == "" {
 		cfg.SystemPrompt = DefaultSystemPrompt
@@ -414,7 +424,16 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 
 	empty := 0      // art arda boş yanıt sayısı
 	fabricated := 0 // reddedilen uydurma cevap sayısı
-	for step := 1; step <= e.cfg.MaxSteps; step++ {
+	limit := e.cfg.MaxSteps
+	e.lastEdit, e.hard = 0, false
+	for step := 1; ; step++ {
+		if step > limit {
+			if !e.cfg.autoSteps || limit >= MaxAutoSteps || step-1-e.lastEdit >= extraSteps {
+				break
+			}
+			limit += extraSteps
+			e.audit(audit.Record{Event: audit.EventStepLimit, Step: step, Outcome: "extended", Detail: fmt.Sprintf("limit=%d last_edit=%d", limit, e.lastEdit)})
+		}
 		if err := ctx.Err(); err != nil {
 			return res, e.fail(ctx, step, err)
 		}
@@ -537,7 +556,7 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 		}
 	}
 
-	return res, e.fail(ctx, e.cfg.MaxSteps, fmt.Errorf("%w (%d)", ErrMaxSteps, e.cfg.MaxSteps))
+	return res, e.fail(ctx, limit, fmt.Errorf("%w (%d)", ErrMaxSteps, limit))
 }
 
 // begin, oturumu audit'e ve depoya açar; kullanım res'e sayılır.
@@ -590,6 +609,41 @@ func (e *Engine) createSession(ctx context.Context) error {
 		OwnerPID: e.cfg.OwnerPID, OwnerStarted: e.cfg.OwnerStarted})
 }
 
+// batch, bir adımda başarısız olan değişiklikleri izler. Reddedilen, engellenen
+// ya da çalışırken bozulan bir değişiklik sonraki bütün değişiklikleri iptal
+// eder. Doğrulamadan geçemeyen (hiçbir şey yazmamış) bir düzenleme yalnızca
+// aynı dosyanın sonraki düzenlemelerini ve komutları iptal eder: ölçümde altı
+// bağımsız düzeltmenin beşi, ilki tutmadığı için boşa gidiyordu.
+type batch struct {
+	broken bool
+	files  map[string]bool
+}
+
+func (b *batch) blocks(cs *callState) bool {
+	switch {
+	case !cs.mutating:
+		return false
+	case b.broken:
+		return true
+	case cs.call.Function.Name == editToolName:
+		return b.files[editPath(cs.call.Function.Arguments)]
+	}
+	return len(b.files) > 0
+}
+
+func (b *batch) add(cs *callState) {
+	switch {
+	case !cs.mutating || cs.outcome == "cancelled": // iptalin nedeni zaten kayıtlı
+	case cs.invalid && editPath(cs.call.Function.Arguments) != ".": // yolu okunabildi
+		if b.files == nil {
+			b.files = map[string]bool{}
+		}
+		b.files[editPath(cs.call.Function.Arguments)] = true
+	default:
+		b.broken = true
+	}
+}
+
 // callState, bir adımdaki tek araç çağrısının işlem durumudur.
 type callState struct {
 	call     llm.ToolCall
@@ -598,6 +652,7 @@ type callState struct {
 	verdict  string // auto | session | approve | deny | session_allow | user_edited | repeat
 	output   string // doluysa çağrı çalıştırılmaz; bu metin modele döner
 	outcome  string
+	invalid  bool        // düzenleme doğrulamadan geçemedi; dosyaya dokunulmadı
 	note     string      // çıktının başına eklenecek bilgi (ör. kullanıcı düzenledi)
 	original string      // kullanıcı düzenlediyse özgün argümanlar (audit için)
 	done     *toolResult // paralel çalıştırıldıysa sonucu
@@ -623,7 +678,7 @@ func (e *Engine) autoEdits(calls []llm.ToolCall) bool {
 func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) error {
 	states := make([]*callState, len(calls))
 	var pending []*callState
-	broken := false // bu adımda bir değişiklik reddedildi/başarısız oldu
+	var failed batch
 	calls, notes := e.packagePaths(calls)
 	autoEdit := e.autoEdits(calls)
 
@@ -638,12 +693,13 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 		cs.mutating = cs.assess.Decision != security.PolicyAllowed
 
 		switch {
-		case cs.mutating && broken:
+		case failed.blocks(cs):
 			cs.output, cs.outcome = msgCancelled, "cancelled"
 		case e.denied[callKey(call)]:
 			cs.output, cs.outcome, cs.verdict = msgDeniedRepeat, "denied", "repeat"
 		case cs.assess.Err != nil:
 			cs.output, cs.outcome = cs.note+"ERROR: "+cs.assess.Err.Error(), "error"
+			cs.invalid = call.Function.Name == editToolName
 		case cs.assess.Decision == security.PolicyBlocked:
 			cs.output, cs.outcome = msgBlocked, "blocked"
 		case cs.assess.Decision == security.PolicyRequiresApproval && !e.sessionAllowed(call.Function.Name, cs.assess) &&
@@ -654,8 +710,8 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 		default:
 			cs.verdict = "auto"
 		}
-		if cs.mutating && cs.output != "" {
-			broken = true
+		if cs.output != "" {
+			failed.add(cs)
 		}
 	}
 
@@ -669,7 +725,7 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 	// 3. Sırayla yürütme.
 	e.setState(ctx, types.StateExecuting, step)
 	ref := e.checkpoint(ctx, step, states)
-	broken = false
+	failed = batch{}
 	changed := false // bu adımda başarıyla çalışmış bir değişiklik var
 	e.stepFailed = false
 	e.verify.wasUntested = e.verify.untested
@@ -682,7 +738,7 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 		if paused != nil && (cs.done == nil || cs.done.dropped) {
 			continue // yanıtsız kalır; sürdürmede "kesildi" olarak işaretlenir
 		}
-		if cs.mutating && broken && cs.output == "" {
+		if cs.output == "" && failed.blocks(cs) {
 			cs.output, cs.outcome = msgCancelled, "cancelled"
 		}
 		start := time.Now()
@@ -715,14 +771,18 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 			cs.output = cs.note + out
 		}
 		e.verify.observe(cs.assess, cs.outcome)
-		if cs.mutating && cs.outcome != "ok" {
-			broken = true
+		if cs.outcome != "ok" {
+			failed.add(cs)
+		}
+		if c := cs.assess.Check; c != nil && !c.Masked && cs.outcome == "ok" && len(e.verify.failed) == 0 {
+			e.hard = false
 		}
 		switch {
 		case cs.outcome == "ok" && cs.mutating:
 			clear(e.failures) // çalışma alanı değişti; önceki hatalar artık tekrar sayılmaz
 			if cs.call.Function.Name == editToolName {
 				delete(e.failedEdits, editPath(cs.call.Function.Arguments))
+				e.lastEdit = step
 			}
 		case cs.outcome == "error":
 			// Okuma araçlarının hataları (ör. workspace dışı yol) bilgi niteliğindedir;
@@ -1113,8 +1173,12 @@ const recentTurns = 3
 func (e *Engine) signals(tokens int) llm.Signals {
 	s := llm.Signals{Tag: e.cfg.Tag, Tokens: tokens, Failures: e.badReplies}
 	for _, n := range e.failedEdits {
-		s.Failures = max(s.Failures, n)
+		s.Failures += n
 	}
+	if s.Failures >= llm.MaxFailures {
+		e.hard = true
+	}
+	s.Stuck = e.hard
 	for i, turns := len(e.messages)-1, 0; i >= 0 && turns < recentTurns; i-- {
 		if e.messages[i].Role != llm.RoleAssistant {
 			continue

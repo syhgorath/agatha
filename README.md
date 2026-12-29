@@ -131,7 +131,11 @@ agentd council say "planı kilitle"   # onaylı kararlardan görev planı yazdı
 
 Konsey projeyi yalnızca okur ve hiçbir kararı kendisi kesinleştirmez. Kilitledikten sonra çıkan plan yine `agentd plan approve` ve `run` bekler; onaylamadan önce görevlerin eksiksiz olduğuna bak.
 
-İkinci, daha güçlü bir model tanımlanabilir: `--strong-model <ad>` (env `AGENTD_STRONG_MODEL`). Sıradan adımlar `--model` ile yürür; model aynı dosyada iki kez takılırsa, bağlam 6.000 token'ı aşarsa ya da iş plan, mimari veya denetim ise adım güçlü modele gider. Güçlü model başka bir OpenAI uyumlu sunucudaysa `--strong-url` ve anahtarını taşıyan ortam değişkeninin adı `--strong-api-key-env` ile verilir; bu durumda konuşma ve okunan dosyalar o sunucuya gönderilir. `--model-tier local` geçici olarak yalnızca `--model`'i kullanır. İki yerel model birden belleğe sığmazsa Ollama her geçişte modeli yeniden yükler.
+İkinci, daha güçlü bir model tanımlanabilir: `--strong-model <ad>` (env `AGENTD_STRONG_MODEL`). Sıradan adımlar `--model` ile yürür; model iki kez takılırsa (testler geçene kadar), bağlam 6.000 token'ı aşarsa ya da iş plan, mimari veya denetim ise adım güçlü modele gider. Güçlü model başka bir OpenAI uyumlu sunucudaysa `--strong-url` ve anahtarını taşıyan ortam değişkeninin adı `--strong-api-key-env` ile verilir; bu durumda konuşma ve okunan dosyalar o sunucuya gönderilir. `--model-tier local` geçici olarak yalnızca `--model`'i kullanır. İki yerel model birden belleğe sığmazsa Ollama her geçişte modeli yeniden yükler.
+
+Ölçüm (altı ayrı pakette hata düzeltme, ayar başına iki koşu): `qwen3:14b` tek başına 6 paketin 5'ini ve 4'ünü, `qwen3:8b` en fazla 1'ini düzeltti. Tek dosyalık işte ikisi de başardı, `qwen3:8b` daha hızlıydı. Çok dosyalı işlerde `--model qwen3:14b` önerilir (yaklaşık 10 GB bellek).
+
+Bir istek 15 model çağrısı yapabilir; dosyalar değişmeye devam ettikçe bu sınır 45'e kadar uzar. `--max-steps` verirsen o sayı kesindir.
 
 Oturum başına token bütçesi `--token-budget` ile verilir (varsayılan 100000, env `AGENTD_TOKEN_BUDGET`, 0: sınırsız). Her çağrıda sağlayıcının bildirdiği ile yerel tahminin büyüğü sayılır; bir sonraki çağrı bütçeyi aşacaksa yapılmaz ve oturum durur (`--resume` ile yeni bütçeyle sürdürülebilir). Bir alt ajan ya da plan görevi en fazla `--subagent-tokens` kadar harcar (varsayılan 30000, en az 3000, env `AGENTD_SUBAGENT_TOKENS`); bu, oturum bütçesini aşamaz, sohbetten başlatılan alt ajan ayrıca kalan bütçenin en fazla %30'unu alır. Sağlayıcı ile tahmin %5'ten fazla ayrışırsa audit'e bir kez `token_usage_drift` yazılır.
 

@@ -38,7 +38,7 @@
 
 ### Faz 4 dilimleri (sıra önerisi)
 
-- **4a — salt okunur alt ajan:** `spawn_subagent`, temiz bağlam, 15 adım, `min(30000, kalan × 0,30)` token bütçesi, yapılandırılmış rapor; uygulandı.
+- **4a — salt okunur alt ajan:** `spawn_subagent`, temiz bağlam, 15 adım (dosya değiştiren alt ajanda uzayabilir), `min(30000, kalan × 0,30)` token bütçesi, yapılandırılmış rapor; uygulandı.
 - **4b-1 — yazma yetkili alt ajan ve git worktree:** alt ajan kendi worktree'sinde çalışır, sonucu diff olarak kullanıcının onayına sunulur (`apply_subagent_changes`); uygulandı.
 - **4b-2 — paralel alt ajanlar:** aynı adımda başlatılan en fazla 3 alt ajan aynı anda çalışır; onaylar sıraya girer, bütçe paylaşılır, sağlayıcıya giden istekler sınırlanır (`llmSem`); uygulandı.
 - **4c — DAG planlayıcı:** `agentd plan` isteği görevlere böler, kullanıcı onaylar, hazır görevler paralel alt ajanlarla çalışır; bağımlılıklar, STALE dalgalanma ve bağlam dilimleme (`internal/planner`). Eval: E09; uygulandı.

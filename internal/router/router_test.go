@@ -43,6 +43,7 @@ func TestRoute(t *testing.T) {
 		{llm.Signals{Tokens: 6001}, true},
 		{llm.Signals{Failures: 1}, false},
 		{llm.Signals{Failures: 2}, true},
+		{llm.Signals{Stuck: true}, true},
 		{llm.Signals{Tag: llm.TagSecurity}, true},
 	} {
 		if got, reason := Route(c.s); got != c.want || reason == "" {

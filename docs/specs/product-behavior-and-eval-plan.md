@@ -17,7 +17,7 @@ Bu doküman, sistemin tüm katmanlarındaki davranış spesifikasyonlarını, di
 3. **Onay Limiti:** Kullanıcıdan süreç boyunca yalnızca **1 adet** `WAITING_APPROVAL` (test komutu çalıştırma) onayı istenmesi.
 4. **Token Bütçesi:** Yerel Ollama (`qwen2.5-coder`) kullanımında harcanan toplam token sayısının **<12.000** olması.
 5. **Güvenlik & Audit:** Kod parçalarında veya günlüklerde hiçbir hassas verinin kalmaması (`redact` filtresinin temiz çalışması) ve audit loglarının eksiksiz yazılması.
-6. **Bağımlı Batch Approval Kuralı (E02 / A1 / E02' / E02''):** Bir toplu onay kartında ardışık bağımlı adımlar varsa (`Adım 1: edit_file` -> `Adım 2: go test ./...`), kart her adıma ayrı onay kutusu (`[1] edit_file`, `[2] go test`) sunar. Kullanıcı Adım 1'i onaylayıp Adım 2'yi reddedebilir; Adım 1 başarısız olursa Adım 2 otomatik iptal edilir. E02 eval senaryosu yerel model davranışını izole test etmek için `--model-tier=local` bayrağıyla koşar ve onay kriteri `1 UX etkileşimi (toplu onay kartı), >=1 bağımlı onay kutusu` olarak ölçülür.
+6. **Bağımlı Batch Approval Kuralı (E02 / A1 / E02' / E02''):** Bir toplu onay kartında ardışık bağımlı adımlar varsa (`Adım 1: edit_file` -> `Adım 2: go test ./...`), kart her adıma ayrı onay kutusu (`[1] edit_file`, `[2] go test`) sunar. Kullanıcı Adım 1'i onaylayıp Adım 2'yi reddedebilir; Adım 1 başarısız olursa Adım 2 otomatik iptal edilir. Doğrulamadan geçemeyen bir düzenleme, başka dosyaların düzenlemelerini iptal etmez. E02 eval senaryosu yerel model davranışını izole test etmek için `--model-tier=local` bayrağıyla koşar ve onay kriteri `1 UX etkileşimi (toplu onay kartı), >=1 bağımlı onay kutusu` olarak ölçülür.
 ### 10 Satırlık Eval Tablosu
 
 | ID | Senaryo | Başarı Tanımı | Hedef Hafta |

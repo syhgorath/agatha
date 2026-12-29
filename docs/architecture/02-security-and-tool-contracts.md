@@ -84,6 +84,8 @@ Ana ajan (`orchestrator`) karmaşık veya çok adımlı bir alt görev başlatt�
 
 **Uygulanan kısım (Faz 4b-2, paralel alt ajanlar):** Aynı adımda art arda gelen `spawn_subagent` çağrıları aynı anda çalışır (en fazla 3; fazlası yer açılınca başlar). Diğer araç çağrıları sıralıdır; araya giren bir çağrı grubu böler.
 
+- Aynı adımda bir düzenleme doğrulamadan geçemezse (ör. `old_text` bulunamadı; dosyaya dokunulmamıştır) yalnızca aynı dosyanın sonraki düzenlemeleri ve sonraki komutlar iptal edilir; başka dosyaların düzenlemeleri sürer. Reddedilen, engellenen ya da çalışırken bozulan bir değişiklik sonrakilerin tümünü iptal eder; dosya yazımı bozulursa adım geri alınır.
+- Adım sınırı verilmemişse 15'tir; son 5 adımda bir dosya değiştiyse 5'er adım uzar, en çok 45'e kadar (`step_limit` audit olayı). `--max-steps` ile verilen sınır uzatılmaz. Token bütçesi ayrıca geçerlidir.
 - Kökteki `go.mod`'un modül adıyla başlayan bir yol (`uzun/aralik/a.go`), o adda bir klasör yoksa dosya araçlarında workspace yoluna (`aralik/a.go`) çevrilir ve modele bildirilir. Çevirme; rol yetkisi, kilitli sözleşme ve onay kartından önce yapılır.
 - `edit_file`'da `old_text` tutmazsa hata, istenen fonksiyonun dosyadaki gerçek satırlarını gösterir.
 - `edit_file` bir Go dosyasını derlenmeyecek halde bırakırsa hatalı satırlar modele ve onay kartına yazılır; değişiklik yine yapılır.
