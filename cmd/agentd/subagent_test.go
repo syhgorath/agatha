@@ -151,7 +151,7 @@ func TestWritingSubAgentEndToEnd(t *testing.T) {
 			tool("edit_file", `{"path":"not.txt","old_text":"eski","new_text":"yeni"}`)
 		case id != nil:
 			tool("apply_subagent_changes", `{"change_id":"`+id[1]+`"}`)
-		case last.Role == llm.RoleTool:
+		case last.Role == llm.RoleTool, strings.Contains(last.Content, "no test run in this session"):
 			msg.Content = "Bitti."
 		default:
 			tool("spawn_subagent", `{"task":"not.txt düzelt","profile":"workspace-write"}`)

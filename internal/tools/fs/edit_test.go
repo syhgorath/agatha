@@ -198,3 +198,18 @@ func TestEditFileCreateStaysInside(t *testing.T) {
 		t.Error("a rejected call created a directory")
 	}
 }
+
+// Sürdürülen oturumda motor, geçmişteki düzenlemeyi yeniden değerlendirir; o
+// sırada old_text artık dosyada yoktur ama çağrı yine bir düzenlemedir.
+func TestAppliedEditIsStillAnEdit(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"a.go", "a.md"} {
+		if err := os.WriteFile(filepath.Join(root, f), []byte("yeni\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		as := (&EditFileTool{Root: root}).Assess(`{"path":"` + f + `","old_text":"eski","new_text":"yeni"}`)
+		if as.Err == nil || !as.Transactional || as.Docs != (f == "a.md") {
+			t.Errorf("%s: %+v", f, as)
+		}
+	}
+}

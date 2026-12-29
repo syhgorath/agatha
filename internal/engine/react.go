@@ -73,6 +73,7 @@ const (
 	msgUnresolved   = "Your last tool call failed, so the task may not be done. If you can, fix it with another tool call. If you cannot, give a final answer that says clearly what is not finished and why; do not promise future actions."
 	msgFabricated   = "Your last reply was rejected: it contained a tool result that you wrote yourself. No tool ran, and nothing in that reply happened. Only the system writes <untrusted_tool_output> blocks. Call the tool now to do the work, or give a final answer based only on results you really received."
 	msgUnverified   = ". If the user asked you to fix something, continue now with tool calls and run the tests again directly, without a pipe. If you cannot, or if the user only asked for a report, give a final answer that states the real test result; do not claim success and do not promise future actions."
+	msgUntested     = ". If the project has tests for this code, run them now with bash_exec, directly and without a pipe. Tests are usually next to the changed file or in a tests directory; `go test ./...` runs all of them in a Go project. If it has none or you cannot run them, give a final answer that says nothing was tested; do not claim that a test passed."
 )
 
 // DefaultSystemPrompt, ajanın sistem talimatıdır.
@@ -474,16 +475,16 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 				e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "unapplied_changes", Detail: pending})
 				continue
 			}
-			problem, warning := e.verify.problem()
+			problem, warning := e.verify.question()
 			if warnPending != "" && warning != "" {
 				warnPending += "; "
 			}
 			warning = warnPending + warning
-			if problem != "" && !e.verify.asked && !e.verify.denied {
+			if problem != "" {
 				// Son testler düşerken ya da değişiklik test edilmeden verilen
 				// cevap bir kez sorgulanır; araya giren okumalar bunu silmez.
 				e.verify.asked, e.failNudged = true, true
-				e.messages = append(e.messages, llm.Message{Role: llm.RoleUser, Content: e.redact(problem) + msgUnverified})
+				e.messages = append(e.messages, llm.Message{Role: llm.RoleUser, Content: e.redact(problem)})
 				e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "unverified_answer", Detail: e.redact(problem)})
 				continue
 			}
@@ -642,6 +643,7 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 	broken = false
 	changed := false // bu adımda başarıyla çalışmış bir değişiklik var
 	e.stepFailed = false
+	e.verify.wasUntested = e.verify.untested
 	stuck := false
 	var paused error // bir alt ajan onay beklerken süre doldu
 	for i, cs := range states {
@@ -802,6 +804,7 @@ func (e *Engine) rollback(ctx context.Context, step int, ref, why string) string
 		e.audit(audit.Record{Event: audit.EventRollback, Step: step, Outcome: "error", Error: err.Error(), Detail: ref})
 		return "\nWARNING: " + why + "; rolling back earlier changes in this step failed: " + err.Error()
 	}
+	e.verify.untested = e.verify.untested && e.verify.wasUntested
 	e.audit(audit.Record{Event: audit.EventRollback, Step: step, Outcome: "ok", Detail: ref + " " + strings.Join(paths, ",")})
 	return fmt.Sprintf("\nROLLED BACK: %s, so the workspace was restored to its state before this step (reverted: %s).",
 		why, strings.Join(paths, ", "))

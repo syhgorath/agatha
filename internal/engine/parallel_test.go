@@ -302,7 +302,7 @@ func TestSubAgentAfterAnEditSeesIt(t *testing.T) {
 	step.ToolCalls = append(step.ToolCalls, spawns("", "B").ToolCalls...)
 	read := toolCall("r", "read_file", `{"path":"a.txt"}`)
 	s, p := newParallelWriters(t, approveAll{}, map[string][]llm.Message{
-		"ana": {step, final("bitti")}, "A": {read, final("- a")}, "B": {read, final("- b")},
+		"ana": {step, final("bitti"), final("bitti")}, "A": {read, final("- a")}, "B": {read, final("- b")},
 	})
 	if _, err := s.Run(context.Background(), "ana"); err != nil {
 		t.Fatal(err)

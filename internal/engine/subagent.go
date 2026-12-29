@@ -248,6 +248,7 @@ func (t *SpawnTool) runWriter(ctx context.Context, cfg Config, task string) (str
 		case err != nil:
 			return ""
 		case len(files) > 0 && child.verify.last == "" && !child.verify.denied:
+			child.verify.asked = true // aynı soru motorda yinelenmesin
 			return "You changed files but did not run any test, so your report cannot say that the change works. If the project has tests for this code, run them now with bash_exec, then report the real result. If not, say in your report that nothing was tested."
 		case len(files) > 0:
 			return ""

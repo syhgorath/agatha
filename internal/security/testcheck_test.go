@@ -1,6 +1,9 @@
 package security
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestNewTestCheck(t *testing.T) {
 	cases := []struct {
@@ -57,6 +60,16 @@ func TestTestCheckCovers(t *testing.T) {
 		}
 		if got := p.Covers(f); got != c.want {
 			t.Errorf("%q (%s) covers %q (%s) = %v, want %v", c.passed, c.passedDir, c.failed, c.failedDir, got, c.want)
+		}
+	}
+}
+
+func TestOnlyDocs(t *testing.T) {
+	for files, want := range map[string]bool{
+		"README.md": true, "docs/a.MD b.rst": true, "a.md main.go": false, "requirements.txt": false, "Makefile": false, "": false,
+	} {
+		if got := OnlyDocs(strings.Fields(files)...); got != want {
+			t.Errorf("OnlyDocs(%q) = %v", files, got)
 		}
 	}
 }
