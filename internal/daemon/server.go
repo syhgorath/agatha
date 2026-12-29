@@ -295,7 +295,7 @@ func (s *Server) start(ctx context.Context, req Message) (*session, error) {
 		res, err := runner.Run(sctx, req.Prompt)
 		final := Message{Type: TypeResult}
 		if res != nil {
-			final.Answer, final.Steps = res.Answer, res.Steps
+			final.Answer, final.Warning, final.Steps = res.Answer, res.Warning, res.Steps
 		}
 		switch {
 		case errors.Is(err, security.ErrAbandoned):

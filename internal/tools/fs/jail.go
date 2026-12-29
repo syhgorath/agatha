@@ -47,12 +47,34 @@ func ResolveInRoot(workspaceRoot, p string) (string, error) {
 
 	real, err := filepath.EvalSymlinks(p)
 	if err != nil {
+		if hint := suggestPath(realRoot, p); hint != "" && errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("%w: %s; did you mean %q? Paths are relative to the workspace root", ErrNotFound, requested, hint)
+		}
 		return "", pathError(requested, err)
 	}
 	if !within(realRoot, real) {
 		return "", fmt.Errorf("%w: %s", ErrOutsideRoot, requested)
 	}
 	return real, nil
+}
+
+// suggestPath, var olmayan bir yolun baştaki klasörleri atılınca workspace
+// içinde var olan en uzun kısmını döner ("" = öneri yok). Gerçek denemede
+// qwen3:8b Go paket adını ("uzun/aralik") klasör yolu sanıp aynı hatayı
+// tekrarladı. Root dışına çıkan sembolik linkler önerilmez.
+func suggestPath(realRoot, p string) string {
+	rel, err := filepath.Rel(realRoot, p)
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	for i := 1; i < len(parts); i++ {
+		candidate := filepath.Join(parts[i:]...)
+		if real, err := filepath.EvalSymlinks(filepath.Join(realRoot, candidate)); err == nil && within(realRoot, real) {
+			return filepath.ToSlash(candidate)
+		}
+	}
+	return ""
 }
 
 // within, path'in root'un kendisi ya da altında olup olmadığını söyler.

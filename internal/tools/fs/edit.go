@@ -169,7 +169,7 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 			return p, fmt.Errorf("INVALID_ARGS: old_text occurs %d times in %s; include more surrounding lines to make it unique", len(m), args.Path)
 		}
 	}
-	return p, fmt.Errorf("INVALID_ARGS: old_text not found in %s; read the file again and copy the exact text%s", args.Path, whitespaceHint(content, args.OldText))
+	return p, fmt.Errorf("INVALID_ARGS: old_text not found in %s; read the file again and copy the exact text%s", args.Path, mismatchHint(content, args.OldText))
 }
 
 func (t *EditFileTool) realRoot() string {
@@ -243,6 +243,115 @@ func writeSide(b *strings.Builder, prefix, text string) {
 // maxHintLines, girinti ipucunda gösterilecek en fazla satırdır.
 const maxHintLines = 30
 
+// mismatchHint, old_text dosyada bulunamadığında modele nedenini gösterir.
+func mismatchHint(content, old string) string {
+	if h := whitespaceHint(content, old); h != "" {
+		return h
+	}
+	return divergenceHint(content, old)
+}
+
+// divergenceHint, old_text ile dosyanın en uzun ortak bölümünü bulur ve
+// ayrıldıkları satırı dosyadaki gerçek satırlarla birlikte gösterir. Gerçek
+// denemelerde model iki fonksiyonun arasındaki yorum satırını ya da "package"
+// ile fonksiyon arasındaki her şeyi atlayıp aynı hatayı tekrarladı. Hiçbir
+// satır uymuyorsa yalnızca kısa bir dosyanın tamamı gösterilir.
+func divergenceHint(content, old string) string {
+	want := trimBlankLines(strings.Split(old, "\n"))
+	if len(want) == 0 {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
+	first, from, n := longestCommonRun(lines, want)
+	quoted := func(l string) string { return fmt.Sprintf("%q", clip(strings.TrimSpace(l))) }
+
+	var b strings.Builder
+	end := min(len(lines), first+len(want)+2)
+	switch {
+	case n == 0 && len(lines) > maxHintLines:
+		return ""
+	case n == 0:
+		end = len(lines)
+		fmt.Fprintf(&b, ". No line of old_text, which starts with %s, is in the file", quoted(want[0]))
+	case from > 0:
+		end = first + n
+		fmt.Fprintf(&b, ". Only lines %d-%d of old_text match, at lines %d-%d of the file; the line before them is %s in old_text but %s in the file. To change those lines, use only them as old_text",
+			from+1, from+n, first+1, first+n, quoted(want[from-1]), lineBefore(lines, first, quoted))
+	case first+n == len(lines):
+		fmt.Fprintf(&b, ". old_text matches from line %d to the end of the file, but then continues with %s", first+1, quoted(want[n]))
+	default:
+		fmt.Fprintf(&b, ". old_text matches from line %d, but line %d of the file is %s where old_text has %s",
+			first+1, first+n+1, quoted(lines[first+n]), quoted(want[n]))
+	}
+	if end-first > maxHintLines {
+		b.WriteString("; replace a smaller part of the file")
+		return b.String()
+	}
+	b.WriteString(". The file has these lines, quoted, with indentation shown as read_file shows it:")
+	writeHintLines(&b, lines, first, end)
+	return b.String()
+}
+
+func lineBefore(lines []string, i int, quoted func(string) string) string {
+	if i == 0 {
+		return "missing (start of file)"
+	}
+	return quoted(lines[i-1])
+}
+
+// longestCommonRun, boşluk farkları dışında aynı olan en uzun ardışık bölümü
+// döner: dosyada first, old_text'te from satırından başlayan n satır. Boş
+// satırlar ve "}" gibi her yerde geçen kısa satırlar uzunluğa sayılmaz.
+func longestCommonRun(lines, want []string) (first, from, n int) {
+	best := 0
+	for i := range lines {
+		for j := range want {
+			weight, k := 0, 0
+			for i+k < len(lines) && j+k < len(want) {
+				l := strings.TrimSpace(lines[i+k])
+				if l != strings.TrimSpace(want[j+k]) {
+					break
+				}
+				if len(l) > 2 {
+					weight++
+				}
+				k++
+			}
+			if weight > best {
+				best, first, from, n = weight, i, j, k
+			}
+		}
+	}
+	return first, from, n
+}
+
+// writeHintLines, dosyanın [from, to) satırlarını read_file girintisiyle yazar.
+func writeHintLines(b *strings.Builder, lines []string, from, to int) {
+	for i := from; i < to; i++ {
+		fmt.Fprintf(b, "\n%4d | %q", i+1, clip(ExpandIndent(strings.TrimRight(lines[i], "\r"))))
+	}
+}
+
+// clip, ipucuna girecek satırı makul bir uzunlukta tutar.
+func clip(s string) string {
+	const limit = 300
+	if len(s) > limit {
+		return strings.ToValidUTF8(s[:limit], "") + " …"
+	}
+	return s
+}
+
+// trimBlankLines, baştaki ve sondaki boş satırları atar.
+func trimBlankLines(lines []string) []string {
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
 // whitespaceHint, old_text yalnızca boşluklarda (girinti, satır sonu boşluğu,
 // \r) farklı olarak dosyada geçiyorsa bunu ve dosyadaki gerçek satırları
 // gösteren bir ipucu döner. Gerçek bir modelle denemede model tek tab yerine
@@ -252,13 +361,7 @@ const maxHintLines = 30
 // gibi (tablar boşluk) ve %q ile gösterilir; tahmin edilen düzenleme
 // kendiliğinden uygulanmaz.
 func whitespaceHint(content, old string) string {
-	want := strings.Split(strings.ReplaceAll(old, "\r\n", "\n"), "\n")
-	for len(want) > 0 && strings.TrimSpace(want[0]) == "" {
-		want = want[1:]
-	}
-	for len(want) > 0 && strings.TrimSpace(want[len(want)-1]) == "" {
-		want = want[:len(want)-1]
-	}
+	want := trimBlankLines(strings.Split(strings.ReplaceAll(old, "\r\n", "\n"), "\n"))
 	if len(want) == 0 {
 		return ""
 	}
@@ -290,8 +393,6 @@ func whitespaceHint(content, old string) string {
 		return b.String()
 	}
 	b.WriteString("the lines in the file, quoted, with indentation shown as read_file shows it, are:")
-	for j := range want {
-		fmt.Fprintf(&b, "\n%4d | %q", first+j+1, ExpandIndent(strings.TrimRight(lines[first+j], "\r")))
-	}
+	writeHintLines(&b, lines, first, first+len(want))
 	return b.String()
 }

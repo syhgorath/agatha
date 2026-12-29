@@ -116,6 +116,9 @@ type Assessment struct {
 	// böyle sayılmaz.
 	Transactional bool
 
+	// Check doluysa çağrı bir test komutudur; motor sonucunu izler.
+	Check *TestCheck
+
 	// EditValue ve Edit doluysa kullanıcı onay sırasında değeri düzenleyebilir;
 	// Edit, düzenlenmiş değerden yeni argüman JSON'unu üretir.
 	EditValue string

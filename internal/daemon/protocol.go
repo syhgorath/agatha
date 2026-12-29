@@ -78,8 +78,10 @@ type Message struct {
 	Status string          `json:"status,omitempty"`
 	Answer string          `json:"answer,omitempty"`
 	Steps  int             `json:"steps,omitempty"`
-	Error  string          `json:"error,omitempty"`
-	Code   string          `json:"code,omitempty"`
+	// Warning, sonucun doğrulanmadığını söyler (ör. son testler düştü).
+	Warning string `json:"warning,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Code    string `json:"code,omitempty"`
 
 	// list
 	Sessions []SessionSummary `json:"sessions,omitempty"`

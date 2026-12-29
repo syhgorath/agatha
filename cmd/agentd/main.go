@@ -264,9 +264,17 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	}
 
 	fmt.Fprintln(stdout, res.Answer)
+	printWarning(stderr, res.Warning)
 	logger.Info("oturum tamamlandı", "steps", res.Steps,
 		"prompt_tokens", res.Usage.PromptTokens, "completion_tokens", res.Usage.CompletionTokens)
 	return 0
+}
+
+// printWarning, doğrulanmamış bir sonucu kullanıcıya cevabın ardından bildirir.
+func printWarning(w io.Writer, warning string) {
+	if warning != "" {
+		fmt.Fprintf(w, "\n⚠ DOĞRULANMADI: %s.\n", warning)
+	}
 }
 
 // flagSet, bayrağın komut satırında açıkça verilip verilmediğini söyler.

@@ -50,7 +50,8 @@ Geri döndürülemez hasar veya veri sızıntısı riski taşıyan kalıplar:
   - `path` (string, zorunlu): Düzenlenecek dosya yolu.
   - `old_text` (string, zorunlu): Dosyada birebir eşleşmesi gereken mevcut kod bloğu.
   - `new_text` (string, zorunlu): Yerine yazılacak yeni kod bloğu.
-- **Kural:** `old_text` dosyada tam olarak 1 kez geçmiyorsa işlem reddedilir ve ajana bağlam satırlarını genişletmesi bildirilir.
+- **Kural:** `old_text` dosyada tam olarak 1 kez geçmiyorsa işlem reddedilir ve ajana bağlam satırlarını genişletmesi bildirilir. Metin bulunamadıysa hata, dosyadan ayrıldığı ilk satırı ve oradaki gerçek satırları gösterir (en fazla 30 satır).
+- **Yol hatası:** Var olmayan bir yolun baştaki klasörleri atılınca workspace içinde bir yol bulunuyorsa hata onu önerir (ör. `modul/paket` → `paket`).
 ### 3. Alt Ajan (Sub-Agent) Görev Sözleşmesi
 
 Ana ajan (`orchestrator`) karmaşık veya çok adımlı bir alt görev başlattığında alt ajana şu kısıtlarla izole bir oturum açar:
@@ -70,6 +71,15 @@ Repo dosyaları, web çıktıları, MCP araç yanıtları ve terminal logları "
 
 - Tüm harici veriler LLM bağlamına `<untrusted_tool_output tool="..." source="...">...</untrusted_tool_output>` zarfı içinde sunulur.
 - Sistem prompt'unda bu blokların içindeki hiçbir metnin sistem talimatı olarak yorumlanmayacağı kuralı kilitlenir.
+- Zarfı yalnızca motor üretir. Model nihai cevabında kendi yazdığı bir zarf gönderirse cevap reddedilir ve geçmişe eklenmez; ikinci kez yaparsa oturum hatayla biter (`fabricated_output`).
+
+#### Sonucun doğrulanması
+
+Motor, `bash_exec` ile çalışan test komutlarının (`go test`, `npm test`, `pytest` …) sonucunu izler. Son testler düşerken ya da son testten sonra dosya değişmişken gelen nihai cevap bir kez sorgulanır (`unverified_answer`). Sorun sürerse cevap `DOĞRULANMADI` uyarısıyla gösterilir ve denetim kaydına `unverified` yazılır; yalnızca rapor istenmiş olabileceği için çıkış kodu değişmez.
+
+- Düşen bir test ancak aynı ya da daha geniş bir koşu geçince düşmüş sayılmaktan çıkar. `| tail` gibi çıkış kodunu gizleyen bir komutun başarısı kanıt sayılmaz.
+- Kullanıcı test komutunu reddettiyse model yeniden zorlanmaz, ama uyarı kalır.
+- Durum, `--resume` ile sürdürülen oturumda konuşma geçmişinden yeniden kurulur.
 ### 6. Workspace Root Jail (Path Traversal Koruması) ve Mutating Rollback
 
 Dosya erişimi ve geri alma mekanizmaları için aşağıdaki güvenlik standartları uygulanır:
