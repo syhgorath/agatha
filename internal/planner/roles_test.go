@@ -210,6 +210,22 @@ func TestFinalTestsCoverAllCode(t *testing.T) {
 	}
 }
 
+func TestNeedsCombinedTest(t *testing.T) {
+	p := team(t, "t1 backend", "t2 backend", "t3 writer", "t4 devops t1 t2")
+	p.finish("t1", "t3")
+	if p.NeedsCombinedTest() {
+		t.Error("one code task and its documentation need no combined test")
+	}
+	p.finish("t2")
+	if !p.NeedsCombinedTest() {
+		t.Error("two code tasks were not tested together")
+	}
+	p.Complete(p.Node("t4"), []string{Approved}, nil, "")
+	if p.NeedsCombinedTest() {
+		t.Error("they were tested together")
+	}
+}
+
 func TestContractsAndCard(t *testing.T) {
 	p := team(t, "t1 architect", "t2 backend t1")
 	p.finish("t1")

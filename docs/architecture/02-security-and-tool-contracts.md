@@ -84,6 +84,8 @@ Ana ajan (`orchestrator`) karmaşık veya çok adımlı bir alt görev başlatt�
 
 **Uygulanan kısım (Faz 4b-2, paralel alt ajanlar):** Aynı adımda art arda gelen `spawn_subagent` çağrıları aynı anda çalışır (en fazla 3; fazlası yer açılınca başlar). Diğer araç çağrıları sıralıdır; araya giren bir çağrı grubu böler.
 
+- `edit_file` bir Go dosyasını derlenmeyecek halde bırakırsa hatalı satırlar modele ve onay kartına yazılır; değişiklik yine yapılır.
+- Aynı dosyada araya başarılı bir düzenleme girmeden 4 düzenleme başarısız olursa oturum durur (`ErrNoProgress`); bu kural ana oturumda da geçerlidir.
 - Yazan alt ajan hiç dosya okumamış ve değiştirmemişse raporu atılır (`status: failed`).
 - Raporlar, bitiş sırasıyla değil çağrı sırasıyla döner ve kaydedilir.
 - Her birine `min(30000, kalan × 0,30)` token ayrılır (30000 varsayılandır, `--subagent-tokens` ile değişir); aynı anda ayrılanların toplamı ana oturumun kalanını aşamaz.

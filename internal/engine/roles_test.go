@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -161,28 +162,33 @@ func TestLeafTaskCarriesTheFindings(t *testing.T) {
 func TestWriterMustReadFirst(t *testing.T) {
 	p := planOf(roleNode("t1", planner.Writer))
 	s, tp, err := runPlan(t, approveAll{}, nil, p, map[string][]llm.Message{
-		"T1": {write("README.md", "uydurma"), readA, write("README.md", "gerçek"), final("- belge")},
+		"T1": {write("README.md", "uydurma"), write("README.md", "yine"), readA, write("README.md", "gerçek"), final("- belge")},
 	}, nil)
 	got, _ := os.ReadFile(filepath.Join(s.dir, "README.md"))
 	if err != nil || planStatuses(p) != "t1=DONE" || string(got) != "gerçek" {
 		t.Fatalf("%s %q note=%q err=%v", planStatuses(p), got, p.Node("t1").Note, err)
 	}
-	if out := lastTool(tp.calls["T1"][1]); !strings.Contains(out, "you have not read any file") {
-		t.Errorf("first write: %q", out)
+	for _, call := range tp.calls["T1"][1:3] {
+		// Ret, okunacak dosyayı adıyla söyler; "dosyayı yeniden oku" notu yanıltırdı.
+		if out := lastTool(call); !strings.Contains(out, "one of these: a.txt") || strings.Contains(out, "failed edit number") {
+			t.Errorf("write without reading: %q", out)
+		}
 	}
 }
 
 func TestUnreadProject(t *testing.T) {
 	for _, c := range []struct {
 		files, read []string
-		want        bool
+		want        string
 	}{
-		{[]string{"a.go", "README.md"}, nil, true},
-		{[]string{"a.go", "README.md"}, []string{"readme.md"}, true}, // yalnızca yazacağı belgeyi okudu
-		{[]string{"a.go", "README.md"}, []string{"a.go"}, false},
-		{[]string{"README.md"}, nil, false}, {nil, nil, false}, // okunacak başka dosya yok
+		{[]string{".gitignore", "a.go", "docs/b.md", "README.md"}, nil, "[a.go]"}, // önce kaynak
+		{[]string{"a.go", "README.md"}, []string{"readme.md"}, "[a.go]"},          // yalnızca yazacağı belgeyi okudu
+		{[]string{"a.go", "README.md"}, []string{"a.go"}, "[]"},
+		{[]string{"docs/b.md", "README.md", "(the list is not complete)"}, nil, "[docs/b.md]"},
+		{[]string{"1.go", "2.go", "3.go", "4.go", "5.go", "6.go"}, nil, "[1.go 2.go 3.go 4.go 5.go]"},
+		{[]string{"README.md"}, nil, "[]"}, {nil, nil, "[]"}, // okunacak başka dosya yok
 	} {
-		if got := unreadProject(c.files, &recordingTools{files: c.read})("README.md"); got != c.want {
+		if got := fmt.Sprint(unreadProject(c.files, &recordingTools{files: c.read})("README.md")); got != c.want {
 			t.Errorf("%v read %v: %v", c.files, c.read, got)
 		}
 	}

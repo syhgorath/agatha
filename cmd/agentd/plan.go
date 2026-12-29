@@ -244,12 +244,10 @@ func planRun(ctx context.Context, common *commonFlags, svc *services, logOut *he
 	}
 
 	printPlan(env.stdout, rec)
-	unfinished, wrote := 0, 0
+	unfinished := 0
 	for _, n := range rec.Plan.Leaves() {
 		if n.Status != planner.Done {
 			unfinished++
-		} else if len(n.Files) > 0 {
-			wrote++
 		}
 	}
 	switch {
@@ -264,15 +262,18 @@ func planRun(ctx context.Context, common *commonFlags, svc *services, logOut *he
 		return 1
 	case unfinished > 0:
 		fmt.Fprintf(env.stderr, "\n%d görev bitmedi\n", unfinished)
-		if slices.ContainsFunc(rec.Plan.Leaves(), func(n *planner.Node) bool {
-			return n.Status == planner.Failed && strings.Contains(n.Note, engine.ErrTokenBudget.Error())
-		}) {
+		failed := func(why error) func(*planner.Node) bool {
+			return func(n *planner.Node) bool { return n.Status == planner.Failed && strings.Contains(n.Note, why.Error()) }
+		}
+		if slices.ContainsFunc(rec.Plan.Leaves(), failed(engine.ErrNoProgress)) {
+			fmt.Fprintln(env.stderr, "Model aynı dosyada takılıp ilerleyemedi; sınırı yükseltmek büyük olasılıkla işe yaramaz. Görevi daha küçük ve açık yaz (agentd plan edit) ya da başka bir model dene (--model).")
+		} else if slices.ContainsFunc(rec.Plan.Leaves(), failed(engine.ErrTokenBudget)) {
 			fmt.Fprintf(env.stderr, "Token sınırına takılan görev var: görevi küçült ya da sınırı yükselt, ör. agentd plan run --plan %s --subagent-tokens %d --token-budget %d\n",
 				rec.ID, 2*o.SubAgentTokens, max(2*o.TokenBudget, 0))
 		}
 		return 1
 	}
-	if wrote > 1 && !rec.Plan.TestedTogether() {
+	if rec.Plan.NeedsCombinedTest() {
 		fmt.Fprintln(env.stderr, "\n⚠ Görevler ayrı ayrı test edildi; birleşik hali test edilmedi. Projenin tüm testlerini bir kez çalıştır.")
 	}
 	return 0

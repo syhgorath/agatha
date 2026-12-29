@@ -7,7 +7,7 @@
 > - Tek otorite kuralı: mimarın bitirdiği dosyalar kilitlidir, başka bir rol değiştiremez.
 > - `reviewer` ve `devops` `VERDICT: APPROVED` ya da `VERDICT: REJECTED` ile cevap verir. Son test komutu düşmüşse model ne derse desin sonuç rettir. Ret, işi yapan görevleri bulgularla geri gönderir; en fazla 2 turdan sonra görev `FAILED` olur ve karar kullanıcıya kalır.
 > - Planın sonundaki `devops` görevi, model unutsa da bütün kod görevlerine bağlanır.
-> - `writer` bütün diğer görevler bitince çalışır ve yazacağı belgeden başka bir proje dosyası okumadan belge yazamaz.
+> - `writer` bütün diğer görevler bitince çalışır ve yazacağı belgeden başka bir proje dosyası okumadan belge yazamaz; ret, okunabilecek dosyaları adıyla söyler.
 > - `TaskArtifact` plandan türetilir (`agentd plan card <id>`); ayrı bir tabloda durmaz. İçerik özeti (hash), süre sınırı ve bulut modele yükseltme yoktur. Rol başına model katmanı Faz 5'teki yönlendiriciye bırakıldı.
 
 ## 1. Amaç ve Departman Mimarisi Özeti
