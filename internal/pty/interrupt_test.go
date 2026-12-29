@@ -10,6 +10,18 @@ import (
 
 // İlk Ctrl-C'yi kaçıran bir komut için kabuk (ve ortamı) hemen feda edilmez.
 func TestInterruptIsRepeated(t *testing.T) {
+	testMissedInterrupts(t, `trap "trap - INT" INT`)
+}
+
+// Yoğun makinede görüldü (~200'de 1): yinelenen Ctrl-C de kaçabilir.
+func TestInterruptIsRepeatedMoreThanOnce(t *testing.T) {
+	testMissedInterrupts(t, `n=0; trap "n=\$((n+1)); [ \$n -lt 3 ] || exit 130" INT`)
+}
+
+// testMissedInterrupts, SIGINT'e verilen tuzakla direnen bir komutu keser;
+// kabuk yeniden başlatılmamalıdır.
+func testMissedInterrupts(t *testing.T, trap string) {
+	t.Helper()
 	ready := make(chan struct{}, 1)
 	s, err := Start(Options{OnOutput: func(text string) {
 		if strings.Contains(text, "hazır") {
@@ -30,10 +42,9 @@ func TestInterruptIsRepeated(t *testing.T) {
 		<-ready
 		cancel()
 	}()
-	// İlk SIGINT yalnızca tuzağı kaldırır; komutu ikincisi bitirir.
-	res, _ := s.Run(ctx, `bash -c 'trap "trap - INT" INT; printf hazır; while :; do sleep 0.05; done'`, dir, 0)
+	res, _ := s.Run(ctx, `bash -c '`+trap+`; printf hazır; while :; do sleep 0.05; done'`, dir, 0)
 	if res.Restarted {
-		t.Error("the shell was restarted after a single missed Ctrl-C")
+		t.Error("the shell was restarted after missed Ctrl-C keys")
 	}
 	if res, err := s.Run(context.Background(), `printf "[$KALICI]"`, dir, 10*time.Second); err != nil || res.Output != "[1]" {
 		t.Fatalf("%+v, %v", res, err)
