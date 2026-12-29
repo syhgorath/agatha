@@ -303,14 +303,15 @@ func (s *Server) start(ctx context.Context, req Message) (*session, error) {
 		case err != nil:
 			final = Message{Type: TypeError, Code: ErrCodeFailed, Status: store.StatusFailed, Error: err.Error()}
 		}
-		ss.finish(final)
-
+		// Önce kayıt silinir: son mesajı alan istemci aynı workspace'te hemen
+		// yeni oturum açabilmeli, iptali de "çalışan oturum yok" almalı.
 		s.mu.Lock()
 		delete(s.sessions, id)
 		if s.workspaces[workspace] == id {
 			delete(s.workspaces, workspace)
 		}
 		s.mu.Unlock()
+		ss.finish(final)
 		s.cfg.Logger.Info("oturum bitti", "session", id, "type", final.Type, "status", final.Status)
 	}()
 	s.cfg.Logger.Info("oturum başladı", "session", id, "workspace", workspace)
