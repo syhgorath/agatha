@@ -2,7 +2,7 @@
 
 Go ile yazılan, tek ikili dosya (single binary) olarak dağıtılan, yerel ve bulut modelleri birlikte kullanabilen otonom kodlama ajanı ve orkestrasyon platformu.
 
-> **Durum: Faz 4c.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
+> **Durum: Faz 4d.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
 
 ## Hızlı başlangıç
 
@@ -107,6 +107,17 @@ agentd plan run                # hazır görevleri aynı anda çalıştır
 ```
 
 Her görev kendi kopyasında yapılır ve değişikliği ayrıca onayına gelir. Bitmiş bir görevi değiştirirsen ona dayananlar `STALE` olur ve yeniden onay ister. Yarıda kalan plan `agentd plan run` ile sürer.
+
+Nasıl yapılacağı belli değilse önce konseye tartıştır:
+
+```bash
+agentd council new "konu"            # araştırmacı önerir, kontrolcü en az iki risk yazar
+agentd council say "mesajın"         # tartışmaya katıl (en fazla 6 tur)
+agentd council decide k1 k2          # kararları onayla (amend ile kendin yaz, reject ile reddet)
+agentd council say "planı kilitle"   # onaylı kararlardan görev planı yazdırır
+```
+
+Konsey projeyi yalnızca okur ve hiçbir kararı kendisi kesinleştirmez. Kilitledikten sonra çıkan plan yine `agentd plan approve` ve `run` bekler; onaylamadan önce görevlerin eksiksiz olduğuna bak.
 
 Oturum başına token bütçesi `--token-budget` ile verilir (varsayılan 100000, env `AGENTD_TOKEN_BUDGET`, 0: sınırsız). Her çağrıda sağlayıcının bildirdiği ile yerel tahminin büyüğü sayılır; bir sonraki çağrı bütçeyi aşacaksa yapılmaz ve oturum durur (`--resume` ile yeni bütçeyle sürdürülebilir). Sağlayıcı ile tahmin %5'ten fazla ayrışırsa audit'e bir kez `token_usage_drift` yazılır.
 

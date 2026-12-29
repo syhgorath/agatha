@@ -10,6 +10,8 @@ Bu fazın temel amacı, tekil ajan yürütme döngüsünü birden fazla paralel 
 > **Uygulama notu (Faz 4a, 4b):** Aşağıdaki iskeletler ilk tasarımdır. Uygulanan `internal/engine/subagent.go` alt ajanları aynı motorla çalıştırır, `internal/git/worktree.go` yazan alt ajanın worktree'sini yönetir (dal açmaz, otomatik birleştirmez); sözleşme [Araç Sözleşmeleri §3](../architecture/02-security-and-tool-contracts.md) içindedir. Dilimler: [yol haritası](../roadmap.md).
 >
 > **Uygulama notu (Faz 4c):** Görev planı `agentd plan` komutuyla çalışır: [Görsel DAG ve Bağlam Dilimleme](../architecture/05-visual-dag-and-context-slicing.md) belgesindeki Faz 4c notu.
+>
+> **Uygulama notu (Faz 4d):** Konsey `agentd council` komutuyla çalışır: [Beyin Fırtınası Konseyi](../architecture/06-brainstorm-council-and-intents.md) belgesindeki Faz 4d notu.
 
 ## 2. Mimari Bileşenler
 

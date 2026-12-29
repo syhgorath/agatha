@@ -28,12 +28,21 @@ type PlanRecord struct {
 
 // CreatePlan, planı kaydeder ve kimliğini verir.
 func (s *Store) CreatePlan(ctx context.Context, workspace string, p *planner.Plan) (*PlanRecord, error) {
+	return createPlan(ctx, s.db, workspace, p)
+}
+
+// execer, bir veritabanı ya da işlemdir (transaction).
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func createPlan(ctx context.Context, db execer, workspace string, p *planner.Plan) (*PlanRecord, error) {
 	body, err := json.Marshal(p)
 	if err != nil {
 		return nil, err
 	}
 	r := &PlanRecord{ID: shortID(), Workspace: workspace, Plan: p, CreatedAt: time.Now(), version: 1}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO plans (id, workspace_path, version, body_json, created_at, updated_at) VALUES (?, ?, 1, ?, ?, ?)`,
+	_, err = db.ExecContext(ctx, `INSERT INTO plans (id, workspace_path, version, body_json, created_at, updated_at) VALUES (?, ?, 1, ?, ?, ?)`,
 		r.ID, workspace, string(body), ts(r.CreatedAt), ts(r.CreatedAt))
 	return r, err
 }

@@ -5,7 +5,6 @@
 package planner
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -89,13 +88,9 @@ var leafID = regexp.MustCompile(`^t[0-9]{1,3}$`)
 // Parse, modelin cevabındaki JSON'dan bir plan kurar. Hata metni modele geri
 // gönderilebilecek kadar açıktır.
 func Parse(request, answer string) (*Plan, error) {
-	i, j := strings.Index(answer, "{"), strings.LastIndex(answer, "}")
-	if i < 0 || j < i {
-		return nil, errors.New("the answer contains no JSON object")
-	}
 	var d draft
-	if err := json.Unmarshal([]byte(answer[i:j+1]), &d); err != nil {
-		return nil, fmt.Errorf("the JSON is not valid: %w", err)
+	if err := DecodeAnswer(answer, &d); err != nil {
+		return nil, err
 	}
 	if len(d.Tasks) == 0 {
 		return nil, errors.New("tasks is empty")

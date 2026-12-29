@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -107,4 +108,32 @@ func (c *commonFlags) options(s *services) agent.Options {
 		MCP: s.mcp, Version: Version, NoSubAgents: *c.noSubAgents, LLMLimit: s.limit,
 		Store: s.store, Audit: s.audit, Logger: s.logger,
 	}
+}
+
+// parseCommand, "agentd plan edit t1 …" gibi alt komutları ayırır; bayraklar
+// alt komuttan sonra da gelebilir. want, komut başına en az ve en çok
+// argüman sayısıdır. Komut çalıştırılmayacaksa boş ad ve çıkış kodu döner.
+func parseCommand(fl *flag.FlagSet, args []string, want map[string][2]int) (cmd string, rest []string, code int) {
+	if err := fl.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return "", nil, 0
+		}
+		return "", nil, 2
+	}
+	if cmd = fl.Arg(0); fl.NArg() > 0 {
+		for left := fl.Args()[1:]; len(left) > 0; {
+			if err := fl.Parse(left); err != nil {
+				return "", nil, 2
+			}
+			if fl.NArg() == 0 {
+				break
+			}
+			rest, left = append(rest, fl.Arg(0)), fl.Args()[1:]
+		}
+	}
+	if n, ok := want[cmd]; !ok || len(rest) < n[0] || len(rest) > n[1] {
+		fl.Usage()
+		return "", nil, 2
+	}
+	return cmd, rest, 0
 }

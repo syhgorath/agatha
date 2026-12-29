@@ -327,6 +327,8 @@ configs/policy.default.yaml
 
 ## BÖLÜM 8 — BRAINSTORM → BUILD GEÇİŞİ (Öncelik 8)
 
+> **Uygulama notu (Faz 4d):** Bu bölüm ilk tasarımdır. Uygulanan kurallar ve farklar: [Beyin Fırtınası Konseyi](../architecture/06-brainstorm-council-and-intents.md) belgesindeki Faz 4d notu.
+
 ### 5'li Davranış Matrisi
 
 | Kim | Ne Zaman | Hangi Kurala Göre | Hangi Çıktıyla | Hangi Hata Durumında Ne Olur |

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -33,46 +34,58 @@ Rules:
 - changes_code is true for every task that creates or changes any file, documentation included. It is false only for tasks that read and report.
 - Write goal, title, description and done_when in the same language as the user's request.`
 
-const msgPlanRejected = "Your plan was rejected: %s. Your final reply must be only the corrected JSON object."
+const msgAnswerRejected = "Your answer was rejected: %s. Your final reply must be only the corrected JSON object."
 
 // DraftPlan, isteği görevlere bölen bir plan yazdırır. Plan DRAFT'tır:
 // kullanıcı onaylamadan hiçbir görev çalışmaz. Oturum salt okunur olmalıdır.
-func (e *Engine) DraftPlan(ctx context.Context, request string) (*planner.Plan, *Result, error) {
-	parse := func(answer string) (*planner.Plan, error) {
-		return planner.Parse(e.redact(request), e.redact(answer))
-	}
-	e.cfg.SystemPrompt, e.cfg.maxRejects = planPrompt, 3
-	e.cfg.checkAnswer = func(answer string) string {
-		if _, err := parse(answer); err != nil {
-			return fmt.Sprintf(msgPlanRejected, err)
-		}
-		return ""
-	}
-	task := request
-	if files := e.projectFiles(ctx); files != "" {
-		task += "\n\nFiles in the project:\n" + WrapUntrusted("list_dir", files)
-	}
-	res, err := e.Run(ctx, task)
+func (e *Engine) DraftPlan(ctx context.Context, request string) (p *planner.Plan, res *Result, err error) {
+	res, err = e.ask(ctx, planPrompt, request, 0, func(answer string) (err error) {
+		p, err = planner.Parse(e.redact(request), answer)
+		return err
+	})
 	if err != nil {
 		return nil, res, err
 	}
-	p, err := parse(res.Answer)
-	if err != nil {
-		return nil, res, fmt.Errorf("the model did not write a usable plan: %w", err)
-	}
 	return p, res, nil
+}
+
+// ask, modele verilen rolle tek bir yapılandırılmış cevap yazdırır. Görev
+// metnine projenin dosya listesi, sources > 0 ise o kadar bayta kadar kaynak
+// dosya içeriği de eklenir. accept'in reddettiği cevap,
+// nedeniyle birlikte en fazla üç kez geri çevrilir.
+func (e *Engine) ask(ctx context.Context, system, task string, sources int, accept func(answer string) error) (*Result, error) {
+	e.cfg.SystemPrompt, e.cfg.maxRejects = system, 3
+	e.cfg.checkAnswer = func(answer string) string {
+		if err := accept(e.redact(answer)); err != nil {
+			return fmt.Sprintf(msgAnswerRejected, err)
+		}
+		return ""
+	}
+	if files := e.projectFiles(ctx); len(files) > 0 {
+		contents := e.sourceFiles(ctx, files, task, sources)
+		task += "\n\nFiles in the project:\n" + WrapUntrusted("list_dir", e.redact(strings.Join(files, "\n"))) + contents
+	}
+	res, err := e.Run(ctx, task)
+	if err != nil {
+		return res, err
+	}
+	if err := accept(e.redact(res.Answer)); err != nil {
+		return res, fmt.Errorf("the model did not write a usable answer: %w", err)
+	}
+	return res, nil
 }
 
 const (
 	maxPlanFiles = 200 // plan isteğine eklenen dosya adı sayısı
 	maxPlanDirs  = 100 // bunun için açılan klasör sayısı
+
+	maxSourceTries = 40 // içeriği eklenmek için okunan dosya sayısı
 )
 
 // projectFiles, projedeki dosya adlarını sığdığı kadar listeler. Gerçek
 // denemede qwen3:8b planı üç uyarıya rağmen hiçbir araç çağırmadan yazdı ve
 // olmayan dosya adları uydurdu; bu yüzden listeyi modele motor verir.
-func (e *Engine) projectFiles(ctx context.Context) string {
-	var files []string
+func (e *Engine) projectFiles(ctx context.Context) (files []string) {
 	dirs := []string{"."} // üst klasörler önce
 	for n := 0; len(dirs) > 0; n++ {
 		if n == maxPlanDirs || len(files) >= maxPlanFiles {
@@ -97,7 +110,42 @@ func (e *Engine) projectFiles(ctx context.Context) string {
 			}
 		}
 	}
-	return e.redact(strings.Join(files, "\n"))
+	return files
+}
+
+// codeExt, içeriği modele kendiliğinden verilebilecek dosya türleridir. Ayar
+// dosyaları (.env, .json, .yaml …) bilerek yoktur: sır taşıyabilirler.
+var codeExt = regexp.MustCompile(`\.(go|py|js|jsx|ts|tsx|rs|java|kt|swift|c|h|cc|cpp|hpp|cs|rb|php|sh|sql|css|html|vue|md)$`)
+
+// sourceFiles, görevde adı geçenler önce olmak üzere, sınıra sığan kaynak
+// dosyaların read_file çıktısını döner (uzun dosyanın başı, kesildiği
+// yazılı olarak); çıktısı sığmayan dosya atlanır. Gerçek denemede konsey
+// hiçbir dosyayı açmadan, var olmayan veri yapıları üzerinden tartıştı.
+func (e *Engine) sourceFiles(ctx context.Context, files []string, task string, limit int) string {
+	var named, rest []string
+	for _, f := range files {
+		switch {
+		case limit == 0 || !codeExt.MatchString(f):
+		case strings.Contains(task, path.Base(f)):
+			named = append(named, f)
+		default:
+			rest = append(rest, f)
+		}
+	}
+	var out strings.Builder
+	for i, f := range append(named, rest...) {
+		if i == maxSourceTries {
+			break
+		}
+		args, _ := json.Marshal(map[string]string{"path": f})
+		text, err := e.tools.Execute(ctx, "read_file", string(args))
+		if err != nil || len(text) > limit {
+			continue
+		}
+		limit -= len(text)
+		out.WriteString("\n\nContents of " + f + ":\n" + WrapUntrusted("read_file", e.redact(text)))
+	}
+	return out.String()
 }
 
 // leafResult, bir görevin alt ajanından dönenlerdir.
