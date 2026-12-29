@@ -32,10 +32,13 @@ const (
 	// Aşılırsa baştan ve sondan yarısı tutulur, ortası atılır.
 	DefaultMaxOutput = 1 << 20
 	// interruptGrace, Ctrl-C'den sonra kabuğun toparlanması için beklenen süredir.
-	interruptGrace = 2 * time.Second
+	interruptGrace = 3 * time.Second
 	// interruptRetry, yanıt gelmezse Ctrl-C'nin yinelenmesi için geçen süredir;
 	// SIGINT'te temizlik yapan bir komuta zaman bırakır.
 	interruptRetry = time.Second
+	// interruptRepeat, ilk yinelemeden sonrakilerin aralığıdır: yinelenen
+	// Ctrl-C de aynı ana denk gelip kaçabilir.
+	interruptRepeat = 400 * time.Millisecond
 	// startTimeout, kabuğun ilk işareti yazması için beklenen süredir.
 	startTimeout = 5 * time.Second
 )
@@ -279,6 +282,7 @@ func (t *tap) write(chunk []byte) {
 func (s *Session) interrupt() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), interruptGrace)
 	defer cancel()
+	wait := interruptRetry
 	for confirmed := 0; confirmed < 3; {
 		if confirmed < 2 {
 			if _, err := s.ptmx.Write([]byte{3}); err != nil {
@@ -287,7 +291,7 @@ func (s *Session) interrupt() bool {
 		}
 		// Kesilen satırın kalıntıları (ör. kapanmamış tırnak) için önce boş bir
 		// satır, ardından eşleşmesi beklenen yeni bir işaret gönderilir.
-		try, stop := context.WithTimeout(ctx, interruptRetry)
+		try, stop := context.WithTimeout(ctx, wait)
 		_, _, err := s.exchange(try, "", 0)
 		stop()
 		switch {
@@ -296,7 +300,7 @@ func (s *Session) interrupt() bool {
 		case errors.Is(err, errShellExited) || ctx.Err() != nil:
 			return false
 		default:
-			confirmed = 0
+			confirmed, wait = 0, interruptRepeat
 		}
 	}
 	return true
