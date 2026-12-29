@@ -133,7 +133,7 @@ Konsey projeyi yalnızca okur ve hiçbir kararı kendisi kesinleştirmez. Kilitl
 
 İkinci, daha güçlü bir model tanımlanabilir: `--strong-model <ad>` (env `AGENTD_STRONG_MODEL`). Sıradan adımlar `--model` ile yürür; model iki kez takılırsa (testler geçene kadar), bağlam 6.000 token'ı aşarsa ya da iş plan, mimari veya denetim ise adım güçlü modele gider. Güçlü model başka bir OpenAI uyumlu sunucudaysa `--strong-url` ve anahtarını taşıyan ortam değişkeninin adı `--strong-api-key-env` ile verilir; bu durumda konuşma ve okunan dosyalar o sunucuya gönderilir. `--model-tier local` geçici olarak yalnızca `--model`'i kullanır. İki yerel model birden belleğe sığmazsa Ollama her geçişte modeli yeniden yükler.
 
-Ölçüm (altı ayrı pakette hata düzeltme, ayar başına iki koşu): `qwen3:14b` tek başına 6 paketin 5'ini ve 4'ünü, `qwen3:8b` en fazla 1'ini düzeltti. Tek dosyalık işte ikisi de başardı, `qwen3:8b` daha hızlıydı. Çok dosyalı işlerde `--model qwen3:14b` önerilir (yaklaşık 10 GB bellek).
+Ölçüm (altı ayrı pakette hata düzeltme, ayar başına iki koşu): `qwen3:14b` tek başına 5 ve 4 paketi, `qwen3:8b` + `--strong-model qwen3:14b` 6 ve 0 paketi düzeltti; `qwen3:8b` tek başına hiçbirini düzeltemedi. Tek dosyalık işte ikisi de başardı, `qwen3:8b` daha hızlıydı. Çok dosyalı işlerde `--model qwen3:14b --timeout 5m` önerilir (yaklaşık 10 GB bellek): bir koşu, varsayılan 2 dakikalık yanıt süresi yetmediği için yarıda kaldı.
 
 Bir istek 15 model çağrısı yapabilir; dosyalar değişmeye devam ettikçe bu sınır 45'e kadar uzar. `--max-steps` verirsen o sayı kesindir.
 
