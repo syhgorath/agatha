@@ -267,6 +267,7 @@ func follow(ctx context.Context, c *daemon.Client, id string, env runEnv) int {
 				fmt.Fprintf(env.stderr, "daemon: %s\n", m.Error)
 			case daemon.TypeResult:
 				fmt.Fprintln(env.stdout, m.Answer)
+				printWarning(env.stderr, m.Warning)
 				return 0
 			}
 		}

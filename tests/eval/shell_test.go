@@ -254,3 +254,30 @@ func (a approverCounter) Approve(ctx context.Context, reqs []security.ApprovalRe
 	*a.calls++
 	return a.inner.Approve(ctx, reqs)
 }
+
+// E02 — gerçek denemede bulunan hata: model testler hâlâ düşerken "geçti" dedi.
+// Gerçek kabuk ve edit_file ile: cevap sorgulanır, iş bitince uyarı kalmaz.
+func TestE02FalseSuccessIsQuestioned(t *testing.T) {
+	repo := newFailingGoProject(t)
+	s, _ := newShellSession(t, repo, &approverFunc{decide: alwaysApprove}, func(step int, msgs []llm.Message) llm.Message {
+		switch step {
+		case 1:
+			return batch(bashCall("c1", "go test ./..."))
+		case 2:
+			return call("c2", "read_file", `{"path":"calc/add.go"}`)
+		case 3:
+			return answer("Bütün testler geçti.")
+		case 4:
+			if last := msgs[len(msgs)-1]; last.Role != llm.RoleUser || !strings.Contains(last.Content, "go test ./...") {
+				t.Errorf("false success not questioned: %+v", last)
+			}
+			return batch(editCall("c3", "calc/add.go", "\treturn a - b\n", "\treturn a + b\n"), bashCall("c4", "go test ./..."))
+		default:
+			return answer("Şimdi geçiyor.")
+		}
+	})
+	res, err := s.eng.Run(context.Background(), "düzelt")
+	if err != nil || res.Answer != "Şimdi geçiyor." || res.Warning != "" || res.Steps != 5 {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+}

@@ -48,7 +48,7 @@ type Record struct {
 	Args     string `json:"args,omitempty"`
 	Decision string `json:"decision,omitempty"` // allowed | requires_approval | blocked
 	Verdict  string `json:"verdict,omitempty"`  // approve | deny | session_allow | auto
-	Outcome  string `json:"outcome,omitempty"`  // ok | error | denied | blocked | cancelled
+	Outcome  string `json:"outcome,omitempty"`  // ok | error | denied | blocked | cancelled | unverified | …
 	Error    string `json:"error,omitempty"`
 
 	DurationMS int64  `json:"duration_ms,omitempty"`

@@ -99,7 +99,7 @@ func (t *BashTool) parse(argsJSON string) (bashArgs, string, error) {
 	if errors.Is(err, fs.ErrNotFound) {
 		// Gerçek denemede qwen3:8b "workspace root" ifadesini klasör adı sanıp
 		// workdir'e "workspace-root" yazdı ve aynı hatayı üç kez tekrarladı.
-		return a, "", fmt.Errorf("%w: workdir %q does not exist. %s", fs.ErrNotFound, wd, workdirHint)
+		return a, "", fmt.Errorf("%w (workdir). %s", err, workdirHint)
 	}
 	if err != nil {
 		return a, "", err
@@ -143,6 +143,9 @@ func (t *BashTool) Assess(argsJSON string) security.Assessment {
 		as.Scope = &scope
 	} else {
 		as.OnceOnly = true
+	}
+	if check, ok := security.NewTestCheck(a.Command, a.Workdir); ok {
+		as.Check = &check
 	}
 	as.Edit = func(edited string) (string, error) {
 		edited = strings.TrimSpace(edited)

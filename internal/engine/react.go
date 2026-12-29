@@ -31,6 +31,9 @@ var ErrMaxSteps = errors.New("max steps reached without a final answer")
 // ErrEmptyAnswer, model art arda boş yanıt (ne metin ne araç çağrısı) verdiğinde döner.
 var ErrEmptyAnswer = errors.New("model returned empty replies instead of an answer")
 
+// ErrFabricatedOutput, model araç çağırmak yerine art arda uydurma araç çıktısı yazdığında döner.
+var ErrFabricatedOutput = errors.New("model invented tool output instead of calling a tool")
+
 // ErrTokenBudget, bir sonraki model çağrısı oturumun token bütçesini aşacaksa döner.
 var ErrTokenBudget = errors.New("token budget exceeded")
 
@@ -66,6 +69,8 @@ const (
 	msgInterrupted  = "INTERRUPTED: the session stopped before this call's result was recorded, so it may or may not have run. Check the workspace state before repeating it."
 	msgResumed      = "The session was interrupted and has now been resumed. Continue the original task from where it stopped: do the remaining work with tool calls instead of only describing it. If an earlier call was interrupted, check the current state of the workspace first."
 	msgUnresolved   = "Your last tool call failed, so the task may not be done. If you can, fix it with another tool call. If you cannot, give a final answer that says clearly what is not finished and why; do not promise future actions."
+	msgFabricated   = "Your last reply was rejected: it contained a tool result that you wrote yourself. No tool ran, and nothing in that reply happened. Only the system writes <untrusted_tool_output> blocks. Call the tool now to do the work, or give a final answer based only on results you really received."
+	msgUnverified   = ". If the user asked you to fix something, continue now with tool calls and run the tests again directly, without a pipe. If you cannot, or if the user only asked for a report, give a final answer that states the real test result; do not claim success and do not promise future actions."
 )
 
 // DefaultSystemPrompt, ajanın sistem talimatıdır.
@@ -132,8 +137,11 @@ type Checkpointer interface {
 // Result, tamamlanan bir oturumun sonucudur.
 type Result struct {
 	Answer string
-	Steps  int
-	Usage  llm.Usage
+	// Warning doluysa son testler geçmedi ya da sonraki değişiklikler test
+	// edilmedi; cevap bununla birlikte gösterilir.
+	Warning string
+	Steps   int
+	Usage   llm.Usage
 }
 
 // Engine, tek bir oturumun ReAct döngüsünü yürütür. Eşzamanlı kullanım için değildir.
@@ -157,6 +165,7 @@ type Engine struct {
 	failures   map[string]int // başarısız (araç, argüman, hata) üçlüleri; başarılı bir değişiklik sıfırlar
 	stepFailed bool           // son araç adımında bir değişiklik (edit_file, onaylı komut) hata verdi
 	failNudged bool           // o hatadan sonraki metin cevabı bir kez sorgulandı
+	verify     verification   // test koşularının son durumu
 
 	denied     map[string]bool // reddedilen (araç, argüman) çiftleri
 	allowances []allowance     // oturum boyu izinler
@@ -259,6 +268,7 @@ func (e *Engine) Resume(ctx context.Context, history []llm.Message, extra string
 	if strings.TrimSpace(extra) != "" {
 		note += "\n\nAdditional instruction from the user:\n" + extra
 	}
+	e.restoreVerification(msgs)
 	msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: note})
 	return e.run(ctx, msgs, func(ctx context.Context) error {
 		if e.cfg.Store == nil {
@@ -350,6 +360,8 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 		case err != nil:
 			rec.Outcome, rec.Error = "error", e.redact(err.Error())
 			status = store.StatusFailed
+		case res.Warning != "":
+			rec.Outcome, rec.Detail = "unverified", res.Warning
 		}
 		e.audit(rec)
 		if e.cfg.Store != nil {
@@ -359,7 +371,8 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 		}
 	}()
 
-	empty := 0 // art arda boş yanıt sayısı
+	empty := 0      // art arda boş yanıt sayısı
+	fabricated := 0 // reddedilen uydurma cevap sayısı
 	for step := 1; step <= e.cfg.MaxSteps; step++ {
 		if err := ctx.Err(); err != nil {
 			return res, e.fail(ctx, step, err)
@@ -409,6 +422,18 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 			e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "empty_reply", Detail: fmt.Sprintf("retry %d/%d", empty, maxEmptyReplies)})
 			continue
 		}
+		if len(msg.ToolCalls) == 0 && hasFabricatedOutput(msg.Content) {
+			// Gerçek denemede qwen3:8b hiçbir dosyayı değiştirmeden sahte bir
+			// "go test" çıktısı yazıp bütün testler geçti dedi. Cevap geçmişe
+			// eklenmez; yoksa model kendi uydurmasına dayanarak sürdürür.
+			fabricated++
+			e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "fabricated_output", Detail: fmt.Sprintf("rejected %d/%d", fabricated, maxFabricated)})
+			if fabricated >= maxFabricated {
+				return res, e.fail(ctx, step, ErrFabricatedOutput)
+			}
+			e.messages = append(e.messages, llm.Message{Role: llm.RoleUser, Content: msgFabricated})
+			continue
+		}
 		e.messages = append(e.messages, msg)
 		e.saveMessages(ctx) // araç çağrıları onaydan önce kalıcı olsun (çökme/duraklama)
 		empty = 0
@@ -416,13 +441,22 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 			// Son araç çağrısı başarısızken gelen metin cevabı bir kez sorgulanır:
 			// gerçek denemede model "düzeltmeye çalışacağım" deyip bitirdi ve
 			// oturum yarım işle "tamamlandı" sayıldı.
+			problem, warning := e.verify.problem()
+			if problem != "" && !e.verify.asked && !e.verify.denied {
+				// Son testler düşerken ya da değişiklik test edilmeden verilen
+				// cevap bir kez sorgulanır; araya giren okumalar bunu silmez.
+				e.verify.asked, e.failNudged = true, true
+				e.messages = append(e.messages, llm.Message{Role: llm.RoleUser, Content: e.redact(problem) + msgUnverified})
+				e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "unverified_answer", Detail: e.redact(problem)})
+				continue
+			}
 			if e.stepFailed && !e.failNudged {
 				e.failNudged = true
 				e.messages = append(e.messages, llm.Message{Role: llm.RoleUser, Content: msgUnresolved})
 				e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "unresolved_failure", Detail: "final answer after a failed tool call; model asked to fix or report"})
 				continue
 			}
-			res.Answer = strings.TrimSpace(msg.Content)
+			res.Answer, res.Warning = strings.TrimSpace(msg.Content), e.redact(warning)
 			e.setState(ctx, types.StateCompleted, step)
 			return res, nil
 		}
@@ -532,6 +566,7 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 			}
 			cs.output = cs.note + out
 		}
+		e.verify.observe(cs.assess, cs.outcome)
 		if cs.mutating && cs.outcome != "ok" {
 			broken = true
 		}
@@ -762,6 +797,7 @@ func (e *Engine) applyResponse(cs *callState, r security.Response) security.Verd
 		default:
 			cs.original = cs.call.Function.Arguments
 			cs.call.Function.Arguments = args
+			cs.assess.Check = re.Check
 			cs.note = msgEdited + e.redact(re.EditValue) + "\n"
 		}
 		return security.VerdictEdit
