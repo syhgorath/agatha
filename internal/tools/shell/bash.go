@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -225,7 +226,7 @@ func (t *BashTool) shell() (*pty.Session, error) {
 		return nil, pty.ErrClosed
 	}
 	if t.session == nil {
-		s, err := pty.Start(pty.Options{Env: scrubEnv(os.Environ())})
+		s, err := pty.Start(pty.Options{Env: guardGit(scrubEnv(os.Environ()))})
 		if err != nil {
 			return nil, err
 		}
@@ -243,6 +244,25 @@ func (t *BashTool) Close() error {
 		return t.session.Close()
 	}
 	return nil
+}
+
+// guardGit, git'in ".git" adını taşımayan klasörleri kendiliğinden depo
+// saymasını kapatır (safe.bareRepository, git 2.38+). Alt ajan kendi
+// kopyasında onaysız dosya oluşturabilir; HEAD, config, objects ve refs
+// içeren sahte bir depoda onaysız çalışan "git status" bile config'teki
+// core.fsmonitor komutunu çalıştırırdı.
+func guardGit(env []string) []string {
+	n := 0
+	out := env[:0:0]
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "GIT_CONFIG_COUNT="); ok {
+			n, _ = strconv.Atoi(v) // kullanıcının kendi ayarları korunur
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, fmt.Sprintf("GIT_CONFIG_COUNT=%d", n+1),
+		fmt.Sprintf("GIT_CONFIG_KEY_%d=safe.bareRepository", n), fmt.Sprintf("GIT_CONFIG_VALUE_%d=explicit", n))
 }
 
 func scrubEnv(env []string) []string {

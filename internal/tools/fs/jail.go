@@ -27,13 +27,60 @@ var (
 // ardından sembolik linkler açılıp gerçek yol yeniden denetlenir. Hata
 // mesajları makinenin mutlak yollarını içermez, yalnızca istenen yolu içerir.
 func ResolveInRoot(workspaceRoot, p string) (string, error) {
+	realRoot, path, err := locate(workspaceRoot, p)
+	if err != nil {
+		return "", err
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		if hint := suggestPath(realRoot, path); hint != "" && errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("%w: %s; did you mean %q? Paths are relative to the workspace root", ErrNotFound, p, hint)
+		}
+		return "", pathError(p, err)
+	}
+	if !within(realRoot, real) {
+		return "", fmt.Errorf("%w: %s", ErrOutsideRoot, p)
+	}
+	return real, nil
+}
+
+// resolveNewInRoot, oluşturulacak bir dosyanın gerçek yolunu döner: var olan
+// en yakın üst klasör sembolik linkleri açılarak denetlenir. Hedefi olmayan
+// bir sembolik link "yok" sayılmaz; içinden yazmak root dışına çıkabilirdi.
+func resolveNewInRoot(workspaceRoot, p string) (string, error) {
+	realRoot, path, err := locate(workspaceRoot, p)
+	if err != nil {
+		return "", err
+	}
+	dir, rest := path, ""
+	for {
+		if _, err := os.Lstat(dir); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrNotExist) || dir == filepath.Dir(dir) {
+			return "", pathError(p, err)
+		}
+		dir, rest = filepath.Dir(dir), filepath.Join(filepath.Base(dir), rest)
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", pathError(p, err)
+	}
+	if !within(realRoot, real) {
+		return "", fmt.Errorf("%w: %s", ErrOutsideRoot, p)
+	}
+	return filepath.Join(real, rest), nil
+}
+
+// locate, istenen yolu root'a göre mutlaklaştırır ve metinsel olarak root
+// dışındaysa dosya sistemine bakmadan reddeder.
+func locate(workspaceRoot, p string) (realRoot, path string, err error) {
 	absRoot, err := filepath.Abs(workspaceRoot)
 	if err != nil {
-		return "", fmt.Errorf("resolve workspace root: %w", err)
+		return "", "", fmt.Errorf("resolve workspace root: %w", err)
 	}
-	realRoot, err := filepath.EvalSymlinks(absRoot)
+	realRoot, err = filepath.EvalSymlinks(absRoot)
 	if err != nil {
-		return "", fmt.Errorf("resolve workspace root: %w", err)
+		return "", "", fmt.Errorf("resolve workspace root: %w", err)
 	}
 
 	requested := p
@@ -42,20 +89,10 @@ func ResolveInRoot(workspaceRoot, p string) (string, error) {
 	}
 	p = filepath.Clean(p)
 	if !within(realRoot, p) && !within(absRoot, p) {
-		return "", fmt.Errorf("%w: %s", ErrOutsideRoot, requested)
+		return "", "", fmt.Errorf("%w: %s", ErrOutsideRoot, requested)
 	}
 
-	real, err := filepath.EvalSymlinks(p)
-	if err != nil {
-		if hint := suggestPath(realRoot, p); hint != "" && errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("%w: %s; did you mean %q? Paths are relative to the workspace root", ErrNotFound, requested, hint)
-		}
-		return "", pathError(requested, err)
-	}
-	if !within(realRoot, real) {
-		return "", fmt.Errorf("%w: %s", ErrOutsideRoot, requested)
-	}
-	return real, nil
+	return realRoot, p, nil
 }
 
 // suggestPath, var olmayan bir yolun baştaki klasörleri atılınca workspace

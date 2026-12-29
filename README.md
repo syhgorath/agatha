@@ -112,7 +112,7 @@ Oturum başına token bütçesi `--token-budget` ile verilir (varsayılan 100000
 
 `--reasoning-effort none|low|medium|high` (env `AGENTD_REASONING_EFFORT`) düşünme modellerinde akıl yürütme düzeyini isteğe yazar; verilmezse alan gönderilmez ve sunucunun varsayılanı geçerlidir. Ollama'da `none` düşünmeyi kapatır. `qwen3:8b` ile tek satırlık bir düzeltmede düşünme açıkken 6/6, kapalıyken 5/5 başarılı oldu ve kapalı kip yaklaşık 8 kat hızlıydı (ort. 0,8 sn'ye karşı 6,4 sn); ama UTF-8 tersine çevirme gibi düşünce isteyen bir düzeltmede açıkken 3/3, kapalıyken 0/3. Varsayılan (sunucunun kendi ayarı) önerilir.
 
-`read_file` satır başındaki tabları 4 boşluk olarak gösterir; `edit_file` boşlukla yazılan girintiyi dosyanın kendi biçimine (tab ya da boşluk) çevirir, onay kartında dosyaya yazılacak hali gösterir. Neden: model gördüğü tabı araç argümanına `\t` yerine çıplak tab olarak yazıyordu; bu geçersiz JSON'u Ollama hata vermeden atıyor ve yanıt boş geliyordu.
+`read_file` satır başındaki tabları 4 boşluk olarak gösterir; `edit_file` (var olan dosyayı değiştirir ya da yeni dosya oluşturur) boşlukla yazılan girintiyi dosyanın kendi biçimine (tab ya da boşluk) çevirir, onay kartında dosyaya yazılacak hali gösterir. Neden: model gördüğü tabı araç argümanına `\t` yerine çıplak tab olarak yazıyordu; bu geçersiz JSON'u Ollama hata vermeden atıyor ve yanıt boş geliyordu.
 
 Tüm bayraklar için `./bin/agentd -h`. Testler, gerçek model yerine `httptest` ile senaryo yazılmış sahte bir model kullanır:
 

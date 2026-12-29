@@ -297,3 +297,24 @@ func TestSettlingAChangeWaitsForOtherSubAgents(t *testing.T) {
 		}
 	}
 }
+
+// Yeni dosya oluşturan görevin sonucu workspace'e geçer ve geri alınabilir.
+func TestRunPlanCreatesAFile(t *testing.T) {
+	p := planOf(leafNode("t1", true))
+	s, _, err := runPlan(t, approveAll{}, nil, p, map[string][]llm.Message{"T1": writes(`{"path":"yeni/not.md","old_text":"","new_text":"merhaba\n"}`, "- yazdım")}, nil)
+	b, _ := os.ReadFile(filepath.Join(s.dir, "yeni", "not.md"))
+	if err != nil || planStatuses(p) != "t1=DONE" || string(b) != "merhaba\n" || !slices.Equal(p.Node("t1").Files, []string{"yeni/not.md"}) {
+		t.Fatalf("%s file=%q err=%v note=%q", planStatuses(p), b, err, p.Node("t1").Note)
+	}
+	ctx, cp := context.Background(), s.cfg.Checkpointer.(*gitpkg.Checkpointer)
+	list, err := cp.List(ctx, "")
+	if err != nil || len(list) == 0 {
+		t.Fatalf("no checkpoint before the new file: %v", err)
+	}
+	if _, err := cp.Rollback(ctx, list[len(list)-1].Ref); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(s.dir, "yeni", "not.md")); !os.IsNotExist(err) {
+		t.Fatal("rollback kept the new file")
+	}
+}
