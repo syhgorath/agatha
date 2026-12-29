@@ -223,3 +223,47 @@ func TestPlanSubAgentTokens(t *testing.T) {
 		t.Fatalf("code=%d\n%s", code, out)
 	}
 }
+
+// Model aynı dosyada dönüp durursa görev erken biter ve kullanıcıya sınırı
+// yükseltmesi değil, görevi ya da modeli değiştirmesi söylenir.
+func TestPlanStopsWhenTheModelIsStuck(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	ws, dir := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("eski\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", ws, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Messages []llm.Message }
+		json.NewDecoder(r.Body).Decode(&req)
+		msg := llm.Message{Role: llm.RoleAssistant}
+		if strings.Contains(req.Messages[0].Content, "planning agent") {
+			msg.Content = `{"goal":"h","tasks":[{"id":"t1","title":"a","description":"a.txt","role":"backend"}]}`
+			if len(req.Messages) == 2 {
+				msg.Content, msg.ToolCalls = "", []llm.ToolCall{{ID: "c", Type: "function", Function: llm.FunctionCall{Name: "list_dir", Arguments: `{"path":"."}`}}}
+			}
+		} else {
+			n++
+			msg.ToolCalls = []llm.ToolCall{{ID: "c", Type: "function", Function: llm.FunctionCall{Name: "edit_file",
+				Arguments: `{"path":"a.txt","old_text":"yok` + strings.Repeat("x", n) + `","new_text":"y"}`}}}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": msg}}})
+	}))
+	defer srv.Close()
+	do := func(args ...string) (int, string) {
+		e, out, errOut := env("", false)
+		code := run(context.Background(), append([]string{"plan", "--ollama-url", srv.URL, "--workspace", ws,
+			"--db", filepath.Join(dir, "a.db"), "--audit-log", "", "--log-dir", filepath.Join(dir, "logs")}, args...), e)
+		return code, out.String() + errOut.String()
+	}
+	do("new", "x")
+	do("approve")
+	code, out := do("run")
+	if code != 1 || n != 4 || !strings.Contains(out, "4 edits of a.txt failed") || !strings.Contains(out, "sınırı yükseltmek büyük olasılıkla işe yaramaz") {
+		t.Fatalf("code=%d n=%d\n%s", code, n, out)
+	}
+}

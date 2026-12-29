@@ -6,9 +6,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -52,6 +54,15 @@ var ErrRepeatedFailure = errors.New("model repeated the same failing tool call")
 // İkinci tekrarda modele not düşülür, üçüncüde oturum açık bir hatayla durur.
 const maxRepeatedFailures = 3
 
+// ErrNoProgress, model aynı dosyayı art arda değiştiremediğinde döner.
+var ErrNoProgress = errors.New("the model made no progress")
+
+// maxFailedEdits, bir dosyada araya başarılı bir düzenleme girmeden en fazla
+// kaç düzenlemenin başarısız olabileceğidir. Çağrılar birbirinden biraz farklı
+// olabildiği için maxRepeatedFailures bunu yakalamaz: gerçek denemede model
+// aynı dosyayı her seferinde bütün olarak yeniden göndererek bütçesini bitirdi.
+const maxFailedEdits = 4
+
 // maxEmptyReplies, oturum hata ile bitmeden önce art arda yeniden denenen boş
 // yanıt sayısıdır. Düşünme modelleri (ör. qwen3:8b) akıl yürütmede "edit_file
 // çağıracağım" deyip çağrıyı üretmeden durabilir; bu sessizce "tamamlandı"
@@ -68,6 +79,7 @@ const (
 	msgEdited       = "NOTE: the user edited this call before approving it. It was executed as: "
 	msgEmptyReply   = "Your last reply was empty: it had no text and no tool call. Continue the task: call a tool, or reply with your final answer as text."
 	msgFailedRepeat = "NOTE: you already made this exact call earlier and it failed with the same error. Repeating it will fail again: change the arguments or take a different approach."
+	msgFailedEdits  = "NOTE: this is failed edit number %d on this file since its last change. Read the file again, then change only the few lines that are wrong."
 	msgInterrupted  = "INTERRUPTED: the session stopped before this call's result was recorded, so it may or may not have run. Check the workspace state before repeating it."
 	msgResumed      = "The session was interrupted and has now been resumed. Continue the original task from where it stopped: do the remaining work with tool calls instead of only describing it. If an earlier call was interrupted, check the current state of the workspace first."
 	msgUnresolved   = "Your last tool call failed, so the task may not be done. If you can, fix it with another tool call. If you cannot, give a final answer that says clearly what is not finished and why; do not promise future actions."
@@ -179,11 +191,13 @@ type Engine struct {
 	spent   int  // bütçeye sayılan token (güvenli taraf: sağlayıcı ile tahminin büyüğü)
 	drifted bool // token_usage_drift bu oturumda bildirildi mi
 
-	failures   map[string]int // başarısız (araç, argüman, hata) üçlüleri; başarılı bir değişiklik sıfırlar
-	stepFailed bool           // son araç adımında bir değişiklik (edit_file, onaylı komut) hata verdi
-	failNudged bool           // o hatadan sonraki metin cevabı bir kez sorgulandı
-	verify     verification   // test koşularının son durumu
-	rejected   int            // cfg.checkAnswer'ın geri çevirdiği cevap sayısı
+	failures map[string]int // başarısız (araç, argüman, hata) üçlüleri; başarılı bir değişiklik sıfırlar
+	// failedEdits, dosya başına son başarılı düzenlemeden beri başarısız düzenlemelerdir.
+	failedEdits map[string]int
+	stepFailed  bool         // son araç adımında bir değişiklik (edit_file, onaylı komut) hata verdi
+	failNudged  bool         // o hatadan sonraki metin cevabı bir kez sorgulandı
+	verify      verification // test koşularının son durumu
+	rejected    int          // cfg.checkAnswer'ın geri çevirdiği cevap sayısı
 
 	unapplied      map[string]bool // alt ajanların workspace'e uygulanmamış tamamlanmış sonuçları
 	unappliedAsked bool            // bu durum modele bir kez soruldu
@@ -236,7 +250,7 @@ func New(provider llm.Provider, tools Executor, bus *events.Bus, cfg Config) *En
 	}
 	e := &Engine{
 		provider: provider, tools: tools, bus: bus, cfg: cfg, state: types.StateIdle,
-		denied: map[string]bool{}, failures: map[string]int{}, unapplied: map[string]bool{},
+		denied: map[string]bool{}, failures: map[string]int{}, failedEdits: map[string]int{}, unapplied: map[string]bool{},
 		approvalTurn: llm.NewSemaphore(1),
 	}
 	if cfg.ContextTokens > 0 {
@@ -649,7 +663,7 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 	changed := false // bu adımda başarıyla çalışmış bir değişiklik var
 	e.stepFailed = false
 	e.verify.wasUntested = e.verify.untested
-	stuck := false
+	var stuck error
 	var paused error // bir alt ajan onay beklerken süre doldu
 	for i, cs := range states {
 		if paused == nil {
@@ -697,6 +711,9 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 		switch {
 		case cs.outcome == "ok" && cs.mutating:
 			clear(e.failures) // çalışma alanı değişti; önceki hatalar artık tekrar sayılmaz
+			if cs.call.Function.Name == editToolName {
+				delete(e.failedEdits, editPath(cs.call.Function.Arguments))
+			}
 		case cs.outcome == "error":
 			// Okuma araçlarının hataları (ör. workspace dışı yol) bilgi niteliğindedir;
 			// yarım iş riski yalnızca başarısız bir değişiklikte vardır.
@@ -706,9 +723,18 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 			k := callKey(cs.call) + "\x00" + lastErrorLine(cs.output)
 			e.failures[k]++
 			if n := e.failures[k]; n >= maxRepeatedFailures {
-				stuck = true
+				stuck = fmt.Errorf("%w (%d times)", ErrRepeatedFailure, maxRepeatedFailures)
 			} else if n >= 2 {
 				cs.output += "\n" + msgFailedRepeat
+			}
+			if cs.call.Function.Name == editToolName {
+				file := editPath(cs.call.Function.Arguments)
+				e.failedEdits[file]++
+				if n := e.failedEdits[file]; n >= maxFailedEdits && stuck == nil {
+					stuck = fmt.Errorf("%w: %d edits of %s failed in a row", ErrNoProgress, n, e.redact(file))
+				} else if n >= 2 && !strings.HasSuffix(cs.output, msgFailedRepeat) && !strings.Contains(cs.output, "PERMISSION_DENIED") {
+					cs.output += "\n" + fmt.Sprintf(msgFailedEdits, n)
+				}
 			}
 		}
 
@@ -762,8 +788,8 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 	if paused != nil {
 		return paused
 	}
-	if stuck {
-		return fmt.Errorf("%w (%d times)", ErrRepeatedFailure, maxRepeatedFailures)
+	if stuck != nil {
+		return stuck
 	}
 	return nil
 }
@@ -963,7 +989,13 @@ func (e *Engine) checkBudget(promptTokens int) error {
 	if e.cfg.TokenBudget <= 0 || e.spent+promptTokens <= e.cfg.TokenBudget {
 		return nil
 	}
-	return fmt.Errorf("%w: %d tokens used, next call needs about %d, budget is %d", ErrTokenBudget, e.spent, promptTokens, e.cfg.TokenBudget)
+	err := fmt.Errorf("%w: %d tokens used, next call needs about %d, budget is %d", ErrTokenBudget, e.spent, promptTokens, e.cfg.TokenBudget)
+	for file, n := range e.failedEdits {
+		if n >= 2 { // daha büyük bütçe aynı döngüyü uzatır
+			return fmt.Errorf("%w; %w: the last %d edits of %s failed", err, ErrNoProgress, n, e.redact(file))
+		}
+	}
+	return err
 }
 
 // charge, bir model çağrısının tokenlarını bütçeye sayar. Güvenli taraf kuralı
@@ -1194,4 +1226,13 @@ func newID() string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// editPath, bir edit_file çağrısının dosyasıdır (okunamazsa "").
+func editPath(argsJSON string) string {
+	var a struct {
+		Path string `json:"path"`
+	}
+	_ = json.Unmarshal([]byte(argsJSON), &a)
+	return path.Clean(a.Path)
 }

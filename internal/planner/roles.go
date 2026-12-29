@@ -214,6 +214,18 @@ func (p *Plan) testLast() {
 	}
 }
 
+// NeedsCombinedTest, birden çok görevin kod değiştirdiğini ama birleşik halin
+// test edilmediğini söyler. Yazarın belgeleri sayılmaz.
+func (p *Plan) NeedsCombinedTest() bool {
+	wrote := 0
+	for _, n := range p.Leaves() {
+		if n.Status == Done && len(n.Files) > 0 && n.Role != Writer {
+			wrote++
+		}
+	}
+	return wrote > 1 && !p.TestedTogether()
+}
+
 // TestedTogether, kod değiştiren bütün görevlerin birleşik halinin bir devops
 // görevinde testten geçtiğini söyler.
 func (p *Plan) TestedTogether() bool {

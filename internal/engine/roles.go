@@ -43,9 +43,9 @@ var roles = map[planner.Role]roleSpec{
 	"":                 {shell: true, edit: anyFile},
 	planner.Researcher: {},
 	planner.Backend: {shell: true, edit: anyFile,
-		prompt: "Your role is backend developer: you write server, library and command-line code and its tests. If the task builds on a contract, follow it exactly. " + testRule},
+		prompt: "Your role is backend developer: you write server, library and command-line code and its tests. If the task builds on a contract, follow it exactly. " + addTests + testRule},
 	planner.Frontend: {shell: true, edit: anyFile,
-		prompt: "Your role is frontend developer: you write user interface code and its tests. If the task builds on a contract, follow it exactly. " + testRule},
+		prompt: "Your role is frontend developer: you write user interface code and its tests. If the task builds on a contract, follow it exactly. " + addTests + testRule},
 	planner.Architect: {edit: contractFile, where: "documentation (.md), interface definitions (.proto, .graphql) and schemas under docs/ (.json, .yaml)",
 		prompt: "Your role is architect: you write the contract that other agents will follow, not the code. Write names, types, fields, paths and error cases exactly, in as few words as possible. You have no shell."},
 	planner.Writer: {edit: func(f string) bool { return security.OnlyDocs(f) }, where: "documentation (.md)",
@@ -57,6 +57,10 @@ var roles = map[planner.Role]roleSpec{
 		prompt: "Your role is build and test runner: you run the project's build and tests with bash_exec, directly and without a pipe, and report the real result. " +
 			"You cannot edit files, and every file that a command creates is thrown away. Do not try to fix a failure; report the failing test, the file and line, and the cause. Reject if the build or a test fails. " + testRule + " " + verdictRule},
 }
+
+// addTests: gerçek denemede "eksik testleri yaz" görevi var olan testleri silip
+// dosyayı baştan yazdı.
+const addTests = "When a test file exists, add to it with a small edit and keep the tests that are already there. "
 
 // testRule: küçük modeller testi tek dosyayla ya da paket adıyla çalıştırmaya
 // çalışıp bütçelerini bitiriyordu.
@@ -79,9 +83,9 @@ type scopedTools struct {
 	Executor
 	role   planner.Role
 	locked []string // mimarın kilitlediği sözleşme dosyaları
-	// unread, dosyayı yazmak için projeden henüz hiçbir şey okunmadığını
-	// söyler (nil: okuma şartı yok).
-	unread func(target string) bool
+	// unread, projeden henüz hiçbir şey okunmadıysa dosyayı yazmadan önce
+	// okunabilecekleri döner (nil: okuma şartı yok).
+	unread func(target string) []string
 }
 
 func (s scopedTools) hidden(tool string) bool {
@@ -124,19 +128,39 @@ func (s scopedTools) denied(name, argsJSON string) error {
 	if why := outOfScope(s.role, s.locked, []string{target}); why != "" {
 		return errors.New("PERMISSION_DENIED: " + why)
 	}
-	if s.unread != nil && s.unread(target) {
-		return fmt.Errorf("PERMISSION_DENIED: you have not read any file that %s is about. Find the files with list_dir, read them with read_file, then write what they really contain", target)
+	if s.unread != nil {
+		if files := s.unread(target); len(files) > 0 {
+			return fmt.Errorf("PERMISSION_DENIED: you have not read any file that %s is about. Your next call must be read_file on one of these: %s. After that, write what the files really contain",
+				target, strings.Join(files, ", "))
+		}
 	}
 	return nil
 }
 
 // unreadProject, yazarın okuma şartıdır: yazacağı belgeden başka bir dosya
 // okumalıdır. Projede başka dosya yoksa şart da yoktur. Gerçek denemede yazar
-// paketleri hiç açmadan anlattı.
-func unreadProject(files []string, rec *recordingTools) func(string) bool {
-	return func(target string) bool {
+// paketleri hiç açmadan anlattı; dosya adı verilmeyen ret ise işe yaramadı,
+// aynı çağrıyı yineledi. Önce kaynak dosyalar önerilir.
+func unreadProject(files []string, rec *recordingTools) func(string) []string {
+	return func(target string) []string {
 		other := func(f string) bool { return !strings.HasPrefix(f, "(") && !strings.EqualFold(f, target) }
-		return slices.ContainsFunc(files, other) && !slices.ContainsFunc(rec.files, other)
+		if slices.ContainsFunc(rec.files, other) {
+			return nil
+		}
+		var source, rest []string
+		for _, f := range files {
+			switch {
+			case !other(f):
+			case codeExt.MatchString(f) && !security.OnlyDocs(f):
+				source = append(source, f)
+			default:
+				rest = append(rest, f)
+			}
+		}
+		if len(source) == 0 {
+			source = rest
+		}
+		return source[:min(len(source), 5)]
 	}
 }
 

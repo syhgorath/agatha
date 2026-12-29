@@ -70,13 +70,17 @@ func (t *EditFileTool) Assess(argsJSON string) security.Assessment {
 	if p.create {
 		kind = "edit_file yeni dosya "
 	}
+	detail := preview(p.removed, p.added)
+	if errs := syntaxErrors(p.path, p.updated); len(errs) > 0 {
+		detail += "\n⚠ Bu haliyle derlenmez: " + errs[0]
+	}
 	return security.Assessment{
 		Decision:      security.PolicyRequiresApproval,
 		Transactional: true,
 		Docs:          security.OnlyDocs(p.path),
 		Risk:          security.RiskMedium,
 		Summary:       fmt.Sprintf("%s%s (+%d, -%d)", kind, filepath.ToSlash(rel), lineCount(p.added), lineCount(p.removed)),
-		Detail:        preview(p.removed, p.added),
+		Detail:        detail,
 	}
 }
 
@@ -89,7 +93,7 @@ func (t *EditFileTool) Execute(_ context.Context, argsJSON string) (string, erro
 		if err := createFile(p.path, p.updated); err != nil {
 			return "", pathError(p.args.Path, err)
 		}
-		return fmt.Sprintf("%s oluşturuldu (+%d satır).\n", p.args.Path, lineCount(p.added)), nil
+		return fmt.Sprintf("%s oluşturuldu (+%d satır).\n", p.args.Path, lineCount(p.added)) + syntaxNote(p.args.Path, p.updated), nil
 	}
 	info, err := os.Stat(p.path)
 	if err != nil {
@@ -98,7 +102,7 @@ func (t *EditFileTool) Execute(_ context.Context, argsJSON string) (string, erro
 	if err := writeAtomic(p.path, []byte(p.updated), info.Mode().Perm()); err != nil {
 		return "", pathError(p.args.Path, err)
 	}
-	return fmt.Sprintf("%s güncellendi (+%d, -%d satır).\n", p.args.Path, lineCount(p.added), lineCount(p.removed)), nil
+	return fmt.Sprintf("%s güncellendi (+%d, -%d satır).\n", p.args.Path, lineCount(p.added), lineCount(p.removed)) + syntaxNote(p.args.Path, p.updated), nil
 }
 
 // editPlan, doğrulanmış bir düzenlemedir: removed dosyadan çıkan, added
@@ -130,7 +134,7 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 	case args.OldText == "" && strings.HasSuffix(args.Path, "/"):
 		return p, fmt.Errorf("INVALID_ARGS: %s is a directory path; give the path of the file, missing directories are created with it", args.Path)
 	case args.OldText == args.NewText:
-		return p, fmt.Errorf("INVALID_ARGS: old_text and new_text are identical")
+		return p, fmt.Errorf("INVALID_ARGS: old_text and new_text are identical, so nothing would change. Find the line that is wrong and send only that line as old_text and its corrected form as new_text")
 	}
 
 	path, err := ResolveInRoot(t.Root, args.Path)

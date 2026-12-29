@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/syhgorath/agatha/internal/events/types"
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/security"
+	"github.com/syhgorath/agatha/internal/tools"
 )
 
 // scriptedProvider, sırayla önceden yazılmış yanıtlar döner ve aldığı istekleri kaydeder.
@@ -308,6 +311,45 @@ func TestRepeatedFailureResetAfterSuccessfulChange(t *testing.T) {
 	e := New(p, &fakeTools{outputs: map[string]string{"edit_file": "done"}}, nil, Config{Approver: ap})
 	if res, err := e.Run(context.Background(), "x"); err != nil || res.Answer != "bitmedi: disk dolu" {
 		t.Fatalf("res=%+v err=%v", res, err)
+	}
+}
+
+// Gerçek denemede model aynı dosyayı her seferinde biraz farklı argümanlarla
+// yeniden gönderdi; birebir tekrar sayılmadığı için bütçesi bitene dek döndü.
+func TestFailedEditsOfOneFileStop(t *testing.T) {
+	edit := func(path, text string) llm.Message {
+		return toolCall("c", "edit_file", `{"path":"`+path+`","old_text":"yok`+text+`","new_text":"x"}`)
+	}
+	run := func(calls ...llm.Message) (*scriptedProvider, error) {
+		p := &scriptedProvider{replies: append(calls, final("bitmedi"), final("bitmedi"))}
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "a.txt"), []byte("bir\n"), 0o644)
+		_, err := New(p, tools.NewWorkspaceRegistry(dir), nil, Config{Approver: approveAll{}}).Run(context.Background(), "x")
+		return p, err
+	}
+	p, err := run(edit("a.txt", "1"), edit("./a.txt", "2"), edit("a.txt", "3"), edit("a.txt", "4"))
+	if !errors.Is(err, ErrNoProgress) || len(p.calls) != 4 || !strings.Contains(err.Error(), "4 edits of a.txt") {
+		t.Fatalf("err=%v calls=%d", err, len(p.calls))
+	}
+	if first, second := lastTool(p.calls[1]), lastTool(p.calls[2]); strings.Contains(first, "failed edit number") || !strings.Contains(second, "failed edit number 2") {
+		t.Fatalf("notes: %q / %q", first, second)
+	}
+	// Araya giren başarılı bir düzenleme ilerlemedir; başka dosya da ayrı sayılır.
+	good := toolCall("g", "edit_file", `{"path":"a.txt","old_text":"bir","new_text":"iki"}`)
+	if _, err := run(edit("a.txt", "1"), edit("a.txt", "2"), edit("a.txt", "3"), good, edit("a.txt", "4"), edit("b.txt", "5")); err != nil {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+// Bütçe bir düzenleme döngüsünde biterse neden bütçe değil döngüdür.
+func TestBudgetErrorNamesTheLoop(t *testing.T) {
+	e := New(nil, nil, nil, Config{TokenBudget: 10})
+	if err := e.checkBudget(100); !errors.Is(err, ErrTokenBudget) || errors.Is(err, ErrNoProgress) {
+		t.Fatalf("err=%v", err)
+	}
+	e.failedEdits["a.go"] = 2
+	if err := e.checkBudget(100); !errors.Is(err, ErrTokenBudget) || !errors.Is(err, ErrNoProgress) {
+		t.Fatalf("err=%v", err)
 	}
 }
 
