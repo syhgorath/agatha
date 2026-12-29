@@ -101,6 +101,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	maxSteps := fl.Int("max-steps", engine.DefaultMaxSteps, "en fazla model çağrısı")
 	timeout := fl.Duration("timeout", 120*time.Second, "tek bir model çağrısının zaman aşımı")
 	reasoning := fl.String("reasoning-effort", envOr("AGENTD_REASONING_EFFORT", ""), "düşünme modellerinde akıl yürütme: none|low|medium|high; boş: sunucu varsayılanı (env AGENTD_REASONING_EFFORT). Ollama'da none düşünmeyi kapatır")
+	noSubAgents := fl.Bool("no-subagents", false, "alt ajan başlatan spawn_subagent aracını kapat")
 	tokenBudget := fl.Int("token-budget", envInt("AGENTD_TOKEN_BUDGET", agent.DefaultTokenBudget), "oturum başına en fazla token (prompt+completion, sağlayıcı ile tahminin büyüğü sayılır); 0: sınırsız (env AGENTD_TOKEN_BUDGET)")
 	contextTokens := fl.Int("context-tokens", envInt("AGENTD_CONTEXT_TOKENS", defaultContextTokens), "modelin bağlam penceresi (token); %75'inde eski adımlar özetlenir, 0: kapalı (env AGENTD_CONTEXT_TOKENS)")
 	logDir := fl.String("log-dir", dataPath("logs"), "kırpılan araç çıktılarının tam halinin yazıldığı dizin (boş: yazılmaz)")
@@ -231,7 +232,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 		SessionID: sessionID, Workspace: *workspace,
 		BaseURL: *baseURL, APIKey: apiKey, Model: *model, Timeout: *timeout, MaxSteps: *maxSteps, ReadOnly: *readOnly,
 		ContextTokens: *contextTokens, LogDir: *logDir, ReasoningEffort: *reasoning, TokenBudget: *tokenBudget, Retry: &retryPolicy,
-		MCP: mcpCfg, Version: Version,
+		MCP: mcpCfg, Version: Version, NoSubAgents: *noSubAgents,
 		Store: st, Audit: auditLog, Approver: approver, Bus: bus, Logger: logger,
 	})
 	if err != nil {
@@ -340,7 +341,11 @@ func subscribeLogs(bus *events.Bus, logger *slog.Logger) {
 	})
 	bus.Subscribe(types.KindToolCallRequested, func(_ context.Context, ev types.Envelope) error {
 		p := ev.Payload.(types.ToolCallRequested)
-		logger.Info("araç", "tool", p.Tool, "args", p.Arguments, "step", p.Step)
+		attrs := []any{"tool", p.Tool, "args", p.Arguments, "step", p.Step}
+		if ev.TraceID != ev.SessionID {
+			attrs = append(attrs, "alt_ajan", ev.SessionID)
+		}
+		logger.Info("araç", attrs...)
 		return nil
 	})
 }

@@ -38,6 +38,7 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	auditPath := fl.String("audit-log", dataPath("audit.jsonl"), "JSONL audit log dosyası (boş: kapalı)")
 	dbPath := fl.String("db", envOr("AGENTD_DB_PATH", dataPath("agatha.db")), "SQLite veritabanı (boş: kapalı)")
 	reasoning := fl.String("reasoning-effort", envOr("AGENTD_REASONING_EFFORT", ""), "düşünme modellerinde akıl yürütme: none|low|medium|high; boş: sunucu varsayılanı (env AGENTD_REASONING_EFFORT). Ollama'da none düşünmeyi kapatır")
+	noSubAgents := fl.Bool("no-subagents", false, "alt ajan başlatan spawn_subagent aracını kapat")
 	tokenBudget := fl.Int("token-budget", envInt("AGENTD_TOKEN_BUDGET", agent.DefaultTokenBudget), "oturum başına en fazla token (prompt+completion, sağlayıcı ile tahminin büyüğü sayılır); 0: sınırsız (env AGENTD_TOKEN_BUDGET)")
 	contextTokens := fl.Int("context-tokens", envInt("AGENTD_CONTEXT_TOKENS", defaultContextTokens), "modelin bağlam penceresi (token); %75'inde eski adımlar özetlenir, 0: kapalı (env AGENTD_CONTEXT_TOKENS)")
 	logDir := fl.String("log-dir", dataPath("logs"), "kırpılan araç çıktılarının tam halinin yazıldığı dizin (boş: yazılmaz)")
@@ -113,7 +114,7 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 			SessionID: id, Workspace: req.Workspace, BaseURL: *baseURL, APIKey: apiKey, Model: m,
 			Timeout: *timeout, MaxSteps: req.MaxSteps, ReadOnly: req.ReadOnly,
 			ContextTokens: *contextTokens, LogDir: *logDir, ReasoningEffort: *reasoning, TokenBudget: *tokenBudget, Retry: &retryPolicy, Breaker: breaker,
-			MCP: mcpCfg, Version: Version,
+			MCP: mcpCfg, Version: Version, NoSubAgents: *noSubAgents,
 			Store: st, Audit: auditLog, Approver: ap, Bus: bus, Logger: logger.With("session", id),
 		})
 		if err != nil {
@@ -279,7 +280,11 @@ func printEvent(env runEnv, m daemon.Message) {
 		return
 	}
 	if p, ok := m.Event.Payload.(map[string]any); ok {
-		fmt.Fprintf(env.stderr, "araç: %v %v\n", p["tool"], p["arguments"])
+		who := "araç"
+		if m.Event.TraceID != m.Event.SessionID {
+			who = "alt ajan aracı"
+		}
+		fmt.Fprintf(env.stderr, "%s: %v %v\n", who, p["tool"], p["arguments"])
 	}
 }
 

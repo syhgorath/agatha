@@ -186,3 +186,28 @@ func TestListAndRecover(t *testing.T) {
 		t.Fatalf("list = %v err = %v", list, err)
 	}
 }
+
+// Çöken bir alt ajan sürdürülebilir sayılmaz ve oturum listesinde görünmez.
+func TestRecoverFailsInterruptedSubAgent(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, se := range []Session{{ID: "ana", OwnerPID: 1}, {ID: "alt", ParentID: "ana", OwnerPID: 1}} {
+		if err := s.CreateSession(ctx, se); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if list, _ := s.ListSessions(ctx, 0); len(list) != 1 || list[0].ID != "ana" {
+		t.Fatalf("list = %+v", list)
+	}
+	rep, err := s.Recover(ctx, func(int, string) bool { return false })
+	if err != nil || len(rep.Resumable) != 0 {
+		t.Fatalf("report = %+v err = %v", rep, err)
+	}
+	if st, _ := s.SessionStatus(ctx, "alt"); st != StatusFailed {
+		t.Fatalf("sub-agent status = %s", st)
+	}
+}
