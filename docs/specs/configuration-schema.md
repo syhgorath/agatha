@@ -70,7 +70,7 @@ concurrency:
   pty_limit: 8                          # ptySem
   disk_io_limit: 4                      # diskSem
   llm_provider_limits:                  # llmSem
-    ollama: 2
+    ollama: 1                           # OLLAMA_NUM_PARALLEL ile birlikte artırılır
     openai: 10
     anthropic: 10
   step_watchdog_sec: 300                # Adım başına hard timeout (5 dk)

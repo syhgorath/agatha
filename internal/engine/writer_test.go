@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -178,7 +179,7 @@ func TestWriterCommandsShowTheUnseenCode(t *testing.T) {
 		t.Fatalf("asked %d times, want 4", len(ap.asked))
 	}
 	for i, reqs := range ap.asked[:2] {
-		if r := reqs[0]; !strings.HasPrefix(r.Summary, "alt ajan · bash_exec: touch") || !strings.Contains(r.Detail, "+yeni") || !r.OnceOnly {
+		if r := reqs[0]; !regexp.MustCompile(`^alt ajan [0-9a-f]{4} · bash_exec: touch`).MatchString(r.Summary) || !strings.HasPrefix(r.Detail, "Görev: a.txt'yi değiştir\n") || !strings.Contains(r.Detail, "+yeni") || !r.OnceOnly {
 			t.Errorf("card %d = %+v", i, r)
 		}
 	}
@@ -222,12 +223,12 @@ func TestUnappliedChangesAreNotForgotten(t *testing.T) {
 
 func TestWriterClaimWithoutChange(t *testing.T) {
 	s := newWriteSession(t, nil, Config{},
-		toolCall("s", SpawnToolName, writeTask), final("- düzelttim"), final("- düzelttim"), final("bitti"))
+		toolCall("s", SpawnToolName, writeTask), toolCall("r", "read_file", `{"path":"a.txt"}`), final("- düzelttim"), final("- düzelttim"), final("bitti"))
 	res := s.run(t)
-	if m := s.p.calls[2]; !strings.Contains(m[len(m)-1].Content, "no file is changed") {
+	if m := s.p.calls[3]; !strings.Contains(m[len(m)-1].Content, "no file is changed") {
 		t.Fatalf("claim not questioned: %+v", m)
 	}
-	if r := parseReport(t, lastTool(s.p.calls[3])); len(r.ModifiedFiles) != 0 || r.ChangeID != "" || r.Unverified != "" || r.Next != "No file was changed." || res.Warning != "" {
+	if r := parseReport(t, lastTool(s.p.calls[4])); r.Status != "success" || len(r.ModifiedFiles) != 0 || r.ChangeID != "" || r.Unverified != "" || r.Next != "No file was changed." || res.Warning != "" {
 		t.Fatalf("report=%+v warning=%q", r, res.Warning)
 	}
 }
@@ -318,5 +319,15 @@ func TestClipDiff(t *testing.T) {
 	}
 	if got := clipDiff(d+"+y\n", "CMD"); !strings.Contains(got, "1 satır daha GÖSTERİLMEDİ; tamamı: CMD") {
 		t.Errorf("got %q", got[len(got)-80:])
+	}
+}
+
+// Hiç dosya okumayan ve değiştirmeyen alt ajanın raporu tahmindir.
+func TestWriterReportWithoutAnyWorkIsDiscarded(t *testing.T) {
+	s := newWriteSession(t, nil, Config{},
+		toolCall("s", SpawnToolName, writeTask), final("- ortam bozuk"), final("- ortam bozuk"), final("bitti"))
+	s.run(t)
+	if r := parseReport(t, lastTool(s.p.calls[3])); r.Status != "failed" || len(r.Summary) != 0 || !strings.Contains(r.Error, "neither read nor changed") {
+		t.Fatalf("report = %+v", r)
 	}
 }

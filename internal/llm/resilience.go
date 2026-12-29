@@ -113,6 +113,9 @@ type Resilient struct {
 	Inner   Provider
 	Retry   RetryPolicy
 	Breaker *Breaker // nil: devre kesici yok
+	// Limit, yalnızca istek sürerken tutulur; sıra beklemek isteğin zaman
+	// aşımından sayılmaz, yeniden deneme beklemesi sırayı tutmaz.
+	Limit Semaphore
 	// OnRetry, beklemeden önce çağrılır (kullanıcıya uyarı, audit).
 	OnRetry func(attempt int, wait time.Duration, err error)
 	// sleep testlerde değiştirilir.
@@ -142,12 +145,10 @@ func (r *Resilient) Complete(ctx context.Context, messages []Message, tools []To
 		sleep = sleepCtx
 	}
 	for attempt := 1; ; attempt++ {
-		if r.Breaker != nil {
-			if err := r.Breaker.Allow(); err != nil {
-				return nil, err
-			}
+		c, err := r.attempt(ctx, messages, tools)
+		if errors.Is(err, ErrCircuitOpen) || errors.Is(err, errNotSent) {
+			return nil, err
 		}
-		c, err := r.Inner.Complete(ctx, messages, tools)
 		if err == nil {
 			if r.Breaker != nil {
 				r.Breaker.Success()
@@ -191,6 +192,23 @@ func (r *Resilient) Complete(ctx context.Context, messages []Message, tools []To
 			return nil, err
 		}
 	}
+}
+
+// errNotSent, istek sıra beklerken iptal edildiğinde döner.
+var errNotSent = errors.New("cancelled while waiting for the model server")
+
+// attempt, sırasını bekleyip tek bir istek yapar.
+func (r *Resilient) attempt(ctx context.Context, messages []Message, tools []ToolDef) (*Completion, error) {
+	if err := r.Limit.Acquire(ctx); err != nil {
+		return nil, fmt.Errorf("%w: %w", errNotSent, err)
+	}
+	defer r.Limit.Release()
+	if r.Breaker != nil {
+		if err := r.Breaker.Allow(); err != nil {
+			return nil, err
+		}
+	}
+	return r.Inner.Complete(ctx, messages, tools)
 }
 
 // ServerContextWindow, sarılan sağlayıcı destekliyorsa ona iletir.

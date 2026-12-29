@@ -38,6 +38,7 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	auditPath := fl.String("audit-log", dataPath("audit.jsonl"), "JSONL audit log dosyası (boş: kapalı)")
 	dbPath := fl.String("db", envOr("AGENTD_DB_PATH", dataPath("agatha.db")), "SQLite veritabanı (boş: kapalı)")
 	reasoning := fl.String("reasoning-effort", envOr("AGENTD_REASONING_EFFORT", ""), "düşünme modellerinde akıl yürütme: none|low|medium|high; boş: sunucu varsayılanı (env AGENTD_REASONING_EFFORT). Ollama'da none düşünmeyi kapatır")
+	llmConcurrency := fl.Int("llm-concurrency", envInt("AGENTD_LLM_CONCURRENCY", 0), "model sunucusuna aynı anda giden en fazla istek; 0: yerel sunucuda 1, uzakta 10 (Ollama'da artırmak için OLLAMA_NUM_PARALLEL de gerekir; env AGENTD_LLM_CONCURRENCY)")
 	noSubAgents := fl.Bool("no-subagents", false, "alt ajan başlatan spawn_subagent aracını kapat")
 	tokenBudget := fl.Int("token-budget", envInt("AGENTD_TOKEN_BUDGET", agent.DefaultTokenBudget), "oturum başına en fazla token (prompt+completion, sağlayıcı ile tahminin büyüğü sayılır); 0: sınırsız (env AGENTD_TOKEN_BUDGET)")
 	contextTokens := fl.Int("context-tokens", envInt("AGENTD_CONTEXT_TOKENS", defaultContextTokens), "modelin bağlam penceresi (token); %75'inde eski adımlar özetlenir, 0: kapalı (env AGENTD_CONTEXT_TOKENS)")
@@ -90,6 +91,7 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	// Tüm oturumlar aynı sağlayıcıyı kullandığı için devre kesici paylaşılır:
 	// sunucu çökükse yeni oturumlar beklemeden hata alır.
 	breaker := agent.NewBreaker()
+	limit := llmLimit(*llmConcurrency, *baseURL)
 	build := func(ctx context.Context, req daemon.Message, id string, ap security.Approver, bus *events.Bus) (daemon.Runner, string, func(), error) {
 		m := *model
 		if req.Model != "" {
@@ -114,7 +116,7 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 			SessionID: id, Workspace: req.Workspace, BaseURL: *baseURL, APIKey: apiKey, Model: m,
 			Timeout: *timeout, MaxSteps: req.MaxSteps, ReadOnly: req.ReadOnly,
 			ContextTokens: *contextTokens, LogDir: *logDir, ReasoningEffort: *reasoning, TokenBudget: *tokenBudget, Retry: &retryPolicy, Breaker: breaker,
-			MCP: mcpCfg, Version: Version, NoSubAgents: *noSubAgents,
+			MCP: mcpCfg, Version: Version, NoSubAgents: *noSubAgents, LLMLimit: limit,
 			Store: st, Audit: auditLog, Approver: ap, Bus: bus, Logger: logger.With("session", id),
 		})
 		if err != nil {
@@ -208,18 +210,24 @@ func runAttach(ctx context.Context, args []string, env runEnv) int {
 // follow, oturumun mesajlarını gösterir ve onay isteklerini terminalde sorar.
 // Ctrl-C yalnızca izlemeyi bırakır; oturum daemon'da sürer.
 func follow(ctx context.Context, c *daemon.Client, id string, env runEnv) int {
-	msgs := make(chan daemon.Message)
-	errs := make(chan error, 1)
+	// Onay kartı beklerken de okumaya devam edilir; yoksa paralel alt ajanların
+	// olayları birikir ve daemon yavaş istemciyi düşürürdü.
+	type received struct {
+		m   daemon.Message
+		err error
+	}
+	in := make(chan received)
 	go func() {
+		defer close(in)
 		for {
 			m, err := c.Recv()
+			in <- received{m, err}
 			if err != nil {
-				errs <- err
 				return
 			}
-			msgs <- m
 		}
 	}()
+	msgs := unbounded(in)
 
 	var approver *cliApprover
 	hinted := false
@@ -228,10 +236,12 @@ func follow(ctx context.Context, c *daemon.Client, id string, env runEnv) int {
 		case <-ctx.Done():
 			fmt.Fprintf(env.stderr, "\nizleme bırakıldı; oturum arka planda sürüyor: agentd attach %s\n", id)
 			return 130
-		case err := <-errs:
-			fmt.Fprintln(env.stderr, err)
-			return 1
-		case m := <-msgs:
+		case r := <-msgs:
+			if r.err != nil {
+				fmt.Fprintln(env.stderr, r.err)
+				return 1
+			}
+			m := r.m
 			switch m.Type {
 			case daemon.TypeEvent:
 				printEvent(env, m)

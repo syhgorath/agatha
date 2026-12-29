@@ -218,3 +218,17 @@ func TestMissingTestTargetIsCoveredByARealRun(t *testing.T) {
 		t.Error("a run without tests counts as a pass")
 	}
 }
+
+// Paket bulunamadığında çıktı bunu düşen bir testten ayırır.
+func TestWrongGoTargetHint(t *testing.T) {
+	tool, root := newTestTool(t)
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module m\n\ngo 1.21\n"), 0o644)
+	os.Mkdir(filepath.Join(root, "p"), 0o755)
+	os.WriteFile(filepath.Join(root, "p", "p_test.go"), []byte("package p\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) { t.Fatal() }\n"), 0o644)
+	for cmd, want := range map[string]bool{"go test ./p": true, "go test p": true, "go test .": false} {
+		out, err := tool.Execute(context.Background(), args(cmd, "workdir", "p"))
+		if err == nil || strings.Contains(out, "HINT: no test ran") != want {
+			t.Errorf("%s: err=%v out=%q", cmd, err, out)
+		}
+	}
+}

@@ -209,7 +209,8 @@ Daemon eşzamanlılık mimarisi; Aktör Modeli (Actor-Style), kaynak sınırlay�
 
 Sistem kaynaklarının aşırı kullanımını önlemek amacıyla global düzeyde semaforlar (buffered channel) tanımlanmıştır:
 
-1. `llmSem`**:** Sağlayıcı bazlı eşzamanlı istek sınırları (Örn: `ollama`: 2, `openai`: 10).
+1. `llmSem`**:** Sağlayıcı bazlı eşzamanlı istek sınırları (`ollama`: 1, `openai`: 10).
+   > **Uygulama notu (Faz 4b-2):** `llm.Semaphore`; daemon'daki tüm oturumlar paylaşır, yalnızca istek sürerken tutulur (yeniden deneme beklemesinde bırakılır). Yerel sunucuda varsayılan 1'dir: ölçümde Ollama, `OLLAMA_NUM_PARALLEL` ayarlanmamışken iki isteği sırayla işledi (tek istek 4,9 sn, iki eşzamanlı istek 9,8 sn). Değiştirmek için `--llm-concurrency` / `AGENTD_LLM_CONCURRENCY`.
 2. `ptySem`**:** Aktif eşzamanlı PTY süreç sayısı sınırı.
 3. `diskSem`**:** Worktree üzerindeki ağır disk I/O operasyonlarının sınırlandırılması.
 4. `dagWorkerSem`**:** Bir DAG çalıştırmasında paralel yürütülebilecek maksimum yaprak düğüm sınırı (varsayılan: 4). ReAct döngüsü içerisindeki araç çağrıları her zaman **sıralı (sequential)** yürütülür.

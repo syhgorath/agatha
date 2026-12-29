@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	gitpkg "github.com/syhgorath/agatha/internal/git"
 	"github.com/syhgorath/agatha/internal/llm"
@@ -26,6 +28,8 @@ const (
 	subAgentShare     = 30 // kalan ana bütçenin en fazla yüzdesi
 	// subAgentMinTokens altında bir alt ajan tek dosya bile okuyamadan biter.
 	subAgentMinTokens = 3000
+	// maxParallelSubAgents, aynı anda çalışan en fazla alt ajandır.
+	maxParallelSubAgents = 3
 
 	maxReportItems     = 5   // özetteki en fazla madde
 	maxReportItemRunes = 500 // bir maddenin en fazla uzunluğu
@@ -95,7 +99,7 @@ func (t *SpawnTool) Definition() llm.ToolDef {
 	return llm.ToolDef{Type: "function", Function: llm.FunctionDef{
 		Name: SpawnToolName,
 		Description: "Start a read-only helper agent with an empty context for one research task that needs reading many files, and wait for its short report. " +
-			"Use it to keep long file contents out of this conversation. Do not use it to read one or two files, to change files or to run commands.",
+			"Use it to keep long file contents out of this conversation. Do not use it to read one or two files, to change files or to run commands. " + parallelHint,
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -112,7 +116,7 @@ func (t *SpawnTool) writableDefinition() llm.ToolDef {
 		Description: "Start a helper agent with an empty context for one separate task and wait for its short report. " +
 			"profile read-only: research that needs reading many files. " +
 			"profile workspace-write: a self-contained code change; the helper works in its own copy of the project, and you then call " + ApplyToolName + " with the change_id from its report. " +
-			"Use it to keep long file contents out of this conversation. Do small jobs in one or two files yourself.",
+			"Use it to keep long file contents out of this conversation. Do small jobs in one or two files yourself. " + parallelHint,
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -123,6 +127,9 @@ func (t *SpawnTool) writableDefinition() llm.ToolDef {
 		},
 	}}
 }
+
+// parallelHint, modele bağımsız işleri aynı adımda başlatmasını söyler.
+const parallelHint = "For independent tasks, call this tool several times in the same step: they run at the same time."
 
 const (
 	profileRead  = "read-only"
@@ -169,6 +176,7 @@ func (t *SpawnTool) Execute(ctx context.Context, argsJSON string) (string, error
 	if err != nil {
 		return "", err
 	}
+	defer t.parent.releaseBudget(budget)
 
 	cfg := t.parent.cfg
 	cfg.ParentID, cfg.SessionID = cfg.SessionID, newID()
@@ -226,7 +234,7 @@ func (t *SpawnTool) runWriter(ctx context.Context, cfg Config, task string) (str
 	rec := &recordingTools{Executor: tools}
 	cfg.SystemPrompt, cfg.Workspace, cfg.ReadOnly = writeAgentPrompt, wt.Root, false
 	cfg.Checkpointer, cfg.isolated = wt.Checkpointer, true
-	cfg.Approver = &childApprover{inner: t.parent.cfg.Approver, root: wt.Root, diff: func() string {
+	cfg.Approver = &childApprover{inner: t.parent.cfg.Approver, turn: t.parent.approvalTurn, id: cfg.SessionID, task: t.parent.redact(task), root: wt.Root, diff: func() string {
 		d, err := wt.Diff(ctx)
 		if err != nil {
 			return "fark okunamadı: " + t.parent.redact(err.Error())
@@ -253,6 +261,12 @@ func (t *SpawnTool) runWriter(ctx context.Context, cfg Config, task string) (str
 		return "", err // ana oturum da duraklar
 	}
 
+	files, serr := wt.Files(cleanup)
+	if err == nil && serr == nil && len(files) == 0 && len(rec.files) == 0 {
+		// Gerçek denemede bu profille başlatılan iki araştırma, hiç dosya
+		// açmadan "ortam bozuk" diye rapor verdi.
+		err = errors.New("the sub-agent neither read nor changed any file, so its report was discarded")
+	}
 	report := t.report(rec, res, err)
 	var note string
 	report.Unverified, note = child.verify.problem()
@@ -260,7 +274,7 @@ func (t *SpawnTool) runWriter(ctx context.Context, cfg Config, task string) (str
 		// Gerçek denemede alt ajan istenen testi çalıştırmadan işini bitirdi.
 		report.Unverified, note = "the sub-agent did not run any test on its changes", "alt ajan değişikliklerini test etmedi"
 	}
-	files, serr := wt.Save(cleanup, err == nil, t.parent.redact(note))
+	files, serr = wt.Save(cleanup, err == nil, t.parent.redact(note))
 	switch {
 	case serr != nil:
 		report.Status, report.Error = "failed", "the changes could not be saved: "+t.parent.redact(serr.Error())
@@ -269,11 +283,10 @@ func (t *SpawnTool) runWriter(ctx context.Context, cfg Config, task string) (str
 		report.Next = "No file was changed."
 	default:
 		report.ModifiedFiles = append(report.ModifiedFiles, files[:min(len(files), maxReportFiles)]...)
-		report.ChangeID, t.parent.hasChanges = cfg.SessionID, true
+		report.ChangeID = cfg.SessionID
+		t.parent.addChange(cfg.SessionID, err == nil)
 		report.Next = "These changes are NOT in the workspace yet. Call " + ApplyToolName + " with this change_id to apply them, then verify the result."
-		if err == nil {
-			t.parent.unapplied[cfg.SessionID], t.parent.unappliedAsked = true, false
-		} else {
+		if err != nil {
 			report.Next = "The sub-agent did not finish. Its partial changes are not in the workspace; " + ApplyToolName + " can still apply them if they are useful."
 		}
 	}
@@ -310,6 +323,9 @@ func encodeReport(r SubAgentReport) (string, error) {
 // kodu çalıştırırdı.
 type childApprover struct {
 	inner security.Approver
+	turn  llm.Semaphore // başka bir alt ajanın kartı ekrandayken beklenir
+	id    string
+	task  string
 	root  string // alt ajanın kopyası; kullanıcı uzun farkı orada görebilir
 	diff  func() string
 }
@@ -317,15 +333,21 @@ type childApprover struct {
 func (a *childApprover) Approve(ctx context.Context, reqs []security.ApprovalRequest) ([]security.Response, error) {
 	out := slices.Clone(reqs)
 	for i := range out {
-		out[i].Summary, out[i].OnceOnly = "alt ajan · "+out[i].Summary, true
+		out[i].Summary, out[i].OnceOnly = "alt ajan "+a.id[:4]+" · "+out[i].Summary, true
 	}
+	last := &out[len(out)-1]
+	if last.Detail != "" {
+		last.Detail += "\n"
+	}
+	last.Detail += "Görev: " + firstRunes(strings.Join(strings.Fields(a.task), " "), 100)
 	if d := a.diff(); d != "" {
-		last := &out[len(out)-1]
-		if last.Detail != "" {
-			last.Detail += "\n"
-		}
-		last.Detail += "Alt ajanın kendi kopyasında şimdiye kadar yaptığı değişiklikler:\n" + clipDiff(d, a.root+" klasöründe")
+		last.Detail += "\nAlt ajanın kendi kopyasında şimdiye kadar yaptığı değişiklikler:\n" + clipDiff(d, a.root+" klasöründe")
 	}
+	// Sıra beklemek onay süresinden sayılmaz: süre kart gösterilince başlar.
+	if err := a.turn.Acquire(ctx); err != nil {
+		return nil, err
+	}
+	defer a.turn.Release()
 	resp, err := a.inner.Approve(ctx, out)
 	for i := range resp {
 		if resp[i].Verdict == security.VerdictSessionAllow {
@@ -335,22 +357,103 @@ func (a *childApprover) Approve(ctx context.Context, reqs []security.ApprovalReq
 	return resp, err
 }
 
+func firstRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + " …"
+	}
+	return s
+}
+
 // subAgentBudget, alt ajanın bütçesini başlatıldığı andaki kalan üzerinden
-// hesaplar: min(30000, kalan * 0.30).
+// hesaplar ve ayırır: min(30000, kalan * 0.30). Aynı anda çalışanlara
+// ayrılanların toplamı kalanı aşamaz. releaseBudget ile bırakılır.
 func (e *Engine) subAgentBudget() (int, error) {
+	e.subMu.Lock()
+	defer e.subMu.Unlock()
 	if e.cfg.TokenBudget <= 0 {
 		return subAgentMaxTokens, nil
 	}
-	budget := min(subAgentMaxTokens, (e.cfg.TokenBudget-e.spent)*subAgentShare/100)
+	left := e.cfg.TokenBudget - e.spent
+	budget := min(subAgentMaxTokens, left*subAgentShare/100, left-e.reserved)
 	if budget < subAgentMinTokens {
 		return 0, fmt.Errorf("BUDGET: not enough token budget left for a sub-agent (%d available, %d needed); do the work yourself", max(budget, 0), subAgentMinTokens)
 	}
+	e.reserved += budget
 	return budget, nil
+}
+
+func (e *Engine) releaseBudget(n int) {
+	if e.cfg.TokenBudget <= 0 {
+		return
+	}
+	e.subMu.Lock()
+	defer e.subMu.Unlock()
+	e.reserved -= n
+}
+
+// addChange, uygulanabilecek bir alt ajan sonucunu ana oturuma bildirir.
+func (e *Engine) addChange(id string, complete bool) {
+	e.subMu.Lock()
+	defer e.subMu.Unlock()
+	e.hasChanges = true
+	if complete {
+		e.unapplied[id], e.unappliedAsked = true, false
+	}
+}
+
+// toolResult, sıradan önce çalıştırılmış bir çağrının sonucudur.
+type toolResult struct {
+	out     string
+	err     error
+	took    time.Duration
+	dropped bool // onay süresi dolduğu için yarıda kesildi
+}
+
+// runSubAgents, states başında art arda gelen alt ajan çağrılarını aynı anda
+// çalıştırır ve sonuçlarını çağrılara yazar; kayıt ve mesajlar yine sırayla
+// işlenir. Araya giren başka bir çağrı grubu böler: ondan sonraki alt ajan
+// onun etkisini görmelidir. Bir alt ajan onay beklerken süre dolarsa
+// diğerleri durdurulur ve o hata döner: ana oturum da duraklar.
+func (e *Engine) runSubAgents(ctx context.Context, states []*callState) error {
+	var group []*callState
+	for _, cs := range states {
+		if cs.call.Function.Name != SpawnToolName || cs.output != "" || cs.done != nil {
+			break
+		}
+		group = append(group, cs)
+	}
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	slots := llm.NewSemaphore(maxParallelSubAgents)
+	var wg sync.WaitGroup
+	for _, cs := range group {
+		// Sıra burada beklenir: alt ajanlar çağrıldıkları sırayla başlar.
+		if err := slots.Acquire(ctx); err != nil {
+			cs.done = &toolResult{err: err, dropped: true}
+			continue
+		}
+		wg.Go(func() {
+			defer slots.Release()
+			start := time.Now()
+			out, err := e.tools.Execute(ctx, cs.call.Function.Name, cs.call.Function.Arguments)
+			if errors.Is(err, security.ErrApprovalTimeout) || errors.Is(err, security.ErrAbandoned) {
+				stop(err)
+			}
+			cs.done = &toolResult{out: out, err: err, took: time.Since(start), dropped: err != nil && ctx.Err() != nil}
+		})
+	}
+	wg.Wait()
+	if cause := context.Cause(ctx); errors.Is(cause, security.ErrApprovalTimeout) || errors.Is(cause, security.ErrAbandoned) {
+		return cause
+	}
+	return nil
 }
 
 // absorb, alt ajanın harcamasını ana oturuma sayar; yoksa ana oturum
 // bütçesini alt ajanlar üzerinden aşabilirdi.
 func (e *Engine) absorb(child *Engine, res *Result) {
+	e.subMu.Lock()
+	defer e.subMu.Unlock()
 	e.spent += child.spent
 	if e.usage != nil && res != nil {
 		*e.usage = e.usage.Add(res.Usage)
@@ -445,9 +548,7 @@ func reportItems(answer string) []string {
 		items = append(items[:maxReportItems-1:maxReportItems-1], strings.Join(items[maxReportItems-1:], "; "))
 	}
 	for i, it := range items {
-		if r := []rune(it); len(r) > maxReportItemRunes {
-			items[i] = string(r[:maxReportItemRunes]) + " …"
-		}
+		items[i] = firstRunes(it, maxReportItemRunes)
 	}
 	return items
 }
