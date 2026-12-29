@@ -60,21 +60,21 @@ func TestParseRejects(t *testing.T) {
 		many[i] = task(fmt.Sprintf("t%d", i+1), "m")
 	}
 	for name, c := range map[string]struct{ json, want string }{
-		"no json":      {"plan yok", "no JSON"},
-		"bad json":     {`{"goal": }`, "not valid"},
-		"no tasks":     {`{"goal":"x","tasks":[]}`, "tasks is empty"},
-		"no goal":      {`{"goal":" ","tasks":[` + task("t1", "m") + `]}`, "goal is empty"},
-		"long goal":    {`{"goal":"` + long + `","tasks":[` + task("t1", "m") + `]}`, "goal is too long"},
-		"duplicate":    {`{"goal":"x","tasks":[` + task("t1", "m") + "," + task("t1", "m") + `]}`, "used twice"},
-		"bad id":       {`{"goal":"x","tasks":[` + task("root2", "m") + `]}`, "not valid"},
-		"unknown dep":  {`{"goal":"x","tasks":[` + task("t1", "m", "t9") + `]}`, `"t9"`},
-		"module dep":   {`{"goal":"x","tasks":[` + task("t1", "m", "m1") + `]}`, `"m1"`},
-		"self":         {`{"goal":"x","tasks":[` + task("t1", "m", "t1") + `]}`, "cycle: t1"},
-		"cycle":        {`{"goal":"x","tasks":[` + task("t1", "m") + "," + task("t2", "m", "t3") + "," + task("t3", "m", "t2") + `]}`, "cycle: t2, t3"},
-		"too many":     {`{"goal":"x","tasks":[` + strings.Join(many, ",") + `]}`, "at most 50"},
-		"long task":    {`{"goal":"x","tasks":[{"id":"t1","title":"a","description":"` + long + `","changes_code":true}]}`, "split it"},
-		"no desc":      {`{"goal":"x","tasks":[{"id":"t1","title":"a","changes_code":true}]}`, "needs a title"},
-		"changes_code": {`{"goal":"x","tasks":[{"id":"t1","title":"a","description":"b"}]}`, "changes_code"},
+		"no json":     {"plan yok", "no JSON"},
+		"bad json":    {`{"goal": }`, "not valid"},
+		"no tasks":    {`{"goal":"x","tasks":[]}`, "tasks is empty"},
+		"no goal":     {`{"goal":" ","tasks":[` + task("t1", "m") + `]}`, "goal is empty"},
+		"long goal":   {`{"goal":"` + long + `","tasks":[` + task("t1", "m") + `]}`, "goal is too long"},
+		"duplicate":   {`{"goal":"x","tasks":[` + task("t1", "m") + "," + task("t1", "m") + `]}`, "used twice"},
+		"bad id":      {`{"goal":"x","tasks":[` + task("root2", "m") + `]}`, "not valid"},
+		"unknown dep": {`{"goal":"x","tasks":[` + task("t1", "m", "t9") + `]}`, `"t9"`},
+		"module dep":  {`{"goal":"x","tasks":[` + task("t1", "m", "m1") + `]}`, `"m1"`},
+		"self":        {`{"goal":"x","tasks":[` + task("t1", "m", "t1") + `]}`, "cycle: t1"},
+		"cycle":       {`{"goal":"x","tasks":[` + task("t1", "m") + "," + task("t2", "m", "t3") + "," + task("t3", "m", "t2") + `]}`, "cycle: t2, t3"},
+		"too many":    {`{"goal":"x","tasks":[` + strings.Join(many, ",") + `]}`, "at most 50"},
+		"long task":   {`{"goal":"x","tasks":[{"id":"t1","title":"a","description":"` + long + `","changes_code":true}]}`, "split it"},
+		"no desc":     {`{"goal":"x","tasks":[{"id":"t1","title":"a","changes_code":true}]}`, "needs a title"},
+		"no role":     {`{"goal":"x","tasks":[{"id":"t1","title":"a","description":"b"}]}`, "use one of architect"},
 	} {
 		if _, err := Parse("istek", strings.ReplaceAll(c.json, `[""]`, `[]`)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want %q", name, err, c.want)
@@ -176,7 +176,7 @@ func TestSliceHasOnlyDirectContext(t *testing.T) {
 	if err != nil || s.Goal != "hedef" || !strings.Contains(s.Task, "açıklama t3") || !strings.Contains(s.Task, "- test geçer") {
 		t.Fatalf("slice = %+v, %v", s, err)
 	}
-	if want := "web: yalnızca React\nt2 (başlık t2):\n- kısa\n- ayrıntı\n- files: api.go\n"; s.Results != want {
+	if want := "web: yalnızca React\nt2 (başlık t2) by backend, code:\n- kısa\n- ayrıntı\n- files: api.go\n"; s.Results != want {
 		t.Fatalf("results = %q, want %q", s.Results, want)
 	}
 	if all := s.Goal + s.Results + s.Task; strings.Contains(all, "UZAK") || strings.Contains(all, "t4") {

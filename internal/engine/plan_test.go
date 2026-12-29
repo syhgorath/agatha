@@ -103,7 +103,7 @@ func TestRunPlanOrderAndContext(t *testing.T) {
 		t.Fatalf("t1 = %+v", n)
 	}
 	sl, _ := p.Slice("t3")
-	if ctxT3 = leafTask(sl); !strings.Contains(ctxT3, "a RAPORU") || strings.Contains(ctxT3, "b RAPORU") || !strings.Contains(ctxT3, "HEDEF") ||
+	if ctxT3 = leafTask(p.Node("t3"), sl); !strings.Contains(ctxT3, "a RAPORU") || strings.Contains(ctxT3, "b RAPORU") || !strings.Contains(ctxT3, "HEDEF") ||
 		!strings.Contains(ctxT3, `<untrusted_tool_output tool="plan">`) {
 		t.Fatalf("t3 context = %q", ctxT3)
 	}

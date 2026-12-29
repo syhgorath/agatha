@@ -23,15 +23,24 @@ The request comes with a list of the project's files; use only file names from t
 Then reply with only one JSON object, without any other text, in this form:
 {"goal": "1 to 3 sentences: what the whole request achieves, the language and framework, and rules every task must follow",
  "tasks": [
-  {"id": "t1", "module": "name of the part of the project", "title": "short title", "description": "exactly what to do, with file paths and names", "done_when": ["a check that shows the task is finished"], "depends_on": [], "changes_code": true}
+  {"id": "t1", "role": "backend", "module": "name of the part of the project", "title": "short title", "description": "exactly what to do, with file paths and names", "done_when": ["a check that shows the task is finished"], "depends_on": []}
  ]}
+
+role is the agent that does the task. Its permissions are fixed:
+- backend: writes server, library or command-line code and its tests, and runs them. Use it for all code that is not user interface.
+- frontend: writes user interface code and its tests, and runs them.
+- architect: writes a contract (data formats, API, names) in .md files or under docs/ before the code. Use it only if two or more code tasks must agree on an interface.
+- researcher: reads the project and reports. Changes nothing.
+- reviewer: reads the finished work of the tasks in its depends_on and approves or rejects it. Use it only if the user asks for a review or a check, or for security-sensitive code.
+- devops: runs the build and all tests on the finished work of the tasks in its depends_on. Changes nothing. Use it once, at the end, if two or more tasks change code.
+- writer: writes documentation (.md files). It always runs after all other tasks. Use it only if the user asks for documentation.
 
 Rules:
 - Each task is done by a separate agent that sees only the goal, its own task and the results of the tasks in its depends_on. Write everything it needs into the description.
 - Use as few tasks as possible. A small request is one task. Do not add tasks the user did not ask for.
 - Tasks without a dependency between them run at the same time. If a task needs the result of another task, or changes the same file as another task, put that task's id in depends_on.
-- A task that changes code also runs its tests; do not make a separate task for that.
-- changes_code is true for every task that creates or changes any file, documentation included. It is false only for tasks that read and report.
+- A backend or frontend task writes and runs its own tests; do not make a separate task for that.
+- reviewer and devops tasks send rejected work back by themselves; do not plan a task for fixing it.
 - Write goal, title, description and done_when in the same language as the user's request.`
 
 const msgAnswerRejected = "Your answer was rejected: %s. Your final reply must be only the corrected JSON object."
@@ -210,7 +219,7 @@ func (e *Engine) RunPlan(ctx context.Context, p *planner.Plan, save func(context
 				n.Status = planner.Locked
 				break
 			}
-			args, _ := json.Marshal(spawnArgs{Task: leafTask(slice), Profile: leafProfile(n)})
+			args, _ := json.Marshal(spawnArgs{Task: leafTask(n, slice), Profile: leafProfile(n), Role: n.Role, Locked: p.Contracts(), Rework: len(n.Feedback) > 0})
 			active++
 			res.Steps++
 			go func() {
@@ -276,6 +285,29 @@ func (e *Engine) RunPlan(ctx context.Context, p *planner.Plan, save func(context
 		if r.node.Writes && report.ChangeID == "" {
 			summary, files = r.node.Result, r.node.Files // yeniden yapım bir şey değiştirmedi
 		}
+		if report.Verdict != "" {
+			if report.Verdict == planner.Rejected {
+				switch again, err := p.Reject(r.node, summary); {
+				case err != nil:
+					r.node.Result = append([]string{report.Verdict}, summary...)
+					set(r.node, planner.Failed, err.Error())
+					continue
+				case len(again) > 0:
+					for _, n := range again {
+						from := planner.Done
+						if n == r.node {
+							from = planner.Building
+						}
+						e.nodeChanged(ctx, n, from)
+					}
+					if err := save(context.WithoutCancel(ctx)); err != nil {
+						halt(fmt.Errorf("plan kaydedilemedi: %w", err), true)
+					}
+					continue
+				}
+			}
+			summary = append([]string{report.Verdict}, summary...)
+		}
 		stale := p.Complete(r.node, summary, files, e.redact(report.Unverified))
 		for _, c := range stale {
 			e.nodeChanged(ctx, c, planner.Done)
@@ -299,6 +331,9 @@ func (e *Engine) applyLeaf(ctx context.Context, step int, n *planner.Node, chang
 	}
 	defer e.approvalTurn.Release()
 	e.cardNote = "Görev: " + n.ID + " " + n.Title + "\n"
+	if n.Role != "" {
+		e.cardNote = "Görev: " + n.ID + " [" + string(n.Role) + "] " + n.Title + "\n"
+	}
 	defer func() { e.cardNote = "" }()
 	args, _ := json.Marshal(map[string]string{"change_id": changeID})
 	call := llm.ToolCall{ID: "apply-" + changeID, Type: "function", Function: llm.FunctionCall{Name: ApplyToolName, Arguments: string(args)}}
@@ -316,7 +351,7 @@ func (e *Engine) applyLeaf(ctx context.Context, step int, n *planner.Node, chang
 }
 
 func leafProfile(n *planner.Node) string {
-	if n.Writes {
+	if n.Writes || n.Role == planner.DevOps { // devops da kendi kopyasında çalışır
 		return profileWrite
 	}
 	return profileRead
@@ -324,10 +359,17 @@ func leafProfile(n *planner.Node) string {
 
 // leafTask, bağlam dilimini alt ajanın görev metnine çevirir. Görev başta
 // durur: onay kartı metnin başını gösterir.
-func leafTask(s planner.Slice) string {
+func leafTask(n *planner.Node, s planner.Slice) string {
 	out := s.Task + "\nThis task is one part of a larger plan; other agents do the other parts. Do only this task.\nGoal of the whole plan: " + s.Goal
 	if s.Results != "" {
 		out += "\n\nThis task builds on:\n" + WrapUntrusted("plan", s.Results)
+	}
+	switch {
+	case s.Feedback == "":
+	case n.Role.Gate():
+		out += "\n\nYou rejected an earlier version of this work for the problems below. Check whether each one is fixed in the files as they are now. Reject again only if one of them is still there or the fix broke something:\n" + WrapUntrusted("review", s.Feedback)
+	default:
+		out += "\n\nThe problems that were found in your earlier result. Check each one in the files and fix the ones that belong to your task. Another agent fixes the others:\n" + WrapUntrusted("review", s.Feedback)
 	}
 	return out
 }

@@ -10,7 +10,7 @@ Bu doküman, sistemin kod yazma aşamasına geçmeden önce fikirleri olgunlaşt
 > - Karar durumları `PROPOSED`, `DECIDED`, `REJECTED`'dır. `DECIDED`'ı yalnızca kullanıcı verir (`decide`, `amend`); konsey onaylı bir kararı değiştiremez, kullanıcı `reject` ile geri alabilir. En fazla 8 karar açık ya da onaylı olabilir.
 > - Niyet ayrıştırıcı yalnızca onayı ve kilitlemeyi tanır, o da mesajın tamamı bilinen bir kalıpsa ("k1 ve k2 onaylıyorum", "planı kilitle"). Kalanı tartışmadır; `ADD_NODE` ve `UPDATE_NODE` yoktur, değişikliği araştırmacı önerir. Belirsiz onay ("tamam", birden çok açık karar varken) soruya döner.
 > - Kilitlemek için en az bir onaylı karar gerekir ve karar bekleyen öneri kalmamalıdır; eksikler listelenir. Kararlar birebir göreve çevrilmez: 4c planlayıcısı onlardan görev yazar, karar metni onu anan görevlere (hiçbiri anmıyorsa hepsine) eklenir. Plan `DRAFT` doğar; `BUILD`, `agentd plan approve` ve `run` ile başlar.
-> - `PAUSED` zaman aşımı, departman ataması, `TaskArtifact` ve `ARCHITECTURE.md` üretimi yoktur.
+> - `PAUSED` zaman aşımı ve `ARCHITECTURE.md` üretimi yoktur. Departman ataması ve `TaskArtifact` Faz 4f ile planlayıcıdadır: [Departman Topolojisi](04-agent-topology-and-protocol.md).
 
 ## 1. Amaç ve Kapsam
 

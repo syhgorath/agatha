@@ -36,12 +36,13 @@ const (
 // Sınırlar (docs/specs/configuration-schema.md: orchestration.dag, context_slicing;
 // halka değerleri %12 çerçeve payı düşülmüş halleridir).
 const (
-	MaxNodes  = 50
-	ring1Max  = 260
-	ring2Max  = 1300
-	ring3Max  = 2190
-	rootID    = "root"
-	branchPre = "m"
+	MaxNodes    = 50
+	ring1Max    = 260
+	ring2Max    = 1300
+	ring3Max    = 2190
+	feedbackMax = 700 // ret bulguları (halkaların dışında)
+	rootID      = "root"
+	branchPre   = "m"
 )
 
 // Node, planın bir düğümüdür.
@@ -53,13 +54,18 @@ type Node struct {
 	Description string   `json:"description,omitempty"`
 	DoneWhen    []string `json:"done_when,omitempty"`
 	DependsOn   []string `json:"depends_on,omitempty"`
-	Writes      bool     `json:"writes,omitempty"` // kod değiştirir (worktree'de çalışır)
+	Role        Role     `json:"role,omitempty"`   // "" = rollerden önce yazılmış plan
+	Writes      bool     `json:"writes,omitempty"` // dosya değiştirir (worktree'de çalışır)
 	Status      Status   `json:"status,omitempty"`
 	// Result, görevin bağımlılarına verilen çıktısıdır (alt ajan raporu); ilk
 	// satır en kısa özettir.
 	Result []string `json:"result,omitempty"`
 	Files  []string `json:"files,omitempty"` // değiştirdiği dosyalar
 	Note   string   `json:"note,omitempty"`  // kullanıcıya: hata, uyarı ya da STALE nedeni
+	// Feedback, son retteki bulgulardır: işi yapan onları düzeltir, denetleyen
+	// düzelip düzelmediğine bakar. Görev bitince silinir.
+	Feedback   []string `json:"feedback,omitempty"`
+	Rejections int      `json:"rejections,omitempty"` // denetleyenin açtırdığı düzeltme turları
 }
 
 // Plan, düğümleri sabit sırada tutar: kök, modüller, görevler.
@@ -79,7 +85,8 @@ type draft struct {
 		Description string   `json:"description"`
 		DoneWhen    []string `json:"done_when"`
 		DependsOn   []string `json:"depends_on"`
-		ChangesCode *bool    `json:"changes_code"`
+		Role        string   `json:"role"`
+		ChangesCode *bool    `json:"changes_code"` // rol yoksa kullanılır
 	} `json:"tasks"`
 }
 
@@ -107,11 +114,12 @@ func Parse(request, answer string) (*Plan, error) {
 			modules[name] = fmt.Sprintf("%s%d", branchPre, len(modules)+1)
 			p.Nodes = append(p.Nodes, &Node{ID: modules[name], Parent: rootID, Kind: Branch, Title: name})
 		}
-		if t.ChangesCode == nil {
-			return nil, fmt.Errorf("task %q: changes_code must be true or false", t.ID)
+		role, err := parseRole(t.Role, t.ChangesCode)
+		if err != nil {
+			return nil, fmt.Errorf("task %q: %w", t.ID, err)
 		}
 		leaves = append(leaves, &Node{ID: strings.TrimSpace(t.ID), Parent: modules[name], Kind: Leaf, Title: strings.TrimSpace(t.Title),
-			Description: strings.TrimSpace(t.Description), DoneWhen: t.DoneWhen, DependsOn: t.DependsOn, Writes: *t.ChangesCode, Status: Draft})
+			Description: strings.TrimSpace(t.Description), DoneWhen: t.DoneWhen, DependsOn: t.DependsOn, Role: role, Writes: role.Writes(), Status: Draft})
 	}
 	p.Nodes = append(p.Nodes, leaves...)
 	return p, p.validate()
@@ -153,6 +161,8 @@ func (p *Plan) validate() error {
 		for _, d := range n.DependsOn {
 			if dep := p.Node(d); dep == nil || dep.Kind != Leaf {
 				return fmt.Errorf("task %s depends on %q, which is not a task in the plan", n.ID, d)
+			} else if dep.Role == Writer && n.Role != Writer {
+				return fmt.Errorf("task %s depends on %s, but a writer works only after all other tasks", n.ID, d)
 			}
 		}
 	}
@@ -204,13 +214,26 @@ func (p *Plan) Leaves() []*Node {
 }
 
 // Ready, onaylanmış ve bağımlılıkları bitmiş görevleri plan sırasıyla döner.
+// Reddedilip geri dönen bir görev, eski sonucunu kullanan görevler çalışırken
+// başlamaz: onlar bitince STALE olabilsin.
 func (p *Plan) Ready() []*Node {
-	return slices.DeleteFunc(p.Leaves(), func(n *Node) bool { return n.Status != Locked || len(p.Waiting(n)) > 0 })
+	return slices.DeleteFunc(p.Leaves(), func(n *Node) bool {
+		return n.Status != Locked || len(p.Waiting(n)) > 0 ||
+			slices.ContainsFunc(p.consumers(n.ID), func(c *Node) bool { return c.Status == Building })
+	})
 }
 
-// Waiting, görevin henüz bitmemiş bağımlılıklarını döner.
+// Waiting, görevin henüz bitmemiş bağımlılıklarını döner. Yazar, yazar olmayan
+// bütün görevleri bekler: belgeler biten işi anlatır.
 func (p *Plan) Waiting(n *Node) []string {
 	var out []string
+	if n.Role == Writer {
+		for _, o := range p.Leaves() {
+			if o.Role != Writer && o.Status != Done && !slices.Contains(n.DependsOn, o.ID) {
+				out = append(out, o.ID)
+			}
+		}
+	}
 	for _, d := range n.DependsOn {
 		if dep := p.Node(d); dep == nil || dep.Status != Done {
 			out = append(out, d)
@@ -249,7 +272,7 @@ func (p *Plan) Edit(id, description string, deep bool) (indirect []*Node, err er
 		return nil, err
 	}
 	if n.Kind == Leaf {
-		n.Status, n.Note = Draft, ""
+		n.reset(Draft)
 	}
 	return p.ripple(id, deep), nil
 }
@@ -307,7 +330,7 @@ func (p *Plan) Approve(only ...string) ([]*Node, error) {
 	var out []*Node
 	for _, n := range p.Leaves() {
 		if (n.Status == Draft || n.Status == Stale) && (len(only) == 0 || slices.Contains(only, n.ID)) {
-			n.Status, n.Note = Locked, ""
+			n.reset(Locked)
 			out = append(out, n)
 		}
 	}
@@ -318,6 +341,14 @@ func (p *Plan) Approve(only ...string) ([]*Node, error) {
 // bitmiş bağımlılar STALE olur ve döner; henüz çalışmamışlar sonucu zaten taze alır.
 func (p *Plan) Complete(n *Node, result, files []string, note string) (stale []*Node) {
 	changed := !slices.Equal(n.Result, result) || !slices.Equal(n.Files, files)
+	if n.Writes && len(n.Feedback) > 0 { // düzeltme turu yalnızca kendi dosyalarını bildirir
+		for _, f := range n.Files {
+			if !slices.Contains(files, f) {
+				files = append(slices.Clone(files), f)
+			}
+		}
+	}
+	n.reset(Done)
 	n.Status, n.Result, n.Files, n.Note = Done, result, files, note
 	if !changed {
 		return nil
@@ -335,8 +366,11 @@ func (p *Plan) Complete(n *Node, result, files []string, note string) (stale []*
 // görevleri yeniden sıraya koyar.
 func (p *Plan) Requeue(retryFailed bool) {
 	for _, n := range p.Leaves() {
-		if n.Status == Building || retryFailed && n.Status == Failed {
+		switch {
+		case n.Status == Building:
 			n.Status, n.Note = Locked, ""
+		case retryFailed && n.Status == Failed:
+			n.Status, n.Note, n.Rejections = Locked, "", 0
 		}
 	}
 }

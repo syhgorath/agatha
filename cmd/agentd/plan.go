@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -29,6 +30,9 @@ const planUsage = `Kullanım: agentd plan [bayraklar] <komut>
   list                      bu workspace'in planları
   edit <id> "<açıklama>"    hedefi (root), modülü (m1) ya da görevi (t1) değiştir
   remove <id>               görevi plandan çıkar
+  role <id> <rol>           görevi başka bir role ver (architect, researcher, backend,
+                            frontend, reviewer, devops, writer)
+  card <id>                 görevin kartını ve ona gelen kartları JSON olarak yaz
   approve [<id> ...]        onay bekleyen görevleri onayla (id yoksa hepsini)
   run                       onaylanmış görevleri çalıştır (başarısızlar yeniden denenir)
   done <id>                 görevi elle bitmiş say
@@ -50,7 +54,7 @@ func runPlan(ctx context.Context, args []string, env runEnv) int {
 	workspace := fl.String("workspace", ".", "çalışma dizini (workspace root)")
 	planID := fl.String("plan", "", "plan kimliği (boş: en yeni plan)")
 	deep := fl.Bool("deep", false, "edit: dolaylı etkilenen görevleri de STALE yap")
-	cmd, rest, code := parseCommand(fl, args, map[string][2]int{"new": {1, 99}, "show": {}, "list": {}, "edit": {2, 99}, "remove": {1, 1}, "approve": {0, 99}, "run": {}, "done": {1, 1}})
+	cmd, rest, code := parseCommand(fl, args, map[string][2]int{"new": {1, 99}, "show": {}, "list": {}, "edit": {2, 99}, "remove": {1, 1}, "role": {2, 2}, "card": {1, 1}, "approve": {0, 99}, "run": {}, "done": {1, 1}})
 	if cmd == "" {
 		return code
 	}
@@ -105,6 +109,19 @@ func runPlan(ctx context.Context, args []string, env runEnv) int {
 		printPlan(env.stdout, rec)
 		return 0
 	}
+	if cmd == "card" {
+		card, err := rec.Plan.Card(rec.ID, rest[0])
+		if err != nil {
+			return fail(err)
+		}
+		enc := json.NewEncoder(env.stdout)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(card); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
 	if running {
 		return fail(fmt.Errorf("plan %s şu anda başka bir süreçte çalışıyor (pid %d)", rec.ID, rec.OwnerPID))
 	}
@@ -123,6 +140,8 @@ func runPlan(ctx context.Context, args []string, env runEnv) int {
 		}
 	case "remove":
 		err = rec.Plan.Remove(rest[0])
+	case "role":
+		err = rec.Plan.SetRole(rest[0], rest[1])
 	case "approve":
 		_, err = rec.Plan.Approve(rest...)
 	case "done":
@@ -130,7 +149,7 @@ func runPlan(ctx context.Context, args []string, env runEnv) int {
 		if n == nil || n.Kind != planner.Leaf {
 			return fail(fmt.Errorf("planda %q görevi yok", rest[0]))
 		}
-		n.Status, n.Note = planner.Done, "elle bitmiş sayıldı"
+		n.Status, n.Note, n.Feedback, n.Rejections = planner.Done, "elle bitmiş sayıldı", nil, 0
 	case "run":
 		return planRun(ctx, common, svc, logOut, rec, env)
 	}
@@ -176,9 +195,9 @@ func planRun(ctx context.Context, common *commonFlags, svc *services, logOut *he
 		fmt.Fprintln(env.stderr, "\nçalıştırılacak görev yok; onay bekleyenler için: agentd plan approve")
 		return 1
 	}
-	if slices.ContainsFunc(rec.Plan.Leaves(), func(n *planner.Node) bool { return n.Writes && n.Status != planner.Done }) {
+	if slices.ContainsFunc(rec.Plan.Leaves(), func(n *planner.Node) bool { return (n.Writes || n.Role == planner.DevOps) && n.Status != planner.Done }) {
 		if _, err := gitpkg.New(ctx, rec.Workspace, ""); err != nil {
-			svc.logger.Error("kod değiştiren görevler ayrı bir kopyada çalışır; bunun için workspace bir git deposunda olmalı (git init)", "err", err)
+			svc.logger.Error("dosya değiştiren ya da test çalıştıran görevler ayrı bir kopyada çalışır; bunun için workspace bir git deposunda olmalı (git init)", "err", err)
 			return 1
 		}
 	}
@@ -247,7 +266,7 @@ func planRun(ctx context.Context, common *commonFlags, svc *services, logOut *he
 		fmt.Fprintf(env.stderr, "\n%d görev bitmedi\n", unfinished)
 		return 1
 	}
-	if wrote > 1 {
+	if wrote > 1 && !rec.Plan.TestedTogether() {
 		fmt.Fprintln(env.stderr, "\n⚠ Görevler ayrı ayrı test edildi; birleşik hali test edilmedi. Projenin tüm testlerini bir kez çalıştır.")
 	}
 	return 0
@@ -286,6 +305,9 @@ func printLeaf(w io.Writer, p *planner.Plan, n *planner.Node) {
 	if n.Writes {
 		kind = "dosya değiştirir"
 	}
+	if n.Role != "" {
+		kind = string(n.Role) + ", " + kind
+	}
 	fmt.Fprintf(w, "  [%s] %s: %s (%s)\n", status, n.ID, tui.Visible(oneLine(n.Title)), kind)
 	line := func(label, text string) {
 		if text = oneLine(text); text != "" {
@@ -296,7 +318,10 @@ func printLeaf(w io.Writer, p *planner.Plan, n *planner.Node) {
 	line("bitti sayılır: ", strings.Join(n.DoneWhen, "; "))
 	line("bağlı: ", strings.Join(n.DependsOn, ", "))
 	line("⚠ ", n.Note)
-	if n.Status == planner.Done || n.Status == planner.Stale {
+	for _, f := range n.Feedback {
+		line("↺ ", f)
+	}
+	if n.Status == planner.Done || n.Status == planner.Stale || n.Status == planner.Failed {
 		for _, s := range n.Result {
 			line("→ ", s)
 		}

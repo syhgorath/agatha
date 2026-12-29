@@ -2,7 +2,7 @@
 
 Go ile yazılan, tek ikili dosya (single binary) olarak dağıtılan, yerel ve bulut modelleri birlikte kullanabilen otonom kodlama ajanı ve orkestrasyon platformu.
 
-> **Durum: Faz 4e.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
+> **Durum: Faz 4f.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
 
 ## Hızlı başlangıç
 
@@ -110,9 +110,13 @@ Büyük bir işi önce görevlere böldürebilirsin:
 ```bash
 agentd plan new "istek"        # projeyi okur, plan yazar; hiçbir şeyi değiştirmez
 agentd plan edit t2 "..."      # görevi değiştir (remove ile çıkar)
+agentd plan role t2 frontend   # görevi başka bir role ver
+agentd plan card t2            # görev kartı ve ona gelen sonuçlar (JSON)
 agentd plan approve            # görevleri onayla
 agentd plan run                # hazır görevleri aynı anda çalıştır
 ```
+
+Her görevin bir rolü vardır ve rol yetkisini belirler: `backend` ve `frontend` kod yazar, `architect` yalnızca sözleşme (kimse değiştiremez), `writer` yalnızca belge; `researcher` ve `reviewer` okur, `devops` testleri çalıştırır. `reviewer` ya da `devops` işi reddederse görev bulgularla geri döner; 2 turda düzelmezse karar sana kalır.
 
 Her görev kendi kopyasında yapılır ve değişikliği ayrıca onayına gelir. Bitmiş bir görevi değiştirirsen ona dayananlar `STALE` olur ve yeniden onay ister. Yarıda kalan plan `agentd plan run` ile sürer.
 
