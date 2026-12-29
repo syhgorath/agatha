@@ -84,6 +84,8 @@ Ana ajan (`orchestrator`) karmaşık veya çok adımlı bir alt görev başlatt�
 
 **Uygulanan kısım (Faz 4b-2, paralel alt ajanlar):** Aynı adımda art arda gelen `spawn_subagent` çağrıları aynı anda çalışır (en fazla 3; fazlası yer açılınca başlar). Diğer araç çağrıları sıralıdır; araya giren bir çağrı grubu böler.
 
+- Kökteki `go.mod`'un modül adıyla başlayan bir yol (`uzun/aralik/a.go`), o adda bir klasör yoksa dosya araçlarında workspace yoluna (`aralik/a.go`) çevrilir ve modele bildirilir. Çevirme; rol yetkisi, kilitli sözleşme ve onay kartından önce yapılır.
+- `edit_file`'da `old_text` tutmazsa hata, istenen fonksiyonun dosyadaki gerçek satırlarını gösterir.
 - `edit_file` bir Go dosyasını derlenmeyecek halde bırakırsa hatalı satırlar modele ve onay kartına yazılır; değişiklik yine yapılır.
 - Aynı dosyada araya başarılı bir düzenleme girmeden 4 düzenleme başarısız olursa oturum durur (`ErrNoProgress`); bu kural ana oturumda da geçerlidir.
 - Yazan alt ajan hiç dosya okumamış ve değiştirmemişse raporu atılır (`status: failed`).

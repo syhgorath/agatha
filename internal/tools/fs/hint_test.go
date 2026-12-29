@@ -92,3 +92,31 @@ func TestNotFoundSuggestsExistingPath(t *testing.T) {
 		}
 	}
 }
+
+// Ölçümde modeller dosyayı okumadan fonksiyonun gövdesini tahmin etti; hata
+// uzun dosyada hiçbir gerçek satır göstermediği için tahmin sürdü.
+func TestEditHintShowsTheRealDeclaration(t *testing.T) {
+	filler := strings.Repeat("func Y() {}\n\n", 20)
+	content := "package m\n\n" + filler + "func (l *Liste) EnBuyuk(xs []int) int {\n\tm := 0\n\n\tfor _, x := range xs {\n\t\tm = x\n\t}\n\treturn m\n}\n\nfunc Z() int {\n\treturn enBuyuk\n}\n"
+	msg := editError(t, content, "func EnBuyuk(s []int) int {\n\tenBuyuk := 0\n}")
+	wantAll(t, msg, "EnBuyuk is at line 43", `43 | "func (l *Liste) EnBuyuk(xs []int) int {"`, `49 | "    return m"`, `50 | "}"`)
+	if strings.Contains(msg, "func Z") || strings.Contains(msg, "func Y") {
+		t.Errorf("unrelated lines shown:\n%s", msg)
+	}
+	// Başka bir fonksiyonda rastlantıyla geçen satır yanıltmamalı.
+	wantAll(t, editError(t, content, "func EnBuyuk(s []int) int {\n\treturn enBuyuk\n}"), "EnBuyuk is at line 43")
+	// Python: kapanış ayracı yok, girinti sınırı belirler.
+	py := strings.Repeat("x = 1\n", 40) + "class A:\n    def f(self):\n        return 1\n\n    def g(self):\n        return 2\n"
+	msg = editError(t, py, "    def f(self, a):\n        return a")
+	wantAll(t, msg, "f is at line 42", `43 | "        return 1"`)
+	if strings.Contains(msg, "def g") {
+		t.Errorf("the next function is shown:\n%s", msg)
+	}
+	// Aynı adda iki tanım varsa tahmin edilmez; uzun gövde kırpılır.
+	if msg := editError(t, filler, "func Y() {\n\tbaska()\n}"); strings.Contains(msg, " | ") {
+		t.Errorf("ambiguous name was guessed:\n%s", msg)
+	}
+	if msg := editError(t, "func U() {\n"+strings.Repeat("\ta()\n", 60)+"}\n", "func U(x int) {\n\tb()\n}"); strings.Count(msg, " | ") != maxHintLines {
+		t.Errorf("long body:\n%s", msg)
+	}
+}
