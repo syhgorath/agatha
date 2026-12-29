@@ -183,6 +183,20 @@ func TestSubAgentBudget(t *testing.T) {
 	}
 }
 
+func TestSubAgentTokensSetting(t *testing.T) {
+	for _, c := range []struct {
+		budget, limit int
+		plan          bool
+		want          int
+	}{{0, 60000, false, 60000}, {300000, 60000, false, 60000}, {100000, 60000, false, 30000}, {100000, 60000, true, 60000}, {100000, 5000, true, 5000}, {50000, 60000, true, 50000}} {
+		e := New(nil, nil, nil, Config{TokenBudget: c.budget, SubAgentTokens: c.limit})
+		e.planRun = c.plan
+		if got, err := e.subAgentBudget(); err != nil || got != c.want {
+			t.Errorf("%+v: got %d, %v", c, got, err)
+		}
+	}
+}
+
 // bigProvider, her çağrıda çok token bildirir.
 type bigProvider struct {
 	scriptedProvider

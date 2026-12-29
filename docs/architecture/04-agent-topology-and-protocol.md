@@ -6,7 +6,8 @@
 > - Yetkileri talimat değil kod sağlar. `researcher` ve `reviewer` salt okur. `architect` (belgeler, `.proto`, `.graphql`, `docs/` altındaki şemalar) ve `writer` (belgeler) kabuk kullanamaz, yalnızca kendi dosyalarını yazar. `backend` ve `frontend` kod yazar ve test çalıştırır; ikisinin dizinleri birbirinden ayrılmaz. `devops` kendi kopyasında komut çalıştırır, dosyaları atılır, yalnızca raporu kalır. Araç engeline ek olarak, alt ajan bitince değişen dosyalar yeniden denetlenir; alan dışına çıkan iş atılır ve görev `FAILED` olur.
 > - Tek otorite kuralı: mimarın bitirdiği dosyalar kilitlidir, başka bir rol değiştiremez.
 > - `reviewer` ve `devops` `VERDICT: APPROVED` ya da `VERDICT: REJECTED` ile cevap verir. Son test komutu düşmüşse model ne derse desin sonuç rettir. Ret, işi yapan görevleri bulgularla geri gönderir; en fazla 2 turdan sonra görev `FAILED` olur ve karar kullanıcıya kalır.
-> - `writer` bütün diğer görevler bitince çalışır.
+> - Planın sonundaki `devops` görevi, model unutsa da bütün kod görevlerine bağlanır.
+> - `writer` bütün diğer görevler bitince çalışır ve yazacağı belgeden başka bir proje dosyası okumadan belge yazamaz.
 > - `TaskArtifact` plandan türetilir (`agentd plan card <id>`); ayrı bir tabloda durmaz. İçerik özeti (hash), süre sınırı ve bulut modele yükseltme yoktur. Rol başına model katmanı Faz 5'teki yönlendiriciye bırakıldı.
 
 ## 1. Amaç ve Departman Mimarisi Özeti

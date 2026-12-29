@@ -86,7 +86,7 @@ Ana ajan (`orchestrator`) karmaşık veya çok adımlı bir alt görev başlatt�
 
 - Yazan alt ajan hiç dosya okumamış ve değiştirmemişse raporu atılır (`status: failed`).
 - Raporlar, bitiş sırasıyla değil çağrı sırasıyla döner ve kaydedilir.
-- Her birine `min(30000, kalan × 0,30)` token ayrılır; aynı anda ayrılanların toplamı ana oturumun kalanını aşamaz.
+- Her birine `min(30000, kalan × 0,30)` token ayrılır (30000 varsayılandır, `--subagent-tokens` ile değişir); aynı anda ayrılanların toplamı ana oturumun kalanını aşamaz.
 - Onay kartları tek tek gösterilir ve alt ajanın kimliği ile görevini yazar. Sıra beklemek onay süresinden sayılmaz.
 - Yazan alt ajanların her biri ayrı worktree'dedir. Aynı dosyayı farklı değiştirmişlerse ikinci sonuç `CONFLICT` ile reddedilir.
 - Biri onay beklerken süre dolarsa sürenler durdurulur ve oturum duraklar; bitmiş olanların raporu korunur.

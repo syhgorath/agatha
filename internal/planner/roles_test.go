@@ -194,6 +194,22 @@ func TestTestedTogether(t *testing.T) {
 	check(false, "t2 was not part of the test")
 }
 
+func TestFinalTestsCoverAllCode(t *testing.T) {
+	task := func(id, role, deps string) string {
+		return `{"id":"` + id + `","title":"a","description":"b","role":"` + role + `","depends_on":[` + deps + `]}`
+	}
+	for _, c := range []struct{ tasks, id, want string }{
+		{task("t1", "backend", "") + "," + task("t2", "frontend", "") + "," + task("t3", "devops", `"t2"`) + "," + task("t4", "writer", ""), "t3", "[t2 t1]"},
+		{task("t1", "backend", "") + "," + task("t2", "reviewer", `"t1"`) + "," + task("t3", "devops", `"t2"`), "t3", "[t2]"}, // dolaylı bağ yeter
+		{task("t1", "devops", "") + "," + task("t2", "backend", `"t1"`) + "," + task("t3", "backend", ""), "t1", "[]"},        // önce test, sonra kod
+	} {
+		p, err := Parse("x", `{"goal":"h","tasks":[`+c.tasks+`]}`)
+		if err != nil || fmt.Sprint(p.Node(c.id).DependsOn) != c.want {
+			t.Errorf("%s: %v %v, want %s", c.tasks, p.Node(c.id).DependsOn, err, c.want)
+		}
+	}
+}
+
 func TestContractsAndCard(t *testing.T) {
 	p := team(t, "t1 architect", "t2 backend t1")
 	p.finish("t1")

@@ -79,6 +79,9 @@ type scopedTools struct {
 	Executor
 	role   planner.Role
 	locked []string // mimarın kilitlediği sözleşme dosyaları
+	// unread, dosyayı yazmak için projeden henüz hiçbir şey okunmadığını
+	// söyler (nil: okuma şartı yok).
+	unread func(target string) bool
 }
 
 func (s scopedTools) hidden(tool string) bool {
@@ -117,10 +120,24 @@ func (s scopedTools) denied(name, argsJSON string) error {
 	if json.Unmarshal([]byte(argsJSON), &a) != nil || filepath.IsAbs(a.Path) {
 		return nil // aracın kendi hatası; sonuç runWriter'da yeniden denetlenir
 	}
-	if why := outOfScope(s.role, s.locked, []string{path.Clean(filepath.ToSlash(a.Path))}); why != "" {
+	target := path.Clean(filepath.ToSlash(a.Path))
+	if why := outOfScope(s.role, s.locked, []string{target}); why != "" {
 		return errors.New("PERMISSION_DENIED: " + why)
 	}
+	if s.unread != nil && s.unread(target) {
+		return fmt.Errorf("PERMISSION_DENIED: you have not read any file that %s is about. Find the files with list_dir, read them with read_file, then write what they really contain", target)
+	}
 	return nil
+}
+
+// unreadProject, yazarın okuma şartıdır: yazacağı belgeden başka bir dosya
+// okumalıdır. Projede başka dosya yoksa şart da yoktur. Gerçek denemede yazar
+// paketleri hiç açmadan anlattı.
+func unreadProject(files []string, rec *recordingTools) func(string) bool {
+	return func(target string) bool {
+		other := func(f string) bool { return !strings.HasPrefix(f, "(") && !strings.EqualFold(f, target) }
+		return slices.ContainsFunc(files, other) && !slices.ContainsFunc(rec.files, other)
+	}
 }
 
 // outOfScope, rolün değiştiremeyeceği ilk dosyayı ve nedenini yazar; yoksa "".

@@ -186,3 +186,40 @@ func TestPlanOwnership(t *testing.T) {
 		t.Fatalf("code=%d\n%s", code, out)
 	}
 }
+
+// Token sınırına takılan görevde kullanıcıya ayar söylenir; ayar plan
+// görevine gerçekten ulaşır ve yükseltilince aynı plan biter.
+func TestPlanSubAgentTokens(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	ws, dir := t.TempDir(), t.TempDir()
+	for _, n := range []string{"a", "b", "c"} {
+		if err := os.WriteFile(filepath.Join(ws, n+".txt"), []byte("eski\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "ilk"}} {
+		if out, err := exec.Command("git", append([]string{"-C", ws}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	url := planServer(t)
+	do := func(args ...string) (int, string) {
+		e, out, errOut := env(strings.Repeat("a\n", 10), true)
+		code := run(context.Background(), append([]string{"plan", "--ollama-url", url, "--workspace", ws,
+			"--db", filepath.Join(dir, "a.db"), "--audit-log", "", "--log-dir", filepath.Join(dir, "logs")}, args...), e)
+		return code, out.String() + errOut.String()
+	}
+	if code, out := do("new", "x", "--subagent-tokens", "100"); code != 2 || !strings.Contains(out, "en az 3000") {
+		t.Fatalf("code=%d\n%s", code, out)
+	}
+	do("new", "x")
+	do("approve")
+	code, out := do("run", "--subagent-tokens", "3000")
+	if code != 1 || !strings.Contains(out, "budget is 3000") || !strings.Contains(out, "--subagent-tokens 6000 --token-budget 200000") {
+		t.Fatalf("code=%d\n%s", code, out)
+	}
+	if code, out := do("run"); code != 0 || strings.Contains(out, "Token sınırına") {
+		t.Fatalf("code=%d\n%s", code, out)
+	}
+}

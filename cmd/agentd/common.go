@@ -13,6 +13,7 @@ import (
 
 	"github.com/syhgorath/agatha/internal/agent"
 	"github.com/syhgorath/agatha/internal/audit"
+	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/mcp"
 	"github.com/syhgorath/agatha/internal/store"
@@ -24,6 +25,7 @@ type commonFlags struct {
 	logDir, auditPath, dbPath, logLevel, mcpConfig *string
 	timeout                                        *time.Duration
 	llmConcurrency, tokenBudget, contextTokens     *int
+	subAgentTokens                                 *int
 	noSubAgents                                    *bool
 }
 
@@ -37,6 +39,7 @@ func addCommonFlags(fl *flag.FlagSet) *commonFlags {
 		llmConcurrency: fl.Int("llm-concurrency", envInt("AGENTD_LLM_CONCURRENCY", 0), "model sunucusuna aynı anda giden en fazla istek; 0: yerel sunucuda 1, uzakta 10 (Ollama'da artırmak için OLLAMA_NUM_PARALLEL de gerekir; env AGENTD_LLM_CONCURRENCY)"),
 		noSubAgents:    fl.Bool("no-subagents", false, "alt ajan başlatan spawn_subagent aracını kapat"),
 		tokenBudget:    fl.Int("token-budget", envInt("AGENTD_TOKEN_BUDGET", agent.DefaultTokenBudget), "oturum başına en fazla token (prompt+completion, sağlayıcı ile tahminin büyüğü sayılır); 0: sınırsız (env AGENTD_TOKEN_BUDGET)"),
+		subAgentTokens: fl.Int("subagent-tokens", envInt("AGENTD_SUBAGENT_TOKENS", engine.DefaultSubAgentTokens), "bir alt ajanın ya da plan görevinin en fazla token'ı; --token-budget'ı aşamaz (env AGENTD_SUBAGENT_TOKENS)"),
 		contextTokens:  fl.Int("context-tokens", envInt("AGENTD_CONTEXT_TOKENS", defaultContextTokens), "modelin bağlam penceresi (token); %75'inde eski adımlar özetlenir, 0: kapalı (env AGENTD_CONTEXT_TOKENS)"),
 		logDir:         fl.String("log-dir", dataPath("logs"), "kırpılan araç çıktılarının tam halinin yazıldığı dizin (boş: yazılmaz)"),
 		auditPath:      fl.String("audit-log", dataPath("audit.jsonl"), "JSONL audit log dosyası (boş: kapalı)"),
@@ -68,6 +71,10 @@ func (s *services) Close() {
 func (c *commonFlags) open(ctx context.Context, out io.Writer) (_ *services, code int) {
 	if err := llm.ValidateReasoningEffort(*c.reasoning); err != nil {
 		fmt.Fprintln(out, err)
+		return nil, 2
+	}
+	if *c.subAgentTokens < engine.MinSubAgentTokens {
+		fmt.Fprintf(out, "--subagent-tokens en az %d olmalı\n", engine.MinSubAgentTokens)
 		return nil, 2
 	}
 	var level slog.Level
@@ -105,7 +112,7 @@ func (c *commonFlags) open(ctx context.Context, out io.Writer) (_ *services, cod
 func (c *commonFlags) options(s *services) agent.Options {
 	return agent.Options{
 		BaseURL: *c.baseURL, APIKey: s.apiKey, Model: *c.model, Timeout: *c.timeout,
-		ContextTokens: *c.contextTokens, LogDir: *c.logDir, ReasoningEffort: *c.reasoning, TokenBudget: *c.tokenBudget, Retry: &retryPolicy,
+		ContextTokens: *c.contextTokens, LogDir: *c.logDir, ReasoningEffort: *c.reasoning, TokenBudget: *c.tokenBudget, SubAgentTokens: *c.subAgentTokens, Retry: &retryPolicy,
 		MCP: s.mcp, Version: Version, NoSubAgents: *c.noSubAgents, LLMLimit: s.limit,
 		Store: s.store, Audit: s.audit, Logger: s.logger,
 	}
