@@ -125,9 +125,9 @@ func TestWriterChangesReachTheWorkspaceOnlyAfterApproval(t *testing.T) {
 	s = newWriteSession(t, check, Config{},
 		toolCall("s", SpawnToolName, writeTask),
 		toolCall("e", "edit_file", editA), final("- testler geçti"), final("- a.txt değişti"), // alt ajan
-		toolCall("u", ApplyToolName, "SON"), final("bitti"))
+		toolCall("u", ApplyToolName, "SON"), final("testler geçti"), final("bitti"))
 	res := s.run(t)
-	if s.a(t) != "yeni\n" || res.Answer != "bitti" || res.Warning != "" {
+	if s.a(t) != "yeni\n" || res.Answer != "bitti" || !strings.Contains(res.Warning, "test yok") {
 		t.Fatalf("a.txt=%q res=%+v", s.a(t), res)
 	}
 	// Tek onay vardır ve farkın tamamını gösterir; oturum boyu izin verilemez.
@@ -145,7 +145,7 @@ func TestWriterChangesReachTheWorkspaceOnlyAfterApproval(t *testing.T) {
 		t.Fatalf("report = %+v", rep)
 	}
 	// Uygulama aracı ancak uygulanacak bir sonuç varken sunulur.
-	if want := []bool{false, false, false, false, true, true}; !slices.Equal(s.offered, want) {
+	if want := []bool{false, false, false, false, true, true, true}; !slices.Equal(s.offered, want) {
 		t.Errorf("apply tool offered = %v, want %v", s.offered, want)
 	}
 	if m := s.p.calls[3]; !strings.Contains(m[len(m)-1].Content, "did not run any test") {
@@ -239,7 +239,7 @@ func TestUnfinishedWriterOffersPartialChanges(t *testing.T) {
 		replies = append(replies, toolCall("r", "read_file", `{"path":"a.txt"}`))
 	}
 	ap := &scriptedApprover{answers: [][]security.Verdict{yes}}
-	s := newWriteSession(t, ap, Config{MaxSteps: 40}, append(replies, toolCall("u", ApplyToolName, "SON"), final("bitti"))...)
+	s := newWriteSession(t, ap, Config{MaxSteps: 40}, append(replies, toolCall("u", ApplyToolName, "SON"), final("bitti"), final("bitti"))...)
 	s.run(t)
 	if !strings.Contains(ap.asked[0][0].Summary, "bitiremedi") || s.a(t) != "yeni\n" {
 		t.Fatalf("card = %+v", ap.asked[0][0])
@@ -261,7 +261,7 @@ func TestWriterFailedTestsAreShown(t *testing.T) {
 	s := newWriteSession(t, ap, Config{},
 		toolCall("s", SpawnToolName, writeTask),
 		toolCall("e", "edit_file", editA), toolCall("t", "bash_exec", `{"command":"go test ./yok"}`), final("- geçti"), final("- geçti"),
-		toolCall("u", ApplyToolName, "SON"), final("bitti"))
+		toolCall("u", ApplyToolName, "SON"), final("bitti"), final("bitti"))
 	s.run(t)
 	if d := ap.asked[1][0].Detail; !strings.HasPrefix(d, "⚠ ") || !strings.Contains(d, "go test ./yok") {
 		t.Fatalf("card detail = %q", d)

@@ -40,14 +40,23 @@ type verification struct {
 	dirty  bool                 // son testten sonra dosya değişti
 	denied bool                 // kullanıcı bir test komutunu reddetti; model zorlanmaz
 	asked  bool                 // bu durum modele bir kez soruldu
+
+	// untested, dosyalar değiştiği halde hiçbir testin sonucu görülmediğini
+	// söyler: gerçek denemede qwen3:8b hiç test çalıştırmadan "test geçti" dedi.
+	untested    bool
+	wasUntested bool // adımın başındaki değer; adım geri alınırsa ona dönülür
 }
 
 // observe, sonuçlanan bir araç çağrısını işler.
 func (v *verification) observe(a security.Assessment, outcome string) {
 	switch {
 	case a.Check == nil:
-		if a.Transactional && outcome == "ok" && v.last != "" {
+		switch {
+		case !a.Transactional || outcome != "ok":
+		case v.last != "":
 			v.dirty, v.asked = true, false
+		case !a.Docs:
+			v.untested, v.asked = true, false
 		}
 	case outcome == "denied":
 		v.denied = true
@@ -55,13 +64,27 @@ func (v *verification) observe(a security.Assessment, outcome string) {
 		// Çıkış kodu testin sonucu değil: ne geçti ne düştü.
 	case outcome == "ok":
 		v.failed = slices.DeleteFunc(v.failed, func(f security.TestCheck) bool { return a.Check.Covers(f) })
-		v.last, v.dirty, v.denied, v.asked = a.Check.Command, false, false, false
+		v.last, v.dirty, v.untested, v.denied, v.asked = a.Check.Command, false, false, false, false
 	case outcome == "error":
 		if !slices.ContainsFunc(v.failed, func(f security.TestCheck) bool { return f.Covers(*a.Check) }) {
 			v.failed = append(v.failed, *a.Check)
 		}
-		v.last, v.dirty, v.denied, v.asked = a.Check.Command, false, false, false
+		v.last, v.dirty, v.untested, v.denied, v.asked = a.Check.Command, false, false, false, false
 	}
+}
+
+// question, kanıtsız bir cevabın ardından modele gönderilecek mesajı ("" =
+// sorulmaz) ve kullanıcıya gösterilecek uyarıyı döner. Kullanıcı testi
+// reddettiyse ya da aynı durum sorulduysa model yeniden zorlanmaz.
+func (v *verification) question() (model, user string) {
+	model, user = v.problem()
+	switch {
+	case model == "" || v.asked || v.denied:
+		return "", user
+	case v.last == "":
+		return model + msgUntested, user
+	}
+	return model + msgUnverified, user
 }
 
 // problem, işin neden doğrulanmış sayılamayacağını modele (İngilizce) ve
@@ -80,6 +103,9 @@ func (v *verification) problem() (model, user string) {
 	if v.dirty {
 		return "Files were changed after the last run of `" + v.last + "`, so the result is not verified",
 			"`" + v.last + "` en son çalıştıktan sonra dosyalar değişti; sonuç doğrulanmadı"
+	}
+	if v.untested {
+		return "Files were changed, but no test run in this session gave a result", "dosyalar değişti ama bu oturumda sonucu görülen bir test yok"
 	}
 	return "", ""
 }

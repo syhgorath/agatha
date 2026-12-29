@@ -126,7 +126,7 @@ func TestPersistenceRecordsSession(t *testing.T) {
 	if n := count(t, s.st, "SELECT COUNT(*) FROM approvals a JOIN tool_calls t ON t.id = a.tool_call_id WHERE t.tool_name = 'edit_file' AND a.decision = 'approved' AND a.actor = 'user'"); n != 1 {
 		t.Fatalf("approvals = %d", n)
 	}
-	if n := count(t, s.st, "SELECT COUNT(*) FROM token_usage WHERE session_id = ?", s.id); n != 3 {
+	if n := count(t, s.st, "SELECT COUNT(*) FROM token_usage WHERE session_id = ?", s.id); n != 4 { // son çağrı: "test edilmedi" sorusu
 		t.Fatalf("token_usage = %d", n)
 	}
 	// Yalnızca değişiklik içeren adımdan önce checkpoint alınır (okuma adımında alınmaz).

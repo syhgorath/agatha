@@ -120,6 +120,14 @@ func isTestCommand(argv []string) bool {
 	return false
 }
 
+// OnlyDocs, dosyaların hepsinin belge olduğunu söyler. ".txt" sayılmaz:
+// requirements.txt ve CMakeLists.txt gibi dosyalar davranışı değiştirir.
+func OnlyDocs(files ...string) bool {
+	return len(files) > 0 && !slices.ContainsFunc(files, func(f string) bool {
+		return !slices.Contains([]string{".md", ".markdown", ".rst", ".adoc"}, strings.ToLower(path.Ext(filepath.ToSlash(f))))
+	})
+}
+
 // Covers, c geçtiğinde o'nun da geçmiş sayılıp sayılmayacağını söyler: aynı
 // testler ya da onları içeren daha geniş bir koşu. Emin olunamıyorsa false.
 func (c TestCheck) Covers(o TestCheck) bool {

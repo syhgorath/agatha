@@ -20,6 +20,7 @@ type checkTools struct {
 func (c *checkTools) Assess(name, args string) security.Assessment {
 	as := c.fakeTools.Assess(name, args)
 	as.Transactional = name == "edit_file"
+	as.Docs = args == "README.md"
 	if name == "cmd" {
 		if check, ok := security.NewTestCheck(args, ""); ok {
 			as.Check = &check
@@ -188,6 +189,82 @@ func TestEditedCommandIsTracked(t *testing.T) {
 	ap := &scriptedApprover{answers: [][]security.Verdict{{security.VerdictEdit}}, edits: [][]string{{"go test ./..."}}}
 	res, _, err := runChecked(t, ap, []error{errExit}, toolCall("1", "cmd", "make"), final("Bitti."), final("Bitti."))
 	if err != nil || !strings.Contains(res.Warning, "go test ./...") {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+}
+
+// Gerçek denemede qwen3:8b bir hatayı düzeltti, hiç test çalıştırmadan "test
+// geçti" dedi ve kullanıcıya uyarı çıkmadı.
+func TestChangeWithoutAnyTestIsQuestionedThenFlagged(t *testing.T) {
+	res, p, err := runChecked(t, approveAll{}, nil,
+		toolCall("1", "edit_file", "ok"), final("Test geçti."), final("Test çalıştırmadım."))
+	if err != nil || res.Answer != "Test çalıştırmadım." || !strings.Contains(res.Warning, "test yok") {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if m := lastMessage(p); m.Role != llm.RoleUser || !strings.HasSuffix(m.Content, msgUntested) {
+		t.Fatalf("model not questioned: %+v", m)
+	}
+}
+
+func TestUntestedChangeVariants(t *testing.T) {
+	edit, run := toolCall("1", "edit_file", "ok"), toolCall("2", "cmd", "go test ./...")
+	both := toolCall("1", "edit_file", "ok")
+	both.ToolCalls = append(both.ToolCalls, toolCall("2", "edit_file", "fail").ToolCalls...)
+	for name, tc := range map[string]struct {
+		approver approveAll
+		results  []error
+		replies  []llm.Message
+		calls    int
+		warning  string
+	}{
+		"tested after the question": {results: []error{nil}, replies: []llm.Message{edit, final("Bitti."), run, final("Bitti.")}, calls: 4},
+		"tested before the answer":  {results: []error{nil}, replies: []llm.Message{edit, run, final("Bitti.")}, calls: 3},
+		"failed test":               {results: []error{errExit}, replies: []llm.Message{edit, run, final("Bitti."), final("Bitti.")}, calls: 4, warning: "go test ./..."},
+		"masked result":             {results: []error{nil}, replies: []llm.Message{edit, toolCall("2", "cmd", "go test ./... | tail -3"), final("Bitti."), final("Bitti.")}, calls: 4, warning: "test yok"},
+		"documentation only":        {replies: []llm.Message{toolCall("1", "edit_file", "README.md"), final("Bitti.")}, calls: 2},
+		"code and documentation":    {replies: []llm.Message{edit, toolCall("2", "edit_file", "README.md"), final("Bitti."), final("Bitti.")}, calls: 4, warning: "test yok"},
+		"user refused the test":     {approver: approveAll{denyTests: true}, replies: []llm.Message{edit, run, final("Bitti.")}, calls: 3, warning: "test yok"},
+		"only a question":           {replies: []llm.Message{toolCall("1", "read_file", "a"), final("Bitti.")}, calls: 2},
+		"failed edit":               {replies: []llm.Message{toolCall("1", "edit_file", "bad"), final("Olmadı."), final("Olmadı.")}, calls: 3}, // yarım iş sorusu
+	} {
+		res, p, err := runChecked(t, tc.approver, tc.results, tc.replies...)
+		if err != nil || len(p.calls) != tc.calls || (tc.warning == "") != (res.Warning == "") || !strings.Contains(res.Warning, tc.warning) {
+			t.Errorf("%s: calls=%d res=%+v err=%v", name, len(p.calls), res, err)
+		}
+	}
+
+	// Geri alınan adımda dosya değişmemiştir.
+	for ref, want := range map[string]bool{"r1": false, "": true} {
+		p := &scriptedProvider{replies: []llm.Message{both, final("Olmadı."), final("Olmadı."), final("Olmadı.")}}
+		tools := &checkTools{fakeTools: fakeTools{outputs: map[string]string{"edit_file": "done"}}}
+		res, err := New(p, tools, nil, Config{Approver: approveAll{}, Checkpointer: rollbackOnly(ref)}).Run(context.Background(), "x")
+		if err != nil || strings.Contains(res.Warning, "test yok") != want {
+			t.Errorf("rollback %q: res=%+v err=%v", ref, res, err)
+		}
+	}
+}
+
+// rollbackOnly, her adımda aynı referansı verir; boşsa checkpoint alınamamıştır.
+type rollbackOnly string
+
+func (r rollbackOnly) Create(context.Context, string) (string, error) {
+	if r == "" {
+		return "", errors.New("no git")
+	}
+	return string(r), nil
+}
+
+func (rollbackOnly) Rollback(context.Context, string) ([]string, error) { return []string{"a"}, nil }
+
+// Çökmeden önce yapılan ve test edilmeyen değişiklik sürdürmede de bilinir.
+func TestResumeRemembersUntestedChange(t *testing.T) {
+	history := []llm.Message{
+		{Role: llm.RoleSystem, Content: "s"}, {Role: llm.RoleUser, Content: "düzelt"},
+		toolCall("1", "edit_file", "ok"), {Role: llm.RoleTool, ToolCallID: "1", Content: WrapUntrusted("edit_file", "done")},
+	}
+	p := &scriptedProvider{replies: []llm.Message{final("Test geçti."), final("Test etmedim.")}}
+	res, err := New(p, &checkTools{}, nil, Config{}).Resume(context.Background(), history, "")
+	if err != nil || res.Answer != "Test etmedim." || !strings.Contains(res.Warning, "test yok") {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
 }

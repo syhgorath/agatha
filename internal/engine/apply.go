@@ -68,6 +68,7 @@ func (t *ApplyTool) Assess(argsJSON string) security.Assessment {
 	if err == nil {
 		err = t.git.CheckChange(ctx, ch)
 	}
+	as.Docs = security.OnlyDocs(ch.Files...)
 	if err != nil {
 		as.Err = err
 		return as

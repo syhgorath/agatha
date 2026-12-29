@@ -112,6 +112,7 @@ Motor, `bash_exec` ile çalışan test komutlarının (`go test`, `npm test`, `p
 
 - Düşen bir test ancak aynı ya da daha geniş bir koşu geçince düşmüş sayılmaktan çıkar. `| tail` gibi çıkış kodunu gizleyen bir komutun başarısı kanıt sayılmaz.
 - Kullanıcı test komutunu reddettiyse model yeniden zorlanmaz, ama uyarı kalır.
+- Dosyalar değiştiği halde oturumda sonucu görülen hiçbir test yoksa cevap yine bir kez sorgulanır ve uyarıyla gösterilir. Yalnızca belge (`.md`, `.markdown`, `.rst`, `.adoc`) değiştiren ya da değişikliği geri alınan adımlar sayılmaz. Bu kural `edit_file` ve `apply_subagent_changes` ile yapılan değişiklikleri görür; kabuk komutlarının değiştirdiği dosyaları görmez.
 - Durum, `--resume` ile sürdürülen oturumda konuşma geçmişinden yeniden kurulur.
 ### 6. Workspace Root Jail (Path Traversal Koruması) ve Mutating Rollback
 

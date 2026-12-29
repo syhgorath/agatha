@@ -116,6 +116,10 @@ type Assessment struct {
 	// böyle sayılmaz.
 	Transactional bool
 
+	// Docs, yalnızca belge değiştiren bir düzenlemedir (ör. README.md): hiç test
+	// çalıştırılmamış olması sorun sayılmaz.
+	Docs bool
+
 	// Check doluysa çağrı bir test komutudur; motor sonucunu izler.
 	Check *TestCheck
 

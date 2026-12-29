@@ -57,7 +57,13 @@ func (t *EditFileTool) Definition() llm.ToolDef {
 func (t *EditFileTool) Assess(argsJSON string) security.Assessment {
 	p, err := t.prepare(argsJSON)
 	if err != nil {
-		return security.Assessment{Decision: security.PolicyRequiresApproval, Err: err}
+		// Sürdürülen oturumda, yapılmış bir düzenleme yeniden değerlendirilince
+		// old_text artık bulunmaz; motor onun bir düzenleme olduğunu yine bilmeli.
+		var args struct {
+			Path string `json:"path"`
+		}
+		_ = json.Unmarshal([]byte(argsJSON), &args)
+		return security.Assessment{Decision: security.PolicyRequiresApproval, Err: err, Transactional: true, Docs: security.OnlyDocs(args.Path)}
 	}
 	rel, _ := filepath.Rel(t.realRoot(), p.path)
 	kind := "edit_file "
@@ -67,6 +73,7 @@ func (t *EditFileTool) Assess(argsJSON string) security.Assessment {
 	return security.Assessment{
 		Decision:      security.PolicyRequiresApproval,
 		Transactional: true,
+		Docs:          security.OnlyDocs(p.path),
 		Risk:          security.RiskMedium,
 		Summary:       fmt.Sprintf("%s%s (+%d, -%d)", kind, filepath.ToSlash(rel), lineCount(p.added), lineCount(p.removed)),
 		Detail:        preview(p.removed, p.added),

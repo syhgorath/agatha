@@ -46,7 +46,7 @@ func (m *resumeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.resumedSeen = req.Messages
 		m.mu.Unlock()
 		reply = edit("c2")
-	case last.Role == llm.RoleTool && last.ToolCallID == "c2":
+	case last.Role == llm.RoleTool && last.ToolCallID == "c2", strings.Contains(last.Content, "no test run in this session"):
 		reply = map[string]any{"role": "assistant", "content": "bitti"}
 	default:
 		reply = edit("c1")
