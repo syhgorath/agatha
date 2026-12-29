@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -182,5 +183,38 @@ func TestCloseStopsShell(t *testing.T) {
 	tool.Close()
 	if _, err := tool.Execute(context.Background(), args("true")); err == nil {
 		t.Fatal("expected error after Close")
+	}
+}
+
+// Var olmayan bir pakete yapılan "go test" düşen bir test değildir: sonradan
+// geçen gerçek koşu onu kapatır. Gerçekten düşen testler kapanmaz.
+func TestMissingTestTargetIsCoveredByARealRun(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "tarih"), 0o755)
+	os.MkdirAll(filepath.Join(root, "fiyat"), 0o755)
+	tool := New(root)
+	check := func(command, workdir string) security.TestCheck {
+		t.Helper()
+		as := tool.Assess(fmt.Sprintf(`{"command":%q,"workdir":%q}`, command, workdir))
+		if as.Err != nil || as.Check == nil {
+			t.Fatalf("%s: %+v", command, as)
+		}
+		return *as.Check
+	}
+	pass := check("go test ./tarih", ".")
+	for _, c := range []struct {
+		command, workdir string
+		covered          bool
+	}{
+		{"go test ./tarih", "tarih", true}, {"go test ./yok/...", ".", true},
+		{"go test ./fiyat", ".", false}, {"go test ./...", "tarih", false}, {"go test ./yok ./fiyat", ".", false},
+		{"go test", "fiyat", false}, {"go test uzun/yok", ".", false}, {"pytest ./yok", ".", false},
+	} {
+		if got := pass.Covers(check(c.command, c.workdir)); got != c.covered {
+			t.Errorf("%s (%s): covered = %v, want %v", c.command, c.workdir, got, c.covered)
+		}
+	}
+	if missing := check("go test ./tarih", "tarih"); missing.Covers(check("go test ./yok", ".")) {
+		t.Error("a run without tests counts as a pass")
 	}
 }
