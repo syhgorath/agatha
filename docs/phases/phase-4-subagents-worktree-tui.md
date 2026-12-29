@@ -7,6 +7,8 @@ Bu fazın temel amacı, tekil ajan yürütme döngüsünü birden fazla paralel 
 - **Alt Ajan Ölçekleme:** Ana orkestratörün karmaşık görevleri bağımsız alt görevlere bölerek eşzamanlı olarak yürütmesi.
 - **Git Worktree İzolasyonu:** Her alt ajanın ana çalışma dizinini kirletmeden, `.agent-worktrees/<task_id>` altında kendi izole alanında çalışması.
 - **TUI Kokpit Arayüzü:** Terminal alanını verimli kullanarak sol panelde ajanların düşünce ve karar akışını, sağ panelde ise canlı PTY terminal çıktılarını izleme olanağı.
+> **Uygulama notu (Faz 4a):** Aşağıdaki iskeletler ilk tasarımdır. Uygulanan `internal/engine/subagent.go` salt okunur alt ajanı aynı motorla çalıştırır; sözleşme [Araç Sözleşmeleri §3](../architecture/02-security-and-tool-contracts.md) içindedir. Dilimler: [yol haritası](../roadmap.md).
+
 ## 2. Mimari Bileşenler
 
 | Bileşen | Dosya Yolu | Temel İşlev ve Sorumluluklar |

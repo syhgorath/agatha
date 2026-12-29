@@ -91,6 +91,8 @@ Model boş bir yanıt verirse (ne metin ne araç çağrısı; düşünme modelle
 
 Model sunucusuna giden istek geçici bir hatayla (429, 5xx, bağlantı reddi/kopması, zaman aşımı) başarısız olursa 1 sn ve 3 sn arayla en fazla 3 kez denenir; sunucu `Retry-After` gönderirse (en fazla 60 sn) ona uyulur, Ctrl+C beklemeyi keser. Art arda 3 başarısız denemeden sonra devre kesici açılır ve 60 sn boyunca sunucuya gidilmeden hemen hata dönülür (daemon'da tüm oturumlar aynı kesiciyi paylaşır); oturum `failed` olur ve `--resume` ile sürdürülebilir.
 
+Model, çok dosya okumayı gerektiren bir araştırmayı `spawn_subagent` ile salt okunur bir alt ajana verebilir. Alt ajan kendi bağlamında çalışır, dosya değiştiremez, komut çalıştıramaz ve yalnızca en fazla beş maddelik bir rapor döner. Harcadığı token oturumun bütçesinden düşer. Kapatmak için `--no-subagents`.
+
 Oturum başına token bütçesi `--token-budget` ile verilir (varsayılan 100000, env `AGENTD_TOKEN_BUDGET`, 0: sınırsız). Her çağrıda sağlayıcının bildirdiği ile yerel tahminin büyüğü sayılır; bir sonraki çağrı bütçeyi aşacaksa yapılmaz ve oturum durur (`--resume` ile yeni bütçeyle sürdürülebilir). Sağlayıcı ile tahmin %5'ten fazla ayrışırsa audit'e bir kez `token_usage_drift` yazılır.
 
 `--reasoning-effort none|low|medium|high` (env `AGENTD_REASONING_EFFORT`) düşünme modellerinde akıl yürütme düzeyini isteğe yazar; verilmezse alan gönderilmez ve sunucunun varsayılanı geçerlidir. Ollama'da `none` düşünmeyi kapatır. `qwen3:8b` ile tek satırlık bir düzeltmede düşünme açıkken 6/6, kapalıyken 5/5 başarılı oldu ve kapalı kip yaklaşık 8 kat hızlıydı (ort. 0,8 sn'ye karşı 6,4 sn); ama UTF-8 tersine çevirme gibi düşünce isteyen bir düzeltmede açıkken 3/3, kapalıyken 0/3. Varsayılan (sunucunun kendi ayarı) önerilir.

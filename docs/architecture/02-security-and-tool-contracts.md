@@ -59,6 +59,15 @@ Ana ajan (`orchestrator`) karmaşık veya çok adımlı bir alt görev başlatt�
 - **Maksimum Adım (Max Turns):** 15 döngü.
 - **Yetki Profili:** Yalnızca `read-only` (araştırma/analiz alt ajanı) veya `workspace-write` (kodlama alt ajanı).
 - **Dönüş Formatı:** Alt ajan tüm ara loglarını kendi bağlamında bırakır; ana ajana yalnızca `status` (`success`/`failed`), `summary` (en fazla 5 madde) ve `modified_files` listesini döner.
+
+**Uygulanan kısım (Faz 4a):** `spawn_subagent` aracı (`task`) salt okunur bir alt ajanı çalıştırır ve bitmesini bekler. `workspace-write` profili git worktree yalıtımıyla birlikte Faz 4b'de gelir; o zamana kadar reddedilir.
+
+- Alt ajanın yalnızca `read_file` ve `list_dir` araçları vardır; komut çalıştıramaz, MCP araçlarını kullanamaz ve alt ajan başlatamaz. Bu yüzden onay istenmez.
+- Ana konuşmayı ve proje hafızasını görmez; görev metni ile `AGENT.md` notlarını alır.
+- Rapora motorun saydığı `files_read` eklenir (modelin beyanı değildir). Hiç dosya okumadan ya da açılmamış bir dosyayı anlatarak yazılan rapor bir kez geri çevrilir. Yine dosya okunmadıysa rapor atılır ve `failed` sayılır; açılmamış dosyalar kaldıysa `cited_but_not_read` alanında ana ajana bildirilir.
+- Harcadığı token ana oturumun bütçesinden düşer. Kalan pay 3000 token'ın altındaysa başlatılmaz.
+- Oturumu `parent_session_id` ile ana oturuma bağlıdır, `agentd sessions` listesinde görünmez ve tek başına sürdürülemez.
+- `--no-subagents` aracı kapatır.
 ### 4. Hassas Veri Redaksiyonu (Outgoing Context Redaction)
 
 Komut denylist'ine ek olarak, `read_file` veya `bash_exec` çıktıları LLM'e gönderilmeden önce çalışan çift yönlü regex/entropi redaksiyon filtresi uygulanır:

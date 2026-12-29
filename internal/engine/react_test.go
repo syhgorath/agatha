@@ -44,7 +44,7 @@ func (f *fakeTools) Definitions() []llm.ToolDef {
 
 func (f *fakeTools) Assess(name, args string) security.Assessment {
 	switch name {
-	case "read_file":
+	case "read_file", "list_dir":
 		return security.Assessment{Decision: security.PolicyAllowed}
 	case "nuke":
 		return security.Assessment{Decision: security.PolicyBlocked}

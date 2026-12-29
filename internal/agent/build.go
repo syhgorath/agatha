@@ -58,6 +58,8 @@ type Options struct {
 	// workspace için tanımlı sunucular başlatılır, araçları kaydedilir.
 	MCP     *mcp.Config
 	Version string // MCP sunucularına bildirilen istemci sürümü
+	// NoSubAgents, spawn_subagent aracını kapatır.
+	NoSubAgents bool
 
 	Store    *store.Store // nil: kalıcılık kapalı
 	Audit    *audit.Logger
@@ -176,6 +178,9 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 		}}
 	cfg.TokenBudget = o.TokenBudget
 	sess.Engine = engine.New(provider, registry, o.Bus, cfg)
+	if !o.NoSubAgents {
+		registry.Register(engine.NewSpawnTool(sess.Engine, tools.NewReadOnlyRegistry(root)))
+	}
 	return sess, nil
 }
 

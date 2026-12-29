@@ -308,11 +308,20 @@ type SessionInfo struct {
 	OwnerStarted                 string
 }
 
-// ListSessions, arşivlenmemiş oturumları en yeniden eskiye döner (limit <= 0: hepsi).
+// ListSessions, arşivlenmemiş oturumları en yeniden eskiye döner (limit <= 0:
+// hepsi). Alt ajan oturumları listelenmez: kullanıcı onlara bağlanamaz.
 func (s *Store) ListSessions(ctx context.Context, limit int) ([]SessionInfo, error) {
+	return s.listSessions(ctx, limit, false)
+}
+
+func (s *Store) listSessions(ctx context.Context, limit int, subAgents bool) ([]SessionInfo, error) {
 	q := `SELECT id, status, workspace_path, model_profile, created_at, updated_at,
 		COALESCE(owner_pid, 0), COALESCE(owner_started, '')
-		FROM sessions WHERE archived_at IS NULL ORDER BY created_at DESC`
+		FROM sessions WHERE archived_at IS NULL`
+	if !subAgents {
+		q += " AND parent_session_id IS NULL"
+	}
+	q += " ORDER BY created_at DESC"
 	if limit > 0 {
 		q += " LIMIT " + strconv.Itoa(limit)
 	}
@@ -361,7 +370,7 @@ const ResumeWindow = 24 * time.Hour
 // olmadığını söyler.
 func (s *Store) Recover(ctx context.Context, alive func(pid int, started string) bool) (RecoveryReport, error) {
 	var rep RecoveryReport
-	list, err := s.ListSessions(ctx, 0)
+	list, err := s.listSessions(ctx, 0, true)
 	if err != nil {
 		return rep, err
 	}

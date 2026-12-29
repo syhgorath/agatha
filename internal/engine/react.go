@@ -96,6 +96,7 @@ type Config struct {
 	MaxSteps      int
 	SystemPrompt  string
 	SessionID     string
+	ParentID      string            // alt ajan oturumunda ana oturumun kimliği
 	Model         string            // audit kaydı için
 	Approver      security.Approver // nil: her onay isteği reddedilir
 	Redactor      *redact.Redactor  // nil: yalnızca yerleşik kurallar uygulanır
@@ -112,7 +113,10 @@ type Config struct {
 	Logger        *slog.Logger      // kullanıcıya uyarılar; nil: yazılmaz
 	ReadOnly      bool              // oturum kaydı için (sürdürmede aynı araç seti)
 	ProjectMemory string            // önceki oturumların onaylı notları (redakte); asıl isteğe eklenir
-	TokenBudget   int               // oturum başına en fazla token (prompt + completion); 0: sınırsız
+	// checkAnswer doluysa nihai cevap bir kez denetlenir; boş olmayan sonuç
+	// modele geri gönderilir (alt ajanın okumadan rapor yazması).
+	checkAnswer func(answer string) string
+	TokenBudget int // oturum başına en fazla token (prompt + completion); 0: sınırsız
 }
 
 // Recorder, motorun kalıcı kayıt deposudur (store.Store bunu sağlar).
@@ -162,10 +166,11 @@ type Engine struct {
 	spent   int  // bütçeye sayılan token (güvenli taraf: sağlayıcı ile tahminin büyüğü)
 	drifted bool // token_usage_drift bu oturumda bildirildi mi
 
-	failures   map[string]int // başarısız (araç, argüman, hata) üçlüleri; başarılı bir değişiklik sıfırlar
-	stepFailed bool           // son araç adımında bir değişiklik (edit_file, onaylı komut) hata verdi
-	failNudged bool           // o hatadan sonraki metin cevabı bir kez sorgulandı
-	verify     verification   // test koşularının son durumu
+	failures      map[string]int // başarısız (araç, argüman, hata) üçlüleri; başarılı bir değişiklik sıfırlar
+	stepFailed    bool           // son araç adımında bir değişiklik (edit_file, onaylı komut) hata verdi
+	failNudged    bool           // o hatadan sonraki metin cevabı bir kez sorgulandı
+	verify        verification   // test koşularının son durumu
+	answerChecked bool           // cfg.checkAnswer cevabı bir kez geri çevirdi
 
 	denied     map[string]bool // reddedilen (araç, argüman) çiftleri
 	allowances []allowance     // oturum boyu izinler
@@ -217,6 +222,14 @@ func New(provider llm.Provider, tools Executor, bus *events.Bus, cfg Config) *En
 	return e
 }
 
+// traceID, alt ajanın kayıtlarını ana oturumunkilerle ilişkilendirir.
+func (e *Engine) traceID() string {
+	if e.cfg.ParentID != "" {
+		return e.cfg.ParentID
+	}
+	return e.cfg.SessionID
+}
+
 // State, motorun anlık durumunu döner.
 func (e *Engine) State() types.State { return e.state }
 
@@ -240,7 +253,7 @@ func (e *Engine) Run(ctx context.Context, prompt string) (*Result, error) {
 		if e.cfg.Store == nil {
 			return nil
 		}
-		return e.cfg.Store.CreateSession(ctx, store.Session{ID: e.cfg.SessionID, TraceID: e.cfg.SessionID,
+		return e.cfg.Store.CreateSession(ctx, store.Session{ID: e.cfg.SessionID, TraceID: e.traceID(), ParentID: e.cfg.ParentID,
 			ModelProfile: e.cfg.Model, WorkspacePath: e.cfg.Workspace, ReadOnly: e.cfg.ReadOnly,
 			OwnerPID: e.cfg.OwnerPID, OwnerStarted: e.cfg.OwnerStarted})
 	})
@@ -342,7 +355,11 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 	e.lastPrompt, e.lastLen = 0, 0
 	defs := e.tools.Definitions()
 
-	e.audit(audit.Record{Event: audit.EventSessionStart, Model: e.cfg.Model})
+	started := audit.Record{Event: audit.EventSessionStart, Model: e.cfg.Model}
+	if e.cfg.ParentID != "" {
+		started.Detail = "parent=" + e.cfg.ParentID
+	}
+	e.audit(started)
 	if err := setup(ctx); err != nil {
 		e.audit(audit.Record{Event: audit.EventDBWriteFailed, Error: err.Error()})
 		return res, e.fail(ctx, 0, fmt.Errorf("store: %w", err))
@@ -441,6 +458,14 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 			// Son araç çağrısı başarısızken gelen metin cevabı bir kez sorgulanır:
 			// gerçek denemede model "düzeltmeye çalışacağım" deyip bitirdi ve
 			// oturum yarım işle "tamamlandı" sayıldı.
+			if e.cfg.checkAnswer != nil && !e.answerChecked {
+				if note := e.cfg.checkAnswer(msg.Content); note != "" {
+					e.answerChecked = true
+					e.messages = append(e.messages, llm.Message{Role: llm.RoleUser, Content: note})
+					e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "unsupported_report", Detail: e.redact(note)})
+					continue
+				}
+			}
 			problem, warning := e.verify.problem()
 			if problem != "" && !e.verify.asked && !e.verify.denied {
 				// Son testler düşerken ya da değişiklik test edilmeden verilen
@@ -968,7 +993,9 @@ func (e *Engine) auditLLM(step int, c *llm.Completion, d time.Duration) {
 // saveMessages, konuşma geçmişini depoya redakte ederek yazar. Başarısızlık
 // oturumu durdurmaz (yalnızca sürdürmeyi imkânsız kılar); audit'e düşülür.
 func (e *Engine) saveMessages(ctx context.Context) {
-	if e.cfg.Store == nil {
+	// Alt ajan tek başına sürdürülemez: ana oturum sürdürülünce model onu
+	// gerekirse yeniden başlatır. Geçmişi olmadığı için Recover onu "failed" yapar.
+	if e.cfg.Store == nil || e.cfg.ParentID != "" {
 		return
 	}
 	out := make([]llm.Message, len(e.messages))
@@ -1017,7 +1044,7 @@ func (e *Engine) publish(ctx context.Context, kind types.Kind, payload any) {
 	ev := types.Envelope{
 		ID:        newID(),
 		SessionID: e.cfg.SessionID,
-		TraceID:   e.cfg.SessionID,
+		TraceID:   e.traceID(),
 		Version:   1,
 		Timestamp: time.Now().UTC(),
 		Kind:      kind,
