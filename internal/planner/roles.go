@@ -197,6 +197,23 @@ func (p *Plan) Contracts() []string {
 	return out
 }
 
+// testLast, planın sonundaki test görevlerini bütün kod görevlerine bağlar.
+// Gerçek denemede model birini unuttu: test o görevden önce çalışabilir, reddi
+// de ona ulaşmazdı. Ardından kod yazılan bir test görevi sonda değildir.
+func (p *Plan) testLast() {
+	code := slices.DeleteFunc(p.Leaves(), func(n *Node) bool { return !n.Writes || n.Role == Writer })
+	for _, gate := range p.Leaves() {
+		if gate.Role != DevOps || slices.ContainsFunc(code, func(n *Node) bool { return p.reaches(n, gate.ID) }) {
+			continue
+		}
+		for _, n := range code {
+			if !p.reaches(gate, n.ID) {
+				gate.DependsOn = append(gate.DependsOn, n.ID)
+			}
+		}
+	}
+}
+
 // TestedTogether, kod değiştiren bütün görevlerin birleşik halinin bir devops
 // görevinde testten geçtiğini söyler.
 func (p *Plan) TestedTogether() bool {

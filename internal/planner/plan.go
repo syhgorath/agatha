@@ -122,7 +122,11 @@ func Parse(request, answer string) (*Plan, error) {
 			Description: strings.TrimSpace(t.Description), DoneWhen: t.DoneWhen, DependsOn: t.DependsOn, Role: role, Writes: role.Writes(), Status: Draft})
 	}
 	p.Nodes = append(p.Nodes, leaves...)
-	return p, p.validate()
+	if err := p.validate(); err != nil {
+		return p, err
+	}
+	p.testLast()
+	return p, nil
 }
 
 // validate, planın çalıştırılabilir bir graf olduğunu denetler.

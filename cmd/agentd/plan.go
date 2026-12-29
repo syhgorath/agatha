@@ -264,6 +264,12 @@ func planRun(ctx context.Context, common *commonFlags, svc *services, logOut *he
 		return 1
 	case unfinished > 0:
 		fmt.Fprintf(env.stderr, "\n%d görev bitmedi\n", unfinished)
+		if slices.ContainsFunc(rec.Plan.Leaves(), func(n *planner.Node) bool {
+			return n.Status == planner.Failed && strings.Contains(n.Note, engine.ErrTokenBudget.Error())
+		}) {
+			fmt.Fprintf(env.stderr, "Token sınırına takılan görev var: görevi küçült ya da sınırı yükselt, ör. agentd plan run --plan %s --subagent-tokens %d --token-budget %d\n",
+				rec.ID, 2*o.SubAgentTokens, max(2*o.TokenBudget, 0))
+		}
 		return 1
 	}
 	if wrote > 1 && !rec.Plan.TestedTogether() {

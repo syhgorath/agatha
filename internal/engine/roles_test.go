@@ -79,7 +79,7 @@ func TestRolePermissionsAreEnforced(t *testing.T) {
 	s, tp, err := runPlan(t, ap, nil, p, map[string][]llm.Message{
 		"T1": {sh("touch kacak"), write("main.go", "x"), write("docs/api.md", "sözleşme"), final("- sözleşme yazıldı")},
 		"T2": {toolCall("e", "edit_file", `{"path":"docs/api.md","old_text":"sözleşme","new_text":"başka"}`), write("main.go", "kod"), final("- kod"), final("- test yok")},
-		"T3": {write("main.md", "belge"), final("- belge")},
+		"T3": {readA, write("main.md", "belge"), final("- belge")},
 	}, nil)
 	if err != nil || planStatuses(p) != "t1=DONE t2=DONE t3=DONE" {
 		t.Fatalf("%s err=%v notes=%q %q %q", planStatuses(p), err, p.Node("t1").Note, p.Node("t2").Note, p.Node("t3").Note)
@@ -154,6 +154,37 @@ func TestLeafTaskCarriesTheFindings(t *testing.T) {
 	want := WrapUntrusted("review", sl.Feedback)
 	if !strings.Contains(builder, "Another agent fixes the others:\n"+want) || !strings.Contains(gate, "You rejected an earlier version") || !strings.Contains(gate, want) {
 		t.Fatalf("%q\n%q", builder, gate)
+	}
+}
+
+// Yazar, anlattığı projeden bir şey okumadan belge yazamaz (gerçek modelde görüldü).
+func TestWriterMustReadFirst(t *testing.T) {
+	p := planOf(roleNode("t1", planner.Writer))
+	s, tp, err := runPlan(t, approveAll{}, nil, p, map[string][]llm.Message{
+		"T1": {write("README.md", "uydurma"), readA, write("README.md", "gerçek"), final("- belge")},
+	}, nil)
+	got, _ := os.ReadFile(filepath.Join(s.dir, "README.md"))
+	if err != nil || planStatuses(p) != "t1=DONE" || string(got) != "gerçek" {
+		t.Fatalf("%s %q note=%q err=%v", planStatuses(p), got, p.Node("t1").Note, err)
+	}
+	if out := lastTool(tp.calls["T1"][1]); !strings.Contains(out, "you have not read any file") {
+		t.Errorf("first write: %q", out)
+	}
+}
+
+func TestUnreadProject(t *testing.T) {
+	for _, c := range []struct {
+		files, read []string
+		want        bool
+	}{
+		{[]string{"a.go", "README.md"}, nil, true},
+		{[]string{"a.go", "README.md"}, []string{"readme.md"}, true}, // yalnızca yazacağı belgeyi okudu
+		{[]string{"a.go", "README.md"}, []string{"a.go"}, false},
+		{[]string{"README.md"}, nil, false}, {nil, nil, false}, // okunacak başka dosya yok
+	} {
+		if got := unreadProject(c.files, &recordingTools{files: c.read})("README.md"); got != c.want {
+			t.Errorf("%v read %v: %v", c.files, c.read, got)
+		}
 	}
 }
 
@@ -235,7 +266,7 @@ func TestDevOps(t *testing.T) {
 		t.Errorf("system prompt = %q", sys)
 	}
 	var offered []string
-	for _, d := range (scopedTools{tools.NewWorkspaceRegistry(t.TempDir()), planner.DevOps, nil}).Definitions() {
+	for _, d := range (scopedTools{Executor: tools.NewWorkspaceRegistry(t.TempDir()), role: planner.DevOps}).Definitions() {
 		offered = append(offered, d.Function.Name)
 	}
 	if slices.Contains(offered, "edit_file") || !slices.Contains(offered, "read_file") {

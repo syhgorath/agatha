@@ -128,6 +128,8 @@ type Config struct {
 	// istemez (bkz. autoEdits).
 	isolated    bool
 	TokenBudget int // oturum başına en fazla token (prompt + completion); 0: sınırsız
+	// SubAgentTokens, bir alt ajanın en fazla token'ıdır; 0: DefaultSubAgentTokens.
+	SubAgentTokens int
 }
 
 // Recorder, motorun kalıcı kayıt deposudur (store.Store bunu sağlar).

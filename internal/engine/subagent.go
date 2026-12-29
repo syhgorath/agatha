@@ -24,11 +24,12 @@ const SpawnToolName = "spawn_subagent"
 
 // Alt ajan sınırları (docs/specs/configuration-schema.md: subagent_*).
 const (
-	SubAgentMaxSteps  = 15
-	subAgentMaxTokens = 30000
-	subAgentShare     = 30 // kalan ana bütçenin en fazla yüzdesi
-	// subAgentMinTokens altında bir alt ajan tek dosya bile okuyamadan biter.
-	subAgentMinTokens = 3000
+	SubAgentMaxSteps = 15
+	// DefaultSubAgentTokens, bir alt ajanın varsayılan en fazla token'ıdır (Config.SubAgentTokens).
+	DefaultSubAgentTokens = 30000
+	subAgentShare         = 30 // kalan ana bütçenin en fazla yüzdesi
+	// MinSubAgentTokens altında bir alt ajan tek dosya bile okuyamadan biter.
+	MinSubAgentTokens = 3000
 	// maxParallelSubAgents, aynı anda çalışan en fazla alt ajandır.
 	maxParallelSubAgents = 3
 
@@ -257,7 +258,12 @@ func (t *SpawnTool) runWriter(ctx context.Context, cfg Config, args spawnArgs) (
 	tools, closeTools := t.Write.Tools(wt.Root)
 	defer closeTools()
 
-	rec := &recordingTools{Executor: scopedTools{tools, args.Role, args.Locked}}
+	scope := scopedTools{Executor: tools, role: args.Role, locked: args.Locked}
+	rec := &recordingTools{}
+	if args.Role == planner.Writer {
+		scope.unread = unreadProject(t.parent.projectFiles(ctx), rec)
+	}
+	rec.Executor = scope
 	cfg.SystemPrompt, cfg.Workspace, cfg.ReadOnly = rolePrompt(writeAgentPrompt, args.Role), wt.Root, false
 	cfg.Checkpointer, cfg.isolated = wt.Checkpointer, true
 	cfg.Approver = &childApprover{inner: t.parent.cfg.Approver, turn: t.parent.approvalTurn, id: cfg.SessionID, task: t.parent.redact(task), root: wt.Root, diff: func() string {
@@ -428,22 +434,26 @@ func firstRunes(s string, n int) string {
 }
 
 // subAgentBudget, alt ajanın bütçesini başlatıldığı andaki kalan üzerinden
-// hesaplar ve ayırır: min(30000, kalan * 0.30); plan çalıştırırken
-// min(30000, kalan). Aynı anda çalışanlara
+// hesaplar ve ayırır: min(sınır, kalan * 0.30); plan çalıştırırken
+// min(sınır, kalan). Sınır Config.SubAgentTokens'tır. Aynı anda çalışanlara
 // ayrılanların toplamı kalanı aşamaz. releaseBudget ile bırakılır.
 func (e *Engine) subAgentBudget() (int, error) {
 	e.subMu.Lock()
 	defer e.subMu.Unlock()
+	limit := e.cfg.SubAgentTokens
+	if limit <= 0 {
+		limit = DefaultSubAgentTokens
+	}
 	if e.cfg.TokenBudget <= 0 {
-		return subAgentMaxTokens, nil
+		return limit, nil
 	}
 	left := e.cfg.TokenBudget - e.spent
-	budget := min(subAgentMaxTokens, left-e.reserved)
+	budget := min(limit, left-e.reserved)
 	if !e.planRun { // plan çalıştıran oturumun kendisi token harcamaz, pay ayırması gerekmez
 		budget = min(budget, left*subAgentShare/100)
 	}
-	if budget < subAgentMinTokens {
-		return 0, fmt.Errorf("BUDGET: not enough token budget left for a sub-agent (%d available, %d needed); do the work yourself: %w", max(budget, 0), subAgentMinTokens, ErrTokenBudget)
+	if budget < MinSubAgentTokens {
+		return 0, fmt.Errorf("BUDGET: not enough token budget left for a sub-agent (%d available, %d needed); do the work yourself: %w", max(budget, 0), MinSubAgentTokens, ErrTokenBudget)
 	}
 	e.reserved += budget
 	return budget, nil

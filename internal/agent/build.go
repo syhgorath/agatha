@@ -49,6 +49,7 @@ type Options struct {
 	ContextTokens   int    // modelin bağlam penceresi; 0: sıkıştırma kapalı
 	ReasoningEffort string // none|low|medium|high; "": gönderilmez (sunucu varsayılanı)
 	TokenBudget     int    // oturum başına en fazla token; 0: sınırsız
+	SubAgentTokens  int    // alt ajan (plan görevi) başına en fazla token; 0: varsayılan
 	// Breaker, sağlayıcı devre kesicisidir; daemon tüm oturumlara aynısını verir.
 	// nil: bu oturuma özel bir tane kurulur.
 	Breaker *llm.Breaker
@@ -192,7 +193,7 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 					Detail: fmt.Sprintf("retry in %s", wait)})
 			}
 		}}
-	cfg.TokenBudget = o.TokenBudget
+	cfg.TokenBudget, cfg.SubAgentTokens = o.TokenBudget, o.SubAgentTokens
 	sess.Engine = engine.New(provider, registry, o.Bus, cfg)
 	if !o.NoSubAgents {
 		spawn := engine.NewSpawnTool(sess.Engine, tools.NewReadOnlyRegistry(root))
