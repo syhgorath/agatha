@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -329,7 +330,9 @@ func mismatchHint(content, old string) string {
 // ayrıldıkları satırı dosyadaki gerçek satırlarla birlikte gösterir. Gerçek
 // denemelerde model iki fonksiyonun arasındaki yorum satırını ya da "package"
 // ile fonksiyon arasındaki her şeyi atlayıp aynı hatayı tekrarladı. Hiçbir
-// satır uymuyorsa yalnızca kısa bir dosyanın tamamı gösterilir.
+// satır uymuyorsa yalnızca kısa bir dosyanın tamamı gösterilir. old_text'teki
+// fonksiyon dosyada var ama ortak bölüm onun içinde değilse fonksiyonun gerçek
+// hali gösterilir: ölçümde modeller dosyayı okumadan gövdeyi tahmin etti.
 func divergenceHint(content, old string) string {
 	want := trimBlankLines(strings.Split(old, "\n"))
 	if len(want) == 0 {
@@ -338,6 +341,13 @@ func divergenceHint(content, old string) string {
 	lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
 	first, from, n := longestCommonRun(lines, want)
 	quoted := func(l string) string { return fmt.Sprintf("%q", clip(strings.TrimSpace(l))) }
+
+	if at, stop, name := declaration(lines, want); name != "" && (n == 0 || first+n <= at || first >= stop) {
+		var b strings.Builder
+		fmt.Fprintf(&b, ". old_text is not what the file contains, but %s is at line %d. Copy old_text from the real lines, quoted here, with indentation shown as read_file shows it:", name, at+1)
+		writeHintLines(&b, lines, at, min(stop, at+maxHintLines))
+		return b.String()
+	}
 
 	var b strings.Builder
 	end := min(len(lines), first+len(want)+2)
@@ -364,6 +374,53 @@ func divergenceHint(content, old string) string {
 	b.WriteString(". The file has these lines, quoted, with indentation shown as read_file shows it:")
 	writeHintLines(&b, lines, first, end)
 	return b.String()
+}
+
+// declRe, bir fonksiyon ya da tip tanımının satırıdır (Go, Python, JS/TS, Rust).
+var declRe = regexp.MustCompile(`^\s*(?:(?:export|default|async|pub|public|static)\s+)*(?:func|def|function|class|type|fn)\s+(?:\([^)]*\)\s*)?(\w+)`)
+
+// declaration, old_text'in ilk tanımının dosyadaki yerini [at, stop) döner.
+// Aynı adda birden çok tanım varsa hangisinin istendiği bilinmez: name "".
+func declaration(lines, want []string) (at, stop int, name string) {
+	for _, w := range want {
+		if m := declRe.FindStringSubmatch(w); m != nil {
+			name = m[1]
+			break
+		}
+	}
+	if name == "" {
+		return 0, 0, ""
+	}
+	at = -1
+	for i, l := range lines {
+		if m := declRe.FindStringSubmatch(l); m != nil && m[1] == name {
+			if at >= 0 {
+				return 0, 0, ""
+			}
+			at = i
+		}
+	}
+	if at < 0 {
+		return 0, 0, ""
+	}
+	// Tanım, kendi girintisindeki ilk dolu satırda biter; o satır bir kapanış
+	// ayracıysa tanıma dahildir.
+	depth := func(l string) int { indent, _ := splitIndent(l); return indentWidth(indent) }
+	stop = at + 1
+	for i := at + 1; i < len(lines); i++ {
+		l := strings.TrimSpace(lines[i])
+		if l == "" {
+			continue
+		}
+		if depth(lines[i]) <= depth(lines[at]) {
+			if strings.ContainsRune("})", rune(l[0])) {
+				stop = i + 1
+			}
+			break
+		}
+		stop = i + 1
+	}
+	return at, stop, name
 }
 
 func lineBefore(lines []string, i int, quoted func(string) string) string {

@@ -24,6 +24,7 @@ import (
 	"github.com/syhgorath/agatha/internal/redact"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/store"
+	"github.com/syhgorath/agatha/internal/tools/fs"
 )
 
 // DefaultMaxSteps, bir oturumda izin verilen en fazla model çağrısıdır.
@@ -623,6 +624,7 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 	states := make([]*callState, len(calls))
 	var pending []*callState
 	broken := false // bu adımda bir değişiklik reddedildi/başarısız oldu
+	calls, notes := e.packagePaths(calls)
 	autoEdit := e.autoEdits(calls)
 
 	// 1. Değerlendirme.
@@ -630,7 +632,7 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 		e.publish(ctx, types.KindToolCallRequested, types.ToolCallRequested{
 			CallID: call.ID, Tool: call.Function.Name, Arguments: e.redact(call.Function.Arguments), Step: step,
 		})
-		cs := &callState{call: call}
+		cs := &callState{call: call, note: notes[i]}
 		states[i] = cs
 		cs.assess = e.tools.Assess(call.Function.Name, call.Function.Arguments)
 		cs.mutating = cs.assess.Decision != security.PolicyAllowed
@@ -641,7 +643,7 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 		case e.denied[callKey(call)]:
 			cs.output, cs.outcome, cs.verdict = msgDeniedRepeat, "denied", "repeat"
 		case cs.assess.Err != nil:
-			cs.output, cs.outcome = "ERROR: "+cs.assess.Err.Error(), "error"
+			cs.output, cs.outcome = cs.note+"ERROR: "+cs.assess.Err.Error(), "error"
 		case cs.assess.Decision == security.PolicyBlocked:
 			cs.output, cs.outcome = msgBlocked, "blocked"
 		case cs.assess.Decision == security.PolicyRequiresApproval && !e.sessionAllowed(call.Function.Name, cs.assess) &&
@@ -960,7 +962,7 @@ func (e *Engine) applyResponse(cs *callState, r security.Response) security.Verd
 			cs.original = cs.call.Function.Arguments
 			cs.call.Function.Arguments = args
 			cs.assess.Check = re.Check
-			cs.note = msgEdited + e.redact(re.EditValue) + "\n"
+			cs.note += msgEdited + e.redact(re.EditValue) + "\n"
 		}
 		return security.VerdictEdit
 	}
@@ -1273,6 +1275,39 @@ func newID() string {
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
 }
+
+// packagePaths, dosya araçlarının Go paket yolu olarak yazılmış yollarını
+// workspace yoluna çevirir ve modele gösterilecek notları döner. Rol yetkileri,
+// kilitli sözleşmeler ve onay kartı yola baktığı için çevirme her denetimden
+// önce yapılır. Konuşma geçmişindeki çağrılar değişmez.
+func (e *Engine) packagePaths(calls []llm.ToolCall) ([]llm.ToolCall, []string) {
+	out, notes := slices.Clone(calls), make([]string, len(calls))
+	for i, c := range out {
+		if e.cfg.Workspace == "" || !slices.Contains([]string{editToolName, "read_file", "list_dir"}, c.Function.Name) {
+			continue
+		}
+		var args map[string]any
+		if json.Unmarshal([]byte(c.Function.Arguments), &args) != nil {
+			continue
+		}
+		given, _ := args["path"].(string)
+		real, ok := fs.PackagePath(e.cfg.Workspace, given)
+		if !ok {
+			continue
+		}
+		args["path"] = real
+		data, err := json.Marshal(args)
+		if err != nil {
+			continue
+		}
+		out[i].Function.Arguments = string(data)
+		notes[i] = fmt.Sprintf(msgPackagePath, given, real)
+	}
+	return out, notes
+}
+
+// msgPackagePath, çevrilen yolu modele bildirir.
+const msgPackagePath = "NOTE: %q is a Go package path, not a file path; %q was used. Leave out the module name in paths.\n"
 
 // editPath, bir edit_file çağrısının dosyasıdır (okunamazsa "").
 func editPath(argsJSON string) string {
