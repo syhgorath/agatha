@@ -67,23 +67,29 @@ func New(ctx context.Context, workspace, sessionID string) (*Checkpointer, error
 
 // Create, workspace'in şu anki halinin checkpoint'ini alır ve referansını döner.
 func (c *Checkpointer) Create(ctx context.Context, reason string) (string, error) {
-	tree, err := c.snapshot(ctx)
-	if err != nil {
-		return "", err
-	}
-	args := []string{"commit-tree", tree, "-m", "agentd checkpoint: " + reason}
-	if head, err := c.git(ctx, nil, nil, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
-		args = append(args, "-p", strings.TrimSpace(head))
-	}
-	commit, err := c.git(ctx, identityEnv(c.now()), nil, args...)
+	commit, err := c.commitSnapshot(ctx, "agentd checkpoint: "+reason)
 	if err != nil {
 		return "", err
 	}
 	ref := fmt.Sprintf("%s%s/%d", RefPrefix, c.sessionID, c.now().UnixNano())
-	if _, err := c.git(ctx, nil, nil, "update-ref", ref, strings.TrimSpace(commit)); err != nil {
+	if _, err := c.git(ctx, nil, nil, "update-ref", ref, commit); err != nil {
 		return "", err
 	}
 	return ref, nil
+}
+
+// commitSnapshot, workspace'in şu anki halini referanssız bir commit'e yazar.
+func (c *Checkpointer) commitSnapshot(ctx context.Context, message string) (string, error) {
+	tree, err := c.snapshot(ctx)
+	if err != nil {
+		return "", err
+	}
+	args := []string{"commit-tree", tree, "-m", message}
+	if head, err := c.git(ctx, nil, nil, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
+		args = append(args, "-p", strings.TrimSpace(head))
+	}
+	commit, err := c.git(ctx, identityEnv(c.now()), nil, args...)
+	return strings.TrimSpace(commit), err
 }
 
 // Rollback, workspace'i ref'teki hale döndürür: değişen ve silinen dosyalar
@@ -100,28 +106,47 @@ func (c *Checkpointer) Rollback(ctx context.Context, ref string) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
-	out, err := c.git(ctx, nil, nil, "diff", "--name-status", "--no-renames", "-z", ref+"^{tree}", current, "--", c.pathspec)
+	diff, err := c.nameStatus(ctx, ref+"^{tree}", current)
 	if err != nil {
 		return nil, err
 	}
+	return c.restore(ctx, ref, diff)
+}
 
-	var restore bytes.Buffer
-	var changed []string
+// fileStatus, iki ağaç arasında farklı olan bir yoldur (depo köküne göre).
+type fileStatus struct{ status, path string }
+
+func (c *Checkpointer) nameStatus(ctx context.Context, from, to string) ([]fileStatus, error) {
+	out, err := c.git(ctx, nil, nil, "diff", "--name-status", "--no-renames", "-z", from, to, "--", c.pathspec)
+	if err != nil {
+		return nil, err
+	}
+	var list []fileStatus
 	fields := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
 	for i := 0; i+1 < len(fields); i += 2 {
-		status, path := fields[i], fields[i+1]
-		changed = append(changed, c.relToWorkspace(path))
-		if strings.HasPrefix(status, "A") { // checkpoint'ten sonra eklenmiş
-			if err := os.Remove(filepath.Join(c.top, filepath.FromSlash(path))); err != nil && !os.IsNotExist(err) {
+		list = append(list, fileStatus{fields[i], fields[i+1]})
+	}
+	return list, nil
+}
+
+// restore, source'tan şu anki hale olan farkın (diff) yollarını source'taki
+// hale getirir ve bu yolları workspace'e göre döner.
+func (c *Checkpointer) restore(ctx context.Context, source string, diff []fileStatus) ([]string, error) {
+	var restore bytes.Buffer
+	var changed []string
+	for _, d := range diff {
+		changed = append(changed, c.relToWorkspace(d.path))
+		if strings.HasPrefix(d.status, "A") { // source'ta yok
+			if err := os.Remove(filepath.Join(c.top, filepath.FromSlash(d.path))); err != nil && !os.IsNotExist(err) {
 				return changed, err
 			}
 			continue
 		}
-		restore.WriteString(path)
+		restore.WriteString(d.path)
 		restore.WriteByte(0)
 	}
 	if restore.Len() > 0 {
-		if _, err := c.git(ctx, nil, &restore, "restore", "--source="+ref, "--worktree",
+		if _, err := c.git(ctx, nil, &restore, "restore", "--source="+source, "--worktree",
 			"--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 			return changed, err
 		}
@@ -160,7 +185,8 @@ func (c *Checkpointer) List(ctx context.Context, sessionID string) ([]Checkpoint
 	return list, nil
 }
 
-// Prune, olderThan'dan eski checkpoint referanslarını siler ve sayısını döner.
+// Prune, olderThan'dan eski checkpoint'leri ve alt ajan sonuçlarını siler,
+// silinen referans sayısını döner.
 func (c *Checkpointer) Prune(ctx context.Context, olderThan time.Duration) (int, error) {
 	list, err := c.List(ctx, "")
 	if err != nil {
@@ -176,7 +202,8 @@ func (c *Checkpointer) Prune(ctx context.Context, olderThan time.Duration) (int,
 			n++
 		}
 	}
-	return n, nil
+	m, err := c.pruneChanges(ctx, cutoff)
+	return n + m, err
 }
 
 // snapshot, workspace'in şu anki halini geçici bir index üzerinden ağaca yazar.
@@ -214,7 +241,8 @@ func (c *Checkpointer) git(ctx context.Context, env []string, stdin *bytes.Buffe
 func run(ctx context.Context, dir string, env []string, stdin *bytes.Buffer, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0",
+		"GIT_LITERAL_PATHSPECS=1") // adı "*" olan bir dosya kalıp sayılmasın
 	cmd.Env = append(cmd.Env, env...)
 	if stdin != nil {
 		cmd.Stdin = stdin

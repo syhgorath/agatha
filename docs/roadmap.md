@@ -19,8 +19,8 @@
 | Faz 3: Hafıza & MCP | Hafta 3 | Bağlam Yönetimi | Otomatik Sıkıştırma (Compaction) | Token kullanımı %75 eşiğine ulaştığında geçmişi özetleyip bağlamı temizleme | Yüksek | Tamamlandı (3a) |
 | Faz 3: Hafıza & MCP | Hafta 3 | Ekosistem | MCP İstemci Entegrasyonu | Stdio tabanlı harici MCP sunucularını dinamik olarak keşfetme ve araçları bağlama | Orta | Tamamlandı (3c; HTTP taşıma ve sunucu rolü sonraki dilimlerde) |
 | Faz 3: Hafıza & MCP | Hafta 3 | Dayanıklılık & Veri | Retry/Circuit Breaker, Token Bütçesi & Proje Hafızası | Provider retry/backoff, görev bazlı token limiti ve Faz 2'de kurulan SQLite deposu üzerinde karar/hafıza tabloları | Yüksek | Tamamlandı (3b, 3d) |
-| Faz 4: Orkestrasyon & TUI | Hafta 4 | Çoklu Ajan | Alt Ajan (Sub-agent) Delegasyonu | Ana orkestratörün izole bağlamlı alt ajan başlatıp sonuç raporu alması | Yüksek | Kısmen (4a: salt okunur; yazma yetkili 4b ile) |
-| Faz 4: Orkestrasyon & TUI | Hafta 4 | İzolasyon | Git Worktree Paralel Çalışma | Paralel ajanların birbirini ezmemesi için görev bazlı geçici git worktree yönetimi | Orta | Planlandı |
+| Faz 4: Orkestrasyon & TUI | Hafta 4 | Çoklu Ajan | Alt Ajan (Sub-agent) Delegasyonu | Ana orkestratörün izole bağlamlı alt ajan başlatıp sonuç raporu alması | Yüksek | Uygulandı (4a: salt okunur, 4b-1: yazma yetkili) |
+| Faz 4: Orkestrasyon & TUI | Hafta 4 | İzolasyon | Git Worktree Paralel Çalışma | Paralel ajanların birbirini ezmemesi için görev bazlı geçici git worktree yönetimi | Orta | Kısmen (4b-1: yalıtım ve onayla uygulama; paralellik 4b-2) |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Arayüz | Bölünmüş Ekran TUI Kokpiti | Sol panelde ajan sohbeti ve onaylar sağ panelde canlı PTY akışı sunan TUI | Orta | Planlandı |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Departman & Konsey | Departman Topolojisi ve TaskArtifact Protokolü | 8 uzman departman rolü, API kontrat hakemi ve standart görev kartı (TaskArtifact) iletişimi | Yüksek | Planlandı |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Görsel Planlama (DAG) | DAG Planlama Motoru ve 3 Halkalı Bağlam Dilimleme (`internal/planner`) | Kök->Dal->Yaprak grafı, depends_on bağımlılıkları, STALE dalgalanma ve Context Slicing (E09 kapısı) | Kritik | Planlandı |
@@ -39,7 +39,8 @@
 ### Faz 4 dilimleri (sıra önerisi)
 
 - **4a — salt okunur alt ajan:** `spawn_subagent`, temiz bağlam, 15 adım, `min(30000, kalan × 0,30)` token bütçesi, yapılandırılmış rapor; uygulandı.
-- **4b — yazma yetkili alt ajan ve git worktree:** her alt ajan kendi worktree'sinde çalışır, sonucu diff olarak kullanıcının onayına sunulur; paralel çalıştırma.
+- **4b-1 — yazma yetkili alt ajan ve git worktree:** alt ajan kendi worktree'sinde çalışır, sonucu diff olarak kullanıcının onayına sunulur (`apply_subagent_changes`); uygulandı.
+- **4b-2 — paralel alt ajanlar:** birden fazla alt ajanın aynı anda çalışması; onayların sıraya girmesi, bütçe paylaşımı ve sağlayıcı eşzamanlılık sınırı (`llmSem`).
 - **4c — DAG planlayıcı:** `internal/planner`, bağımlılıklar, STALE dalgalanma ve bağlam dilimleme. Eval: E09.
 - **4d — konsey modu ve departman rolleri.**
 - **4e — TUI kokpiti.**

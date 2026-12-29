@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/syhgorath/agatha/internal/security"
 )
@@ -93,7 +94,7 @@ func (a *cliApprover) Approve(ctx context.Context, reqs []security.ApprovalReque
 		}
 		if resp, edit, ok := parseAnswer(line, reqs); ok {
 			if edit >= 0 {
-				fmt.Fprintf(a.out, "Şu an: %s\nYeni hali (boş: reddet) > ", reqs[edit].EditValue)
+				fmt.Fprintf(a.out, "Şu an: %s\nYeni hali (boş: reddet) > ", visible(reqs[edit].EditValue))
 				edited, err := next()
 				switch {
 				case errors.Is(err, errNoInput) || edited == "":
@@ -119,14 +120,29 @@ func (a *cliApprover) printCard(reqs []security.ApprovalRequest) {
 		if r.OnceOnly && len(reqs) > 1 {
 			star = " *"
 		}
-		fmt.Fprintf(a.out, "│ [%d] %s   (risk: %s)%s\n", i+1, r.Summary, r.Risk, star)
+		fmt.Fprintf(a.out, "│ [%d] %s   (risk: %s)%s\n", i+1, visible(r.Summary), r.Risk, star)
 		for _, l := range strings.Split(strings.TrimRight(r.Detail, "\n"), "\n") {
 			if l != "" {
-				fmt.Fprintf(a.out, "│       %s\n", l)
+				fmt.Fprintf(a.out, "│       %s\n", visible(l))
 			}
 		}
 	}
 	fmt.Fprintln(a.out, "└──────────────────────────────────────────────────────────────")
+}
+
+// visible, terminali etkileyen karakterleri (ESC, satır başı, yön değiştirme)
+// görünür kaçışlara çevirir: bir dosyanın ya da komutun içeriği onay kartının
+// başka bir şey göstermesini sağlayamaz.
+func visible(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+			b.WriteString(strings.Trim(strconv.QuoteRuneToASCII(r), "'"))
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func prompt(reqs []security.ApprovalRequest) string {

@@ -250,6 +250,24 @@ func TestSpawnArgs(t *testing.T) {
 	}
 }
 
+// Yazma profili yalnızca destek varken sunulur ve kabul edilir.
+func TestSpawnWriteProfileNeedsSupport(t *testing.T) {
+	tool := NewSpawnTool(New(nil, nil, nil, Config{}), nil)
+	if d := fmt.Sprint(tool.Definition()); strings.Contains(d, profileWrite) {
+		t.Error("write profile offered without support")
+	}
+	tool.Write = &WriteSupport{}
+	if d := fmt.Sprint(tool.Definition()); !strings.Contains(d, profileWrite) {
+		t.Error("write profile not offered")
+	}
+	if a := tool.Assess(writeTask); a.Err != nil {
+		t.Error(a.Err)
+	}
+	if a := tool.Assess(`{"task":"x","profile":"admin"}`); a.Err == nil {
+		t.Error("unknown profile accepted")
+	}
+}
+
 func TestReportItems(t *testing.T) {
 	long := strings.Repeat("ş", maxReportItemRunes+1)
 	for _, c := range []struct {
