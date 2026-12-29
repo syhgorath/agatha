@@ -197,6 +197,9 @@ func (t *BashTool) Execute(ctx context.Context, argsJSON string) (string, error)
 	// Modele gidecek kırpma motorda yapılır (memory.Truncator); burada tam
 	// çıktı döner ki kırpılan kısım log dosyasına eksiksiz yazılabilsin.
 	b.WriteString(res.Output)
+	if res.ExitCode != 0 && wrongGoTarget.MatchString(res.Output) {
+		b.WriteString(wrongGoTargetHint)
+	}
 
 	switch {
 	case res.TimedOut:
@@ -206,6 +209,14 @@ func (t *BashTool) Execute(ctx context.Context, argsJSON string) (string, error)
 	}
 	return b.String(), nil
 }
+
+// wrongGoTarget, "go test"in verilen paketi hiç bulamadığı çıktıdır. Gerçek
+// denemede qwen3:8b "go test ./sira"yı sira klasöründe çalıştırdı ve bunu
+// bozuk proje ya da eksik go.mod sanıp yanlış rapor verdi.
+var wrongGoTarget = regexp.MustCompile(`(?m)^(stat .*: directory not found|package \S+ is not in std .*)\r?$`)
+
+const wrongGoTargetHint = "HINT: no test ran, because the package argument is wrong; the project itself may be fine. Packages are relative to workdir: " +
+	"use `go test .` for the package in workdir, or leave workdir out and use `go test ./...`.\n"
 
 func (t *BashTool) shell() (*pty.Session, error) {
 	t.mu.Lock()

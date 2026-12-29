@@ -34,6 +34,7 @@ type cliApprover struct {
 	out       io.Writer
 	warnAfter time.Duration
 	timeout   time.Duration
+	hold      func() (release func()) // nil değilse kart ekrandayken loglar bekletilir
 }
 
 func newCLIApprover(in io.Reader, out io.Writer) *cliApprover {
@@ -58,6 +59,9 @@ func newCLIApprover(in io.Reader, out io.Writer) *cliApprover {
 var errNoInput = errors.New("no input")
 
 func (a *cliApprover) Approve(ctx context.Context, reqs []security.ApprovalRequest) ([]security.Response, error) {
+	if a.hold != nil {
+		defer a.hold()()
+	}
 	warn := time.NewTimer(a.warnAfter)
 	defer warn.Stop()
 	expire := time.NewTimer(a.timeout)

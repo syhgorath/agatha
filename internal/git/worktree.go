@@ -72,6 +72,8 @@ func (c *Checkpointer) OpenWorktree(ctx context.Context, id string) (_ *Worktree
 	if !changeID.MatchString(id) {
 		return nil, fmt.Errorf("invalid worktree id %q", id)
 	}
+	c.wtMu.Lock()
+	defer c.wtMu.Unlock()
 	base, err := c.commitSnapshot(ctx, "agentd sub-agent base")
 	if err != nil {
 		return nil, err
@@ -89,7 +91,7 @@ func (c *Checkpointer) OpenWorktree(ctx context.Context, id string) (_ *Worktree
 	}
 	defer func() {
 		if err != nil {
-			w.Close(ctx)
+			w.close(ctx)
 		}
 	}()
 	// Dizin kendini yok sayar: ana ajanın checkpoint'lerine ve kullanıcının
@@ -182,6 +184,12 @@ func (w *Worktree) Save(ctx context.Context, complete bool, note string) ([]stri
 // Close, worktree'yi ve alt ajanın kendi checkpoint'lerini siler. Save ile
 // kaydedilen sonuç kalır.
 func (w *Worktree) Close(ctx context.Context) error {
+	w.parent.wtMu.Lock()
+	defer w.parent.wtMu.Unlock()
+	return w.close(ctx)
+}
+
+func (w *Worktree) close(ctx context.Context) error {
 	if refs, err := w.parent.List(ctx, w.id); err == nil {
 		for _, r := range refs {
 			_, _ = w.parent.git(ctx, nil, nil, "update-ref", "-d", r.Ref)

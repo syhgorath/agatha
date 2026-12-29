@@ -79,6 +79,15 @@ Ana ajan (`orchestrator`) karmaşık veya çok adımlı bir alt görev başlatt�
 - Uygulanmamış bir sonuç varken verilen nihai cevap bir kez sorgulanır, sürerse kullanıcı uyarılır. Kullanıcı reddettiyse karar verilmiş sayılır.
 - Adım sınırı ya da hata nedeniyle yarım kalan sonuç da kaydedilir; kartta yarım kaldığı yazar.
 - Alt ajan onay beklerken süre dolarsa ana oturum da duraklar; alt ajanın yarım işi atılır.
+
+**Uygulanan kısım (Faz 4b-2, paralel alt ajanlar):** Aynı adımda art arda gelen `spawn_subagent` çağrıları aynı anda çalışır (en fazla 3; fazlası yer açılınca başlar). Diğer araç çağrıları sıralıdır; araya giren bir çağrı grubu böler.
+
+- Yazan alt ajan hiç dosya okumamış ve değiştirmemişse raporu atılır (`status: failed`).
+- Raporlar, bitiş sırasıyla değil çağrı sırasıyla döner ve kaydedilir.
+- Her birine `min(30000, kalan × 0,30)` token ayrılır; aynı anda ayrılanların toplamı ana oturumun kalanını aşamaz.
+- Onay kartları tek tek gösterilir ve alt ajanın kimliği ile görevini yazar. Sıra beklemek onay süresinden sayılmaz.
+- Yazan alt ajanların her biri ayrı worktree'dedir. Aynı dosyayı farklı değiştirmişlerse ikinci sonuç `CONFLICT` ile reddedilir.
+- Biri onay beklerken süre dolarsa sürenler durdurulur ve oturum duraklar; bitmiş olanların raporu korunur.
 - Çökmüş bir oturumdan kalan worktree 24 saat sonra, sahibi olan süreç ölmüşse silinir. Sonuç referansları checkpoint'ler gibi 7 gün saklanır.
 ### 4. Hassas Veri Redaksiyonu (Outgoing Context Redaction)
 

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/syhgorath/agatha/internal/audit"
@@ -178,6 +179,9 @@ type Engine struct {
 
 	unapplied      map[string]bool // alt ajanların workspace'e uygulanmamış tamamlanmış sonuçları
 	unappliedAsked bool            // bu durum modele bir kez soruldu
+	subMu          sync.Mutex      // paralel alt ajanların ana oturuma yazdıkları: spent, reserved, usage, unapplied…
+	reserved       int             // çalışan alt ajanlara ayrılmış, henüz harcanmamış bütçe
+	approvalTurn   llm.Semaphore   // alt ajanların onay istekleri tek tek sorulur
 	hasChanges     bool            // bu oturumda uygulanabilecek bir alt ajan sonucu oluştu
 
 	denied     map[string]bool // reddedilen (araç, argüman) çiftleri
@@ -223,6 +227,7 @@ func New(provider llm.Provider, tools Executor, bus *events.Bus, cfg Config) *En
 	e := &Engine{
 		provider: provider, tools: tools, bus: bus, cfg: cfg, state: types.StateIdle,
 		denied: map[string]bool{}, failures: map[string]int{}, unapplied: map[string]bool{},
+		approvalTurn: llm.NewSemaphore(1),
 	}
 	if cfg.ContextTokens > 0 {
 		e.compactor = memory.NewCompactor(cfg.ContextTokens, e.summarize)
@@ -525,8 +530,9 @@ type callState struct {
 	verdict  string // auto | session | approve | deny | session_allow | user_edited | repeat
 	output   string // doluysa çağrı çalıştırılmaz; bu metin modele döner
 	outcome  string
-	note     string // çıktının başına eklenecek bilgi (ör. kullanıcı düzenledi)
-	original string // kullanıcı düzenlediyse özgün argümanlar (audit için)
+	note     string      // çıktının başına eklenecek bilgi (ör. kullanıcı düzenledi)
+	original string      // kullanıcı düzenlediyse özgün argümanlar (audit için)
+	done     *toolResult // paralel çalıştırıldıysa sonucu
 }
 
 // editToolName, worktree'de onaysız çalışabilen düzenleme aracıdır.
@@ -598,17 +604,25 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 	changed := false // bu adımda başarıyla çalışmış bir değişiklik var
 	e.stepFailed = false
 	stuck := false
-	for _, cs := range states {
+	var paused error // bir alt ajan onay beklerken süre doldu
+	for i, cs := range states {
+		if paused == nil {
+			paused = e.runSubAgents(ctx, states[i:])
+		}
+		if paused != nil && (cs.done == nil || cs.done.dropped) {
+			continue // yanıtsız kalır; sürdürmede "kesildi" olarak işaretlenir
+		}
 		if cs.mutating && broken && cs.output == "" {
 			cs.output, cs.outcome = msgCancelled, "cancelled"
 		}
 		start := time.Now()
 		if cs.output == "" {
-			out, err := e.tools.Execute(ctx, cs.call.Function.Name, cs.call.Function.Arguments)
-			if errors.Is(err, security.ErrApprovalTimeout) || errors.Is(err, security.ErrAbandoned) {
-				// Alt ajan onay beklerken süre doldu: bu bir araç hatası değil,
-				// ana oturum da duraklar. Yanıtsız çağrı sürdürmede işaretlenir.
-				return err
+			var out string
+			var err error
+			if cs.done != nil {
+				out, err, start = cs.done.out, cs.done.err, start.Add(-cs.done.took)
+			} else {
+				out, err = e.tools.Execute(ctx, cs.call.Function.Name, cs.call.Function.Arguments)
 			}
 			if err != nil {
 				// Çıktı da varsa (ör. başarısız komutun çıktısı) korunur.
@@ -698,6 +712,9 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 			}
 			return fmt.Errorf("store: recording %s failed: %w%s", cs.call.Function.Name, err, note)
 		}
+	}
+	if paused != nil {
+		return paused
 	}
 	if stuck {
 		return fmt.Errorf("%w (%d times)", ErrRepeatedFailure, maxRepeatedFailures)

@@ -52,8 +52,11 @@ type Options struct {
 	// Breaker, sağlayıcı devre kesicisidir; daemon tüm oturumlara aynısını verir.
 	// nil: bu oturuma özel bir tane kurulur.
 	Breaker *llm.Breaker
-	Retry   *llm.RetryPolicy // nil: llm.DefaultRetry
-	LogDir  string           // kırpılan çıktıların tam halinin yazıldığı dizin; "": yazılmaz
+	// LLMLimit, sağlayıcıya aynı anda giden istekleri sınırlar; daemon tüm
+	// oturumlara aynısını verir. nil: bu oturuma varsayılan sınır kurulur.
+	LLMLimit llm.Semaphore
+	Retry    *llm.RetryPolicy // nil: llm.DefaultRetry
+	LogDir   string           // kırpılan çıktıların tam halinin yazıldığı dizin; "": yazılmaz
 	// MCP, kullanıcının MCP sunucu yapılandırmasıdır; nil: MCP kapalı. Bu
 	// workspace için tanımlı sunucular başlatılır, araçları kaydedilir.
 	MCP     *mcp.Config
@@ -172,7 +175,11 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 	if o.Retry != nil {
 		retry = *o.Retry
 	}
-	provider := &llm.Resilient{Inner: client, Retry: retry, Breaker: breaker,
+	limit := o.LLMLimit
+	if limit == nil {
+		limit = llm.NewSemaphore(llm.DefaultConcurrency(o.BaseURL))
+	}
+	provider := &llm.Resilient{Inner: client, Retry: retry, Breaker: breaker, Limit: limit,
 		OnRetry: func(attempt int, wait time.Duration, err error) {
 			text, _ := cfg.Redactor.Redact(err.Error())
 			o.Logger.Warn("model isteği başarısız; yeniden denenecek", "deneme", fmt.Sprintf("%d/%d", attempt+1, retry.MaxAttempts),
