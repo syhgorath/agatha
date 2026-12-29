@@ -49,29 +49,9 @@ func runPlan(ctx context.Context, args []string, env runEnv) int {
 	workspace := fl.String("workspace", ".", "çalışma dizini (workspace root)")
 	planID := fl.String("plan", "", "plan kimliği (boş: en yeni plan)")
 	deep := fl.Bool("deep", false, "edit: dolaylı etkilenen görevleri de STALE yap")
-	if err := fl.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
-	}
-	cmd, rest := fl.Arg(0), []string(nil)
-	if fl.NArg() > 0 {
-		// "edit t1 … --deep" gibi alt komuttan sonra gelen bayraklar da kabul edilir.
-		for left := fl.Args()[1:]; len(left) > 0; {
-			if err := fl.Parse(left); err != nil {
-				return 2
-			}
-			if fl.NArg() == 0 {
-				break
-			}
-			rest, left = append(rest, fl.Arg(0)), fl.Args()[1:]
-		}
-	}
-	want, ok := map[string][2]int{"new": {1, 99}, "show": {}, "list": {}, "edit": {2, 99}, "remove": {1, 1}, "approve": {0, 99}, "run": {}, "done": {1, 1}}[cmd]
-	if !ok || len(rest) < want[0] || len(rest) > want[1] {
-		fl.Usage()
-		return 2
+	cmd, rest, code := parseCommand(fl, args, map[string][2]int{"new": {1, 99}, "show": {}, "list": {}, "edit": {2, 99}, "remove": {1, 1}, "approve": {0, 99}, "run": {}, "done": {1, 1}})
+	if cmd == "" {
+		return code
 	}
 	fail := func(err error) int {
 		fmt.Fprintln(env.stderr, err)

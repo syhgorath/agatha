@@ -2,6 +2,16 @@
 
 Bu doküman, sistemin kod yazma aşamasına geçmeden önce fikirleri olgunlaştırdığı, mimari ve güvenlik risklerini değerlendirdiği **Beyin Fırtınası Konseyi (Council)**, **Karar Defteri (DecisionLog)** ve **Doğal Konuşma Niyet Ayrıştırıcısı (IntentParser)** mimarisini ve ürünleşmeye hazır Go kod tabanını tanımlar.
 
+> **Uygulama notu (Faz 4d):** `internal/council` (oturum, karar defteri, niyet ayrıştırma), `internal/engine/council.go` (roller), `internal/store/councils.go` ve `agentd council` komutu uygulandı. Aşağıdaki metin ve iskelet ilk tasarımdır; farklar:
+>
+> - Konsey çekirdek rol setiyle çalışır: her turda önce araştırmacı (`researcher`) önerir, sonra kontrolcü (`reviewer`) itiraz eder. Ayrı bir mimar ya da müdür konuşmaz; müdürlüğü motor ve kullanıcı yapar. Her konuşmacı temiz bağlamlı, salt okunur (`read_file`, `list_dir`), MCP'siz bir oturumdur.
+> - Bir konuşmacı konuyu, karar defterini, yalnızca son turu ve kullanıcının mesajını görür. Küçük modeller araç çağırmadan konuştuğu için dosya listesini ve toplam 6000 bayta kadar kaynak dosya içeriğini motor verir; ayar dosyalarının içeriği kendiliğinden verilmez.
+> - Kurallar kodla denetlenir: en fazla 6 tur, rol başına en fazla 4 madde (fazlası atılır), en az 2 farklı risk. Uymayan cevap en çok üç kez geri çevrilir; yine uymazsa turdan hiçbir şey kaydedilmez. Risklerin gerçekten somut olup olmadığını kod ölçemez.
+> - Karar durumları `PROPOSED`, `DECIDED`, `REJECTED`'dır. `DECIDED`'ı yalnızca kullanıcı verir (`decide`, `amend`); konsey onaylı bir kararı değiştiremez, kullanıcı `reject` ile geri alabilir. En fazla 8 karar açık ya da onaylı olabilir.
+> - Niyet ayrıştırıcı yalnızca onayı ve kilitlemeyi tanır, o da mesajın tamamı bilinen bir kalıpsa ("k1 ve k2 onaylıyorum", "planı kilitle"). Kalanı tartışmadır; `ADD_NODE` ve `UPDATE_NODE` yoktur, değişikliği araştırmacı önerir. Belirsiz onay ("tamam", birden çok açık karar varken) soruya döner.
+> - Kilitlemek için en az bir onaylı karar gerekir ve karar bekleyen öneri kalmamalıdır; eksikler listelenir. Kararlar birebir göreve çevrilmez: 4c planlayıcısı onlardan görev yazar, karar metni onu anan görevlere (hiçbiri anmıyorsa hepsine) eklenir. Plan `DRAFT` doğar; `BUILD`, `agentd plan approve` ve `run` ile başlar.
+> - `PAUSED` zaman aşımı, departman ataması, `TaskArtifact` ve `ARCHITECTURE.md` üretimi yoktur.
+
 ## 1. Amaç ve Kapsam
 
 Beyin Fırtınası Konseyi, kullanıcının "konuş ve iş yap" (talk-and-execute) tarzındaki serbest girdilerini henüz hiçbir dosyaya kod yazılmadan önce salt-okunur (`read-only`) bir ortamda analiz eder. Sistemin temel amaçları şunlardır:

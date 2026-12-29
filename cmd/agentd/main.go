@@ -74,6 +74,8 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			return runMemory(ctx, args[1:], env)
 		case "plan":
 			return runPlan(ctx, args[1:], env)
+		case "council":
+			return runCouncil(ctx, args[1:], env)
 		case "mcp":
 			return runMCP(ctx, args[1:], env)
 		}
@@ -86,6 +88,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			"         agentd --daemon \"<istek>\"     (isteği arka plandaki daemon'a gönder)\n"+
 			"         agentd serve | sessions | attach <oturum> | cancel <oturum>\n"+
 			"         agentd --resume <oturum> [\"ek talimat\"]   (kesilmiş oturumu sürdür)\n"+
+			"         agentd council new \"<konu>\" | say | decide | lock ...   (kod yazmadan önce tartış; ayrıntı: agentd council -h)\n"+
 			"         agentd plan new \"<istek>\" | show | approve | run ...   (isteği görevlere böl; ayrıntı: agentd plan -h)\n"+
 			"         agentd memory [--workspace dizin] list | forget <id> | clear --yes   (proje hafızası)\n"+
 			"         agentd mcp [--workspace dizin] list   (bu workspace'te açılan MCP sunucuları ve araçları)\n"+

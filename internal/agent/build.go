@@ -106,7 +106,7 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 	cfg := engine.Config{
 		SessionID: o.SessionID, Workspace: root, Provider: "openai-compatible",
 		MaxSteps: o.MaxSteps, Model: o.Model, Approver: o.Approver, Audit: o.Audit,
-		Redactor: redact.New(o.APIKey, os.Getenv("OPENAI_API_KEY"), os.Getenv("ANTHROPIC_API_KEY")),
+		Redactor: NewRedactor(o.APIKey),
 		OwnerPID: os.Getpid(), Logger: o.Logger, ReadOnly: o.ReadOnly,
 	}
 	cfg.OwnerStarted, _ = proc.StartTime(cfg.OwnerPID)
@@ -257,4 +257,9 @@ func projectNotes(root string, r *redact.Redactor) string {
 		return notes
 	}
 	return ""
+}
+
+// NewRedactor, bilinen sır biçimlerini ve bu süreçteki API anahtarlarını maskeler.
+func NewRedactor(apiKey string) *redact.Redactor {
+	return redact.New(apiKey, os.Getenv("OPENAI_API_KEY"), os.Getenv("ANTHROPIC_API_KEY"))
 }

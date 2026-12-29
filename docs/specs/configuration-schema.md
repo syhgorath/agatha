@@ -243,7 +243,7 @@ orchestration:
     max_run_duration_min: 60            # Faz 4c'de yok
     stale_auto_rerun_max_tokens: 2000   # Faz 4c'de yok: STALE her zaman onay ister
     leaf_retry_backoff_sec: [2, 6]      # Faz 4c'de yok: başarısız görevi sonraki `plan run` dener
-  council:
+  council:                              # Faz 4d: değerler sabittir, ayar dosyasından okunmaz
     max_rounds: 6
     max_points_per_turn: 4
     devils_advocate_min_risks: 2
