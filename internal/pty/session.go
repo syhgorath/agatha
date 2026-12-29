@@ -33,6 +33,9 @@ const (
 	DefaultMaxOutput = 1 << 20
 	// interruptGrace, Ctrl-C'den sonra kabuğun toparlanması için beklenen süredir.
 	interruptGrace = 2 * time.Second
+	// interruptRetry, yanıt gelmezse Ctrl-C'nin yinelenmesi için geçen süredir;
+	// SIGINT'te temizlik yapan bir komuta zaman bırakır.
+	interruptRetry = time.Second
 	// startTimeout, kabuğun ilk işareti yazması için beklenen süredir.
 	startTimeout = 5 * time.Second
 )
@@ -265,18 +268,38 @@ func (t *tap) write(chunk []byte) {
 	t.buf = append([]byte(nil), t.buf[cut:]...)
 }
 
-// interrupt, çalışan komutu Ctrl-C ile keser ve kabuğun yeniden işaret
-// yazabildiğini doğrular. Başarısızsa false döner.
+// interrupt, çalışan komutu Ctrl-C ile keser ve kabuğun yeniden komut
+// çalıştırabildiğini doğrular. Başarısızsa false döner.
+//
+// Tek işaret yetmez: Ctrl-C kabuk bir süreci başlatırken gelirse süreç sinyali
+// kaçırabilir. Kabuk o zaman ya onu beklemeyi sürdürür ya da bir işaret yazıp
+// ardından beklemeye başlar; iki durumda da sonraki komut askıda kalırdı. Bu
+// yüzden ikinci bir Ctrl-C kalan süreci keser, Ctrl-C'siz son işaret de kabuğun
+// kimseyi beklemediğini kanıtlar. Yanıt gelmezse baştan denenir.
 func (s *Session) interrupt() bool {
-	if _, err := s.ptmx.Write([]byte{3}); err != nil {
-		return false
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), interruptGrace)
 	defer cancel()
-	// Kesilen satırın kalıntıları (ör. kapanmamış tırnak) için önce boş bir
-	// satır, ardından eşleşmesi beklenen yeni bir işaret gönderilir.
-	_, _, err := s.exchange(ctx, "", 0)
-	return err == nil
+	for confirmed := 0; confirmed < 3; {
+		if confirmed < 2 {
+			if _, err := s.ptmx.Write([]byte{3}); err != nil {
+				return false
+			}
+		}
+		// Kesilen satırın kalıntıları (ör. kapanmamış tırnak) için önce boş bir
+		// satır, ardından eşleşmesi beklenen yeni bir işaret gönderilir.
+		try, stop := context.WithTimeout(ctx, interruptRetry)
+		_, _, err := s.exchange(try, "", 0)
+		stop()
+		switch {
+		case err == nil:
+			confirmed++
+		case errors.Is(err, errShellExited) || ctx.Err() != nil:
+			return false
+		default:
+			confirmed = 0
+		}
+	}
+	return true
 }
 
 // reap, kendiliğinden sonlanan kabuğun çıkış kodunu alır ve kaynakları bırakır.
