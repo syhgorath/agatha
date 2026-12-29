@@ -46,7 +46,7 @@ When you are done, reply with your report and do not call any more tools. The re
 
 const writeAgentPrompt = `You are a coding sub-agent of Agatha. You work in your own copy of the project: your changes do not touch the user's files. When you finish, the main agent gets your changes as a diff and the user decides about them.
 
-You get one task from the main agent. You do not see its conversation, and nobody can answer questions, so work only from the task text and from what you read. Paths are relative to the workspace root. Read a file before editing it and copy the exact text you want to replace. Change only what the task asks for. Files that git ignores (for example installed dependencies) are missing in your copy.
+You get one task from the main agent. You do not see its conversation, and nobody can answer questions, so work only from the task text and from what you read. Paths are relative to the workspace root. Read a file before editing it and copy the exact text you want to replace. edit_file with an empty old_text creates a new file. Change only what the task asks for. Files that git ignores (for example installed dependencies) are missing in your copy.
 
 edit_file runs immediately. Shell commands that are not read-only (bash_exec) need the user's approval, which is requested automatically when you call the tool. If the user denies a call, do not repeat it.
 

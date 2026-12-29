@@ -3,6 +3,7 @@ package fs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,7 +18,8 @@ import (
 const maxPreviewLines = 20
 
 // EditFileTool, bir dosyada tam olarak bir kez geçen metin bloğunu yenisiyle
-// değiştirir. Dosyayı değiştirdiği için her çağrı kullanıcı onayı gerektirir.
+// değiştirir; old_text boşsa yeni bir dosya oluşturur. Dosyaları değiştirdiği
+// için her çağrı kullanıcı onayı gerektirir.
 type EditFileTool struct {
 	Root string
 }
@@ -33,15 +35,15 @@ func (t *EditFileTool) Definition() llm.ToolDef {
 		Type: "function",
 		Function: llm.FunctionDef{
 			Name: "edit_file",
-			Description: "Replace one block of text in a workspace file. old_text must appear exactly once in the file; " +
+			Description: "Replace one block of text in a workspace file, or create a new file. To create a file, set old_text to an empty string and new_text to the whole content. Otherwise old_text must appear exactly once in the file; " +
 				"include enough surrounding lines to make it unique. Write indentation with spaces, as read_file shows it; " +
 				"it is converted to the file's own indentation (tabs or spaces). Every edit needs the user's approval.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"path":     map[string]any{"type": "string", "description": "File path relative to the workspace root"},
-					"old_text": map[string]any{"type": "string", "description": "Exact existing text to replace (must occur exactly once)"},
-					"new_text": map[string]any{"type": "string", "description": "Replacement text"},
+					"old_text": map[string]any{"type": "string", "description": "Exact existing text to replace (must occur exactly once); empty string to create a new file"},
+					"new_text": map[string]any{"type": "string", "description": "Replacement text, or the whole content of a new file"},
 				},
 				"required": []string{"path", "old_text", "new_text"},
 			},
@@ -58,11 +60,15 @@ func (t *EditFileTool) Assess(argsJSON string) security.Assessment {
 		return security.Assessment{Decision: security.PolicyRequiresApproval, Err: err}
 	}
 	rel, _ := filepath.Rel(t.realRoot(), p.path)
+	kind := "edit_file "
+	if p.create {
+		kind = "edit_file yeni dosya "
+	}
 	return security.Assessment{
 		Decision:      security.PolicyRequiresApproval,
 		Transactional: true,
 		Risk:          security.RiskMedium,
-		Summary:       fmt.Sprintf("edit_file %s (+%d, -%d)", filepath.ToSlash(rel), lineCount(p.added), lineCount(p.removed)),
+		Summary:       fmt.Sprintf("%s%s (+%d, -%d)", kind, filepath.ToSlash(rel), lineCount(p.added), lineCount(p.removed)),
 		Detail:        preview(p.removed, p.added),
 	}
 }
@@ -71,6 +77,12 @@ func (t *EditFileTool) Execute(_ context.Context, argsJSON string) (string, erro
 	p, err := t.prepare(argsJSON)
 	if err != nil {
 		return "", err
+	}
+	if p.create {
+		if err := createFile(p.path, p.updated); err != nil {
+			return "", pathError(p.args.Path, err)
+		}
+		return fmt.Sprintf("%s oluşturuldu (+%d satır).\n", p.args.Path, lineCount(p.added)), nil
 	}
 	info, err := os.Stat(p.path)
 	if err != nil {
@@ -87,6 +99,7 @@ func (t *EditFileTool) Execute(_ context.Context, argsJSON string) (string, erro
 type editPlan struct {
 	args           editArgs
 	path           string
+	create         bool // dosya yok, oluşturulacak
 	updated        string
 	removed, added string
 }
@@ -105,20 +118,36 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 	switch {
 	case args.Path == "":
 		return p, fmt.Errorf("INVALID_ARGS: path is required")
-	case args.OldText == "":
-		return p, fmt.Errorf("INVALID_ARGS: old_text is required")
+	case args.OldText == "" && args.NewText == "":
+		return p, fmt.Errorf("INVALID_ARGS: old_text and new_text are both empty")
+	case args.OldText == "" && strings.HasSuffix(args.Path, "/"):
+		return p, fmt.Errorf("INVALID_ARGS: %s is a directory path; give the path of the file, missing directories are created with it", args.Path)
 	case args.OldText == args.NewText:
 		return p, fmt.Errorf("INVALID_ARGS: old_text and new_text are identical")
 	}
 
 	path, err := ResolveInRoot(t.Root, args.Path)
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrNotFound) && args.OldText == "":
+		p.create = true
+		if path, err = resolveNewInRoot(t.Root, args.Path); err != nil {
+			return p, err
+		}
+	case errors.Is(err, ErrNotFound):
+		return p, fmt.Errorf("%w. To create a new file, set old_text to an empty string", err)
+	case err != nil:
 		return p, err
 	}
 	// .git içindeki bir dosya, sonraki git komutlarına kod çalıştırtabilir.
 	if rel, err := filepath.Rel(t.realRoot(), path); err != nil || slices.ContainsFunc(strings.Split(filepath.ToSlash(rel), "/"),
 		func(part string) bool { return strings.EqualFold(part, ".git") }) {
 		return p, fmt.Errorf("PERMISSION_DENIED: files inside .git cannot be edited: %s", args.Path)
+	}
+	if p.create {
+		p.path = path
+		p.added = reindent(args.NewText, tabStyle(path, nil, nil), false)
+		p.updated = p.added
+		return p, nil
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -133,6 +162,14 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 	}
 	content := string(data)
 	p.path = path
+	if args.OldText == "" {
+		if content != "" {
+			return p, fmt.Errorf("INVALID_ARGS: %s already exists; old_text is required to change it. Read the file and copy the text you want to replace", args.Path)
+		}
+		p.added = reindent(args.NewText, tabStyle(path, nil, nil), false) // boş dosya doldurulur
+		p.updated = p.added
+		return p, nil
+	}
 	lines := strings.Split(content, "\n")
 
 	switch n := strings.Count(content, args.OldText); {
@@ -183,6 +220,26 @@ func (t *EditFileTool) realRoot() string {
 		return r
 	}
 	return t.Root
+}
+
+// createFile, yeni dosyayı ve eksik üst klasörlerini oluşturur. O arada aynı
+// adla bir dosya ya da sembolik link oluştuysa üzerine yazmaz.
+func createFile(path, content string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(content)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(path)
+	}
+	return err
 }
 
 // writeAtomic, içeriği aynı dizinde geçici bir dosyaya yazıp rename ile

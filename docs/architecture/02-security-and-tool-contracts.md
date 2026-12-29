@@ -48,10 +48,12 @@ Geri döndürülemez hasar veya veri sızıntısı riski taşıyan kalıplar:
 
 - **Girdi:**
   - `path` (string, zorunlu): Düzenlenecek dosya yolu.
-  - `old_text` (string, zorunlu): Dosyada birebir eşleşmesi gereken mevcut kod bloğu.
+  - `old_text` (string, zorunlu): Dosyada birebir eşleşmesi gereken mevcut kod bloğu; yeni dosya için boş.
   - `new_text` (string, zorunlu): Yerine yazılacak yeni kod bloğu.
 - **Kural:** `old_text` dosyada tam olarak 1 kez geçmiyorsa işlem reddedilir ve ajana bağlam satırlarını genişletmesi bildirilir. Metin bulunamadıysa hata, dosyadan ayrıldığı ilk satırı ve oradaki gerçek satırları gösterir (en fazla 30 satır).
-- **`.git`:** `.git` içindeki dosyalar düzenlenemez; sonraki git komutlarına kod çalıştırtabilirler.
+- **Yeni dosya:** `old_text` boş verilirse `new_text` içeriğiyle yeni bir dosya oluşturulur; eksik klasörler de açılır. Onay kartı `edit_file yeni dosya <yol>` yazar. Var olan, dolu bir dosyanın üzerine yazılmaz. Üst klasörler de root içine hapsedilir; hedefi olmayan sembolik link reddedilir.
+- **Sahte git deposu:** Ajanın kabuğunda `safe.bareRepository=explicit` ayarlıdır (git 2.38+). Yoksa `HEAD` ve `config` dosyaları oluşturularak kurulan bir depoda, onaysız çalışan `git status` config'teki komutu çalıştırırdı.
+- **`.git`:** `.git` içindeki dosyalar düzenlenemez, oluşturulamaz; sonraki git komutlarına kod çalıştırtabilirler.
 - **Yol hatası:** Var olmayan bir yolun baştaki klasörleri atılınca workspace içinde bir yol bulunuyorsa hata onu önerir (ör. `modul/paket` → `paket`).
 ### 3. Alt Ajan (Sub-Agent) Görev Sözleşmesi
 

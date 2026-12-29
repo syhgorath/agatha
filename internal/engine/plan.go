@@ -30,7 +30,7 @@ Rules:
 - Use as few tasks as possible. A small request is one task. Do not add tasks the user did not ask for.
 - Tasks without a dependency between them run at the same time. If a task needs the result of another task, or changes the same file as another task, put that task's id in depends_on.
 - A task that changes code also runs its tests; do not make a separate task for that.
-- changes_code is false for tasks that only read and report.
+- changes_code is true for every task that creates or changes any file, documentation included. It is false only for tasks that read and report.
 - Write goal, title, description and done_when in the same language as the user's request.`
 
 const msgPlanRejected = "Your plan was rejected: %s. Your final reply must be only the corrected JSON object."

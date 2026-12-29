@@ -303,7 +303,7 @@ func printLeaf(w io.Writer, p *planner.Plan, n *planner.Node) {
 	}
 	kind := "okur"
 	if n.Writes {
-		kind = "kod değiştirir"
+		kind = "dosya değiştirir"
 	}
 	fmt.Fprintf(w, "  [%s] %s: %s (%s)\n", status, n.ID, visible(oneLine(n.Title)), kind)
 	line := func(label, text string) {

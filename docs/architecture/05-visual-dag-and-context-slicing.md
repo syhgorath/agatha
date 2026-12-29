@@ -38,7 +38,6 @@ Karmaşık yazılım projelerinin otonom ajan sistemleriyle geliştirilmesi aşa
 > - Halka 1 ve 3 kısaltılmaz: sınırı aşan metin plan yazılırken reddedilir. Halka 2 kademeli kısaltılır (tam sonuç, ilk madde, yalnızca dosyalar); yine sığmazsa görev STALE olur.
 > - Düğümler SQLite'ta tek JSON belgesidir (`plans` tablosu); `dag_*` ve `artifacts` tabloları kurulmadı.
 > - Plan oturumunda her görev kalan bütçeden en fazla 30.000 token alır (sohbetteki %30 payı uygulanmaz).
-> - Bilinen sınır: `edit_file` yalnızca var olan dosyayı değiştirir. Yeni dosya isteyen görev bunu ancak onaylanan bir komutla yapabilir.
 > - Henüz yok: düğüm içi sohbet, referans damıtma, 2 sn / 6 sn beklemeli görev tekrarı, 60 dakika sınırı, halka başına token kaydı, daemon üzerinden plan çalıştırma.
 
 ## 2. Mimari Kurallar ve Tasarım Sınırları

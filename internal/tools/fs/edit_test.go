@@ -69,11 +69,13 @@ func TestEditFileRejects(t *testing.T) {
 	}{
 		{"bad json", `{`, "INVALID_ARGS"},
 		{"no path", editArgsJSON("", "a", "b"), "INVALID_ARGS: path"},
-		{"empty old_text", editArgsJSON("dup.txt", "", "b"), "INVALID_ARGS: old_text is required"},
+		{"empty old_text", editArgsJSON("dup.txt", "", "b"), "already exists; old_text is required"},
+		{"both empty", editArgsJSON("yeni.txt", "", ""), "both empty"},
+		{"create directory", editArgsJSON("yeni/", "", "b"), "directory path"},
 		{"identical", editArgsJSON("dup.txt", "x", "x"), "identical"},
 		{"not found", editArgsJSON("dup.txt", "zzz", "y"), "not found"},
 		{"ambiguous", editArgsJSON("dup.txt", "x", "y"), "occurs 2 times"},
-		{"missing file", editArgsJSON("nope.txt", "x", "y"), "NOT_FOUND"},
+		{"missing file", editArgsJSON("nope.txt", "x", "y"), "set old_text to an empty string"},
 		{"directory", editArgsJSON(".", "x", "y"), "directory"},
 		{"traversal", editArgsJSON("../victim.txt", "keep", "pwned"), "PERMISSION_DENIED"},
 		{"symlink escape", editArgsJSON("link.txt", "keep", "pwned"), "PERMISSION_DENIED"},
@@ -128,5 +130,71 @@ func TestEditFileRefusesGitInternals(t *testing.T) {
 		if (as.Err == nil) != ok {
 			t.Errorf("%s: err = %v", path, as.Err)
 		}
+	}
+}
+
+func TestEditFileCreates(t *testing.T) {
+	root, ctx := t.TempDir(), context.Background()
+	write(t, filepath.Join(root, "bos.txt"), "")
+	tool := &EditFileTool{Root: root}
+	args := editArgsJSON("yeni/ic/a.go", "", "package ic\n\nfunc F() {\n    return\n}\n")
+
+	a := tool.Assess(args)
+	if a.Err != nil || a.Decision != security.PolicyRequiresApproval || a.Summary != "edit_file yeni dosya yeni/ic/a.go (+5, -0)" ||
+		!strings.Contains(a.Detail, "+ \treturn") || strings.Contains(a.Detail, "\n- ") {
+		t.Fatalf("assess = %+v", a)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "yeni")); err == nil {
+		t.Fatal("Assess must not create anything")
+	}
+	if out, err := tool.Execute(ctx, args); err != nil || out != "yeni/ic/a.go oluşturuldu (+5 satır).\n" {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+	got, _ := os.ReadFile(filepath.Join(root, "yeni/ic/a.go"))
+	if string(got) != "package ic\n\nfunc F() {\n\treturn\n}\n" {
+		t.Fatalf("content = %q", got)
+	}
+	// İkinci çağrı var olan içeriği ezmez.
+	if _, err := tool.Execute(ctx, editArgsJSON("yeni/ic/a.go", "", "ezildi")); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := tool.Execute(ctx, editArgsJSON("bos.txt", "", "dolu\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "bos.txt")); string(got) != "dolu\n" {
+		t.Fatalf("empty file = %q", got)
+	}
+	// Onay beklerken aynı adla oluşan dosyanın üzerine yazılmaz.
+	if err := createFile(filepath.Join(root, "bos.txt"), "ezildi"); err == nil {
+		t.Fatal("an existing file was overwritten")
+	}
+}
+
+// Yeni dosya da root dışına ya da .git içine yazılamaz; hedefi olmayan bir
+// sembolik link "dosya yok" sayılmaz.
+func TestEditFileCreateStaysInside(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	mustSymlink(t, outside, filepath.Join(root, "dis"))
+	mustSymlink(t, filepath.Join(outside, "yok.txt"), filepath.Join(root, "kopuk"))
+	mustSymlink(t, filepath.Join(outside, "yok"), filepath.Join(root, "kopukdizin"))
+	os.MkdirAll(filepath.Join(root, ".git", "hooks"), 0o755)
+	mustSymlink(t, ".git", filepath.Join(root, "g"))
+	write(t, filepath.Join(root, "dosya"), "x")
+	tool := &EditFileTool{Root: root}
+	for path, want := range map[string]string{
+		"../a.txt": "PERMISSION_DENIED", "dis/a.txt": "PERMISSION_DENIED", "dis/x/a.txt": "PERMISSION_DENIED",
+		filepath.Join(outside, "a.txt"): "PERMISSION_DENIED", "kopuk": "NOT_FOUND", "kopukdizin/a.txt": "NOT_FOUND",
+		".git/hooks/post-commit": ".git cannot", "g/hooks/pre-push": ".git cannot", "alt/.GIT/config": ".git cannot", "alt/.git": ".git cannot",
+		"dosya/a.txt": "not a directory",
+	} {
+		if _, err := tool.Execute(context.Background(), editArgsJSON(path, "", "x")); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", path, err, want)
+		}
+	}
+	if e, _ := os.ReadDir(outside); len(e) != 0 {
+		t.Errorf("created outside the workspace: %v", e)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "alt")); err == nil {
+		t.Error("a rejected call created a directory")
 	}
 }
