@@ -115,9 +115,11 @@ type Config struct {
 	Logger        *slog.Logger      // kullanıcıya uyarılar; nil: yazılmaz
 	ReadOnly      bool              // oturum kaydı için (sürdürmede aynı araç seti)
 	ProjectMemory string            // önceki oturumların onaylı notları (redakte); asıl isteğe eklenir
-	// checkAnswer doluysa nihai cevap bir kez denetlenir; boş olmayan sonuç
-	// modele geri gönderilir (alt ajanın okumadan rapor yazması).
+	// checkAnswer doluysa nihai cevap denetlenir; boş olmayan sonuç en fazla
+	// maxRejects kez (0: bir kez) modele geri gönderilir (alt ajanın okumadan
+	// rapor yazması).
 	checkAnswer func(answer string) string
+	maxRejects  int
 	// isolated: oturum kendi worktree'sinde çalışır; dosya düzenlemeleri onay
 	// istemez (bkz. autoEdits).
 	isolated    bool
@@ -171,11 +173,11 @@ type Engine struct {
 	spent   int  // bütçeye sayılan token (güvenli taraf: sağlayıcı ile tahminin büyüğü)
 	drifted bool // token_usage_drift bu oturumda bildirildi mi
 
-	failures      map[string]int // başarısız (araç, argüman, hata) üçlüleri; başarılı bir değişiklik sıfırlar
-	stepFailed    bool           // son araç adımında bir değişiklik (edit_file, onaylı komut) hata verdi
-	failNudged    bool           // o hatadan sonraki metin cevabı bir kez sorgulandı
-	verify        verification   // test koşularının son durumu
-	answerChecked bool           // cfg.checkAnswer cevabı bir kez geri çevirdi
+	failures   map[string]int // başarısız (araç, argüman, hata) üçlüleri; başarılı bir değişiklik sıfırlar
+	stepFailed bool           // son araç adımında bir değişiklik (edit_file, onaylı komut) hata verdi
+	failNudged bool           // o hatadan sonraki metin cevabı bir kez sorgulandı
+	verify     verification   // test koşularının son durumu
+	rejected   int            // cfg.checkAnswer'ın geri çevirdiği cevap sayısı
 
 	unapplied      map[string]bool // alt ajanların workspace'e uygulanmamış tamamlanmış sonuçları
 	unappliedAsked bool            // bu durum modele bir kez soruldu
@@ -184,6 +186,8 @@ type Engine struct {
 	approvalTurn   llm.Semaphore   // alt ajanların onay istekleri tek tek sorulur
 	hasChanges     bool            // bu oturumda uygulanabilecek bir alt ajan sonucu oluştu
 
+	planRun    bool            // RunPlan çalışıyor: tüm bütçe alt ajanlarındır
+	cardNote   string          // onay kartının başına eklenen satır (plan görevi)
 	denied     map[string]bool // reddedilen (araç, argüman) çiftleri
 	allowances []allowance     // oturum boyu izinler
 }
@@ -262,14 +266,7 @@ func (e *Engine) Run(ctx context.Context, prompt string) (*Result, error) {
 		{Role: llm.RoleSystem, Content: e.cfg.SystemPrompt},
 		{Role: llm.RoleUser, Content: first},
 	}
-	return e.run(ctx, msgs, func(ctx context.Context) error {
-		if e.cfg.Store == nil {
-			return nil
-		}
-		return e.cfg.Store.CreateSession(ctx, store.Session{ID: e.cfg.SessionID, TraceID: e.traceID(), ParentID: e.cfg.ParentID,
-			ModelProfile: e.cfg.Model, WorkspacePath: e.cfg.Workspace, ReadOnly: e.cfg.ReadOnly,
-			OwnerPID: e.cfg.OwnerPID, OwnerStarted: e.cfg.OwnerStarted})
-	})
+	return e.run(ctx, msgs, e.createSession)
 }
 
 // Resume, kesilmiş bir oturumu kayıtlı geçmişinden sürdürür (Faz 3b). Sonucu
@@ -364,40 +361,10 @@ func RepairInterrupted(history []llm.Message) []llm.Message {
 func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context.Context) error) (res *Result, err error) {
 	e.messages = msgs
 	res = &Result{}
-	e.usage = &res.Usage
-	e.lastPrompt, e.lastLen = 0, 0
-	started := audit.Record{Event: audit.EventSessionStart, Model: e.cfg.Model}
-	if e.cfg.ParentID != "" {
-		started.Detail = "parent=" + e.cfg.ParentID
+	if err := e.begin(ctx, res, setup); err != nil {
+		return res, err
 	}
-	e.audit(started)
-	if err := setup(ctx); err != nil {
-		e.audit(audit.Record{Event: audit.EventDBWriteFailed, Error: err.Error()})
-		return res, e.fail(ctx, 0, fmt.Errorf("store: %w", err))
-	}
-	e.saveMessages(ctx)
-	defer func() {
-		rec := audit.Record{Event: audit.EventSessionEnd, Step: res.Steps, Outcome: "ok",
-			PromptTokens: res.Usage.PromptTokens, CompletionTokens: res.Usage.CompletionTokens}
-		status := store.StatusCompleted
-		switch {
-		case errors.Is(err, security.ErrApprovalTimeout):
-			rec.Outcome, rec.Error, status = "paused", e.redact(err.Error()), store.StatusPaused
-		case errors.Is(err, security.ErrAbandoned):
-			rec.Outcome, rec.Error, status = "abandoned", e.redact(err.Error()), store.StatusAbandoned
-		case err != nil:
-			rec.Outcome, rec.Error = "error", e.redact(err.Error())
-			status = store.StatusFailed
-		case res.Warning != "":
-			rec.Outcome, rec.Detail = "unverified", res.Warning
-		}
-		e.audit(rec)
-		if e.cfg.Store != nil {
-			if serr := e.cfg.Store.SetSessionStatus(context.WithoutCancel(ctx), e.cfg.SessionID, status); serr != nil {
-				e.audit(audit.Record{Event: audit.EventDBWriteFailed, Error: serr.Error()})
-			}
-		}
-	}()
+	defer func() { e.finish(ctx, res, err) }()
 
 	empty := 0      // art arda boş yanıt sayısı
 	fabricated := 0 // reddedilen uydurma cevap sayısı
@@ -470,9 +437,9 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 			// Son araç çağrısı başarısızken gelen metin cevabı bir kez sorgulanır:
 			// gerçek denemede model "düzeltmeye çalışacağım" deyip bitirdi ve
 			// oturum yarım işle "tamamlandı" sayıldı.
-			if e.cfg.checkAnswer != nil && !e.answerChecked {
+			if e.cfg.checkAnswer != nil && e.rejected < max(e.cfg.maxRejects, 1) {
 				if note := e.cfg.checkAnswer(msg.Content); note != "" {
-					e.answerChecked = true
+					e.rejected++
 					e.messages = append(e.messages, llm.Message{Role: llm.RoleUser, Content: note})
 					e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "unsupported_report", Detail: e.redact(note)})
 					continue
@@ -520,6 +487,56 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 	}
 
 	return res, e.fail(ctx, e.cfg.MaxSteps, fmt.Errorf("%w (%d)", ErrMaxSteps, e.cfg.MaxSteps))
+}
+
+// begin, oturumu audit'e ve depoya açar; kullanım res'e sayılır.
+func (e *Engine) begin(ctx context.Context, res *Result, setup func(context.Context) error) error {
+	e.usage = &res.Usage
+	e.lastPrompt, e.lastLen = 0, 0
+	started := audit.Record{Event: audit.EventSessionStart, Model: e.cfg.Model}
+	if e.cfg.ParentID != "" {
+		started.Detail = "parent=" + e.cfg.ParentID
+	}
+	e.audit(started)
+	if err := setup(ctx); err != nil {
+		e.audit(audit.Record{Event: audit.EventDBWriteFailed, Error: err.Error()})
+		return e.fail(ctx, 0, fmt.Errorf("store: %w", err))
+	}
+	e.saveMessages(ctx)
+	return nil
+}
+
+// finish, oturumun sonucunu audit'e ve depoya yazar.
+func (e *Engine) finish(ctx context.Context, res *Result, err error) {
+	rec := audit.Record{Event: audit.EventSessionEnd, Step: res.Steps, Outcome: "ok",
+		PromptTokens: res.Usage.PromptTokens, CompletionTokens: res.Usage.CompletionTokens}
+	status := store.StatusCompleted
+	switch {
+	case errors.Is(err, security.ErrApprovalTimeout):
+		rec.Outcome, rec.Error, status = "paused", e.redact(err.Error()), store.StatusPaused
+	case errors.Is(err, security.ErrAbandoned):
+		rec.Outcome, rec.Error, status = "abandoned", e.redact(err.Error()), store.StatusAbandoned
+	case err != nil:
+		rec.Outcome, rec.Error = "error", e.redact(err.Error())
+		status = store.StatusFailed
+	case res.Warning != "":
+		rec.Outcome, rec.Detail = "unverified", res.Warning
+	}
+	e.audit(rec)
+	if e.cfg.Store != nil {
+		if serr := e.cfg.Store.SetSessionStatus(context.WithoutCancel(ctx), e.cfg.SessionID, status); serr != nil {
+			e.audit(audit.Record{Event: audit.EventDBWriteFailed, Error: serr.Error()})
+		}
+	}
+}
+
+func (e *Engine) createSession(ctx context.Context) error {
+	if e.cfg.Store == nil {
+		return nil
+	}
+	return e.cfg.Store.CreateSession(ctx, store.Session{ID: e.cfg.SessionID, TraceID: e.traceID(), ParentID: e.cfg.ParentID,
+		ModelProfile: e.cfg.Model, WorkspacePath: e.cfg.Workspace, ReadOnly: e.cfg.ReadOnly,
+		OwnerPID: e.cfg.OwnerPID, OwnerStarted: e.cfg.OwnerStarted})
 }
 
 // callState, bir adımdaki tek araç çağrısının işlem durumudur.
@@ -814,7 +831,7 @@ func (e *Engine) askApproval(ctx context.Context, step int, pending []*callState
 		}
 		reqs[i] = security.ApprovalRequest{
 			CallID: cs.call.ID, Tool: cs.call.Function.Name,
-			Summary: e.redact(summary), Detail: e.redact(cs.assess.Detail), Risk: risk,
+			Summary: e.redact(summary), Detail: e.redact(e.cardNote + cs.assess.Detail), Risk: risk,
 			OnceOnly: cs.assess.OnceOnly,
 		}
 		if cs.assess.Edit != nil {
@@ -886,7 +903,7 @@ func (e *Engine) applyResponse(cs *callState, r security.Response) security.Verd
 
 	e.denied[callKey(cs.call)] = true
 	if cs.call.Function.Name == ApplyToolName {
-		delete(e.unapplied, applyID(cs.call.Function.Arguments)) // kullanıcı karar verdi
+		e.settleChange(applyID(cs.call.Function.Arguments)) // kullanıcı karar verdi
 	}
 	cs.output, cs.outcome = msgDenied, "denied"
 	return security.VerdictDeny

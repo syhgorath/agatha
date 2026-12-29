@@ -365,7 +365,8 @@ func firstRunes(s string, n int) string {
 }
 
 // subAgentBudget, alt ajanın bütçesini başlatıldığı andaki kalan üzerinden
-// hesaplar ve ayırır: min(30000, kalan * 0.30). Aynı anda çalışanlara
+// hesaplar ve ayırır: min(30000, kalan * 0.30); plan çalıştırırken
+// min(30000, kalan). Aynı anda çalışanlara
 // ayrılanların toplamı kalanı aşamaz. releaseBudget ile bırakılır.
 func (e *Engine) subAgentBudget() (int, error) {
 	e.subMu.Lock()
@@ -374,9 +375,12 @@ func (e *Engine) subAgentBudget() (int, error) {
 		return subAgentMaxTokens, nil
 	}
 	left := e.cfg.TokenBudget - e.spent
-	budget := min(subAgentMaxTokens, left*subAgentShare/100, left-e.reserved)
+	budget := min(subAgentMaxTokens, left-e.reserved)
+	if !e.planRun { // plan çalıştıran oturumun kendisi token harcamaz, pay ayırması gerekmez
+		budget = min(budget, left*subAgentShare/100)
+	}
 	if budget < subAgentMinTokens {
-		return 0, fmt.Errorf("BUDGET: not enough token budget left for a sub-agent (%d available, %d needed); do the work yourself", max(budget, 0), subAgentMinTokens)
+		return 0, fmt.Errorf("BUDGET: not enough token budget left for a sub-agent (%d available, %d needed); do the work yourself: %w", max(budget, 0), subAgentMinTokens, ErrTokenBudget)
 	}
 	e.reserved += budget
 	return budget, nil
@@ -399,6 +403,14 @@ func (e *Engine) addChange(id string, complete bool) {
 	if complete {
 		e.unapplied[id], e.unappliedAsked = true, false
 	}
+}
+
+// settleChange, uygulanan ya da reddedilen sonucu bekleyenlerden çıkarır. Bir
+// plan çalışırken diğer alt ajanlar aynı anda addChange çağırabilir.
+func (e *Engine) settleChange(id string) {
+	e.subMu.Lock()
+	defer e.subMu.Unlock()
+	delete(e.unapplied, id)
 }
 
 // toolResult, sıradan önce çalıştırılmış bir çağrının sonucudur.

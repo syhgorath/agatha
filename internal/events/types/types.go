@@ -77,3 +77,12 @@ type ContextCompacted struct {
 	Messages     int    `json:"messages"` // özetlenen/atılan mesaj sayısı
 	Step         int    `json:"step"`
 }
+
+// NodeStatusChanged (v1): bir plan görevinin durumu değişti.
+type NodeStatusChanged struct {
+	Node  string `json:"node"`
+	Title string `json:"title"`
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Note  string `json:"note,omitempty"`
+}

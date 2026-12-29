@@ -311,6 +311,10 @@ func (c *Checkpointer) CheckChange(ctx context.Context, ch Change) error {
 // ApplyChange, sonucu workspace'e yazar ve yazılan dosyaları döner. Alt ajan
 // başladıktan sonra değişmiş bir dosya varsa hiçbir şey yazmaz.
 func (c *Checkpointer) ApplyChange(ctx context.Context, ch Change) ([]string, error) {
+	// Bir plan çalışırken başka bir alt ajanın worktree'si açılıyor olabilir;
+	// yarısı yazılmış bir halden başlamamalı.
+	c.wtMu.Lock()
+	defer c.wtMu.Unlock()
 	plan, err := c.planChange(ctx, ch)
 	if err != nil {
 		return nil, err

@@ -5,20 +5,16 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log/slog"
 	"os"
 	"strconv"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"github.com/syhgorath/agatha/internal/agent"
-	"github.com/syhgorath/agatha/internal/audit"
 	"github.com/syhgorath/agatha/internal/daemon"
 	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/events"
 	"github.com/syhgorath/agatha/internal/llm"
-	"github.com/syhgorath/agatha/internal/mcp"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/store"
 )
@@ -31,69 +27,22 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	fl := flag.NewFlagSet("agentd serve", flag.ContinueOnError)
 	fl.SetOutput(env.stderr)
 	socket := fl.String("socket", defaultSocket(), "Unix domain socket yolu (env AGENTD_SOCKET_PATH)")
-	baseURL := fl.String("ollama-url", envOr("AGENTD_OLLAMA_URL", defaultOllamaURL), "OpenAI uyumlu uç nokta (env AGENTD_OLLAMA_URL)")
-	model := fl.String("model", envOr("AGENTD_OLLAMA_MODEL", defaultModel), "varsayılan model (env AGENTD_OLLAMA_MODEL)")
-	apiKeyEnv := fl.String("api-key-env", "OPENAI_API_KEY", "API anahtarının okunacağı ortam değişkeni")
-	timeout := fl.Duration("timeout", 120*time.Second, "tek bir model çağrısının zaman aşımı")
-	auditPath := fl.String("audit-log", dataPath("audit.jsonl"), "JSONL audit log dosyası (boş: kapalı)")
-	dbPath := fl.String("db", envOr("AGENTD_DB_PATH", dataPath("agatha.db")), "SQLite veritabanı (boş: kapalı)")
-	reasoning := fl.String("reasoning-effort", envOr("AGENTD_REASONING_EFFORT", ""), "düşünme modellerinde akıl yürütme: none|low|medium|high; boş: sunucu varsayılanı (env AGENTD_REASONING_EFFORT). Ollama'da none düşünmeyi kapatır")
-	llmConcurrency := fl.Int("llm-concurrency", envInt("AGENTD_LLM_CONCURRENCY", 0), "model sunucusuna aynı anda giden en fazla istek; 0: yerel sunucuda 1, uzakta 10 (Ollama'da artırmak için OLLAMA_NUM_PARALLEL de gerekir; env AGENTD_LLM_CONCURRENCY)")
-	noSubAgents := fl.Bool("no-subagents", false, "alt ajan başlatan spawn_subagent aracını kapat")
-	tokenBudget := fl.Int("token-budget", envInt("AGENTD_TOKEN_BUDGET", agent.DefaultTokenBudget), "oturum başına en fazla token (prompt+completion, sağlayıcı ile tahminin büyüğü sayılır); 0: sınırsız (env AGENTD_TOKEN_BUDGET)")
-	contextTokens := fl.Int("context-tokens", envInt("AGENTD_CONTEXT_TOKENS", defaultContextTokens), "modelin bağlam penceresi (token); %75'inde eski adımlar özetlenir, 0: kapalı (env AGENTD_CONTEXT_TOKENS)")
-	logDir := fl.String("log-dir", dataPath("logs"), "kırpılan araç çıktılarının tam halinin yazıldığı dizin (boş: yazılmaz)")
-	logLevel := fl.String("log-level", envOr("AGENTD_LOG_LEVEL", "info"), "log seviyesi")
-	mcpConfig := fl.String("mcp-config", envOr("AGENTD_MCP_CONFIG", dataPath("mcp.json")), "MCP sunucu yapılandırması (yoksa MCP kapalı; env AGENTD_MCP_CONFIG). Her oturum kendi sunucu süreçlerini açar")
+	common := addCommonFlags(fl)
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}
-	if err := llm.ValidateReasoningEffort(*reasoning); err != nil {
-		fmt.Fprintln(env.stderr, err)
-		return 2
+	svc, code := common.open(ctx, env.stderr)
+	if svc == nil {
+		return code
 	}
-	var level slog.Level
-	if err := level.UnmarshalText([]byte(*logLevel)); err != nil {
-		fmt.Fprintf(env.stderr, "geçersiz log seviyesi %q\n", *logLevel)
-		return 2
-	}
-	logger := slog.New(slog.NewTextHandler(env.stderr, &slog.HandlerOptions{Level: level}))
-
-	apiKey := ""
-	if *apiKeyEnv != "" {
-		apiKey = os.Getenv(*apiKeyEnv)
-	}
-	mcpCfg, err := mcp.Load(*mcpConfig)
-	if err != nil {
-		logger.Error("MCP yapılandırması okunamadı", "err", err)
-		return 1
-	}
-	var auditLog *audit.Logger
-	if *auditPath != "" {
-		var err error
-		if auditLog, err = audit.Open(*auditPath); err != nil {
-			logger.Error("audit log açılamadı", "err", err)
-			return 1
-		}
-		defer auditLog.Close()
-	}
-	var st *store.Store
-	if *dbPath != "" {
-		var err error
-		if st, err = store.Open(ctx, *dbPath); err != nil {
-			logger.Error("veritabanı açılamadı", "err", err)
-			return 1
-		}
-		defer st.Close()
-		recoverSessions(ctx, st, logger)
-	}
+	defer svc.Close()
+	logger, st := svc.logger, svc.store
 
 	// Tüm oturumlar aynı sağlayıcıyı kullandığı için devre kesici paylaşılır:
 	// sunucu çökükse yeni oturumlar beklemeden hata alır.
 	breaker := agent.NewBreaker()
-	limit := llmLimit(*llmConcurrency, *baseURL)
 	build := func(ctx context.Context, req daemon.Message, id string, ap security.Approver, bus *events.Bus) (daemon.Runner, string, func(), error) {
-		m := *model
+		m := *common.model
 		if req.Model != "" {
 			m = req.Model
 		}
@@ -112,13 +61,10 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 				m = ri.Model
 			}
 		}
-		sess, err := agent.Build(ctx, agent.Options{
-			SessionID: id, Workspace: req.Workspace, BaseURL: *baseURL, APIKey: apiKey, Model: m,
-			Timeout: *timeout, MaxSteps: req.MaxSteps, ReadOnly: req.ReadOnly,
-			ContextTokens: *contextTokens, LogDir: *logDir, ReasoningEffort: *reasoning, TokenBudget: *tokenBudget, Retry: &retryPolicy, Breaker: breaker,
-			MCP: mcpCfg, Version: Version, NoSubAgents: *noSubAgents, LLMLimit: limit,
-			Store: st, Audit: auditLog, Approver: ap, Bus: bus, Logger: logger.With("session", id),
-		})
+		o := common.options(svc)
+		o.SessionID, o.Workspace, o.Model, o.MaxSteps, o.ReadOnly = id, req.Workspace, m, req.MaxSteps, req.ReadOnly
+		o.Breaker, o.Approver, o.Bus, o.Logger = breaker, ap, bus, logger.With("session", id)
+		sess, err := agent.Build(ctx, o)
 		if err != nil {
 			return nil, "", nil, err
 		}
@@ -137,7 +83,7 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
 	defer os.Remove(pidFile)
 
-	logger.Info("agentd daemon dinliyor", "version", Version, "socket", *socket, "model", *model)
+	logger.Info("agentd daemon dinliyor", "version", Version, "socket", *socket, "model", *common.model)
 	if err := srv.Serve(ctx); err != nil {
 		logger.Error("daemon hatası", "err", err)
 		return 1

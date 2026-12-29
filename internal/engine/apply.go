@@ -92,7 +92,7 @@ func (t *ApplyTool) Execute(ctx context.Context, argsJSON string) (string, error
 	if err != nil {
 		return "", err
 	}
-	delete(t.parent.unapplied, ch.ID)
+	t.parent.settleChange(ch.ID)
 	return fmt.Sprintf("Applied to the workspace: %s\n", strings.Join(files, ", ")), nil
 }
 
@@ -142,7 +142,7 @@ func (e *Engine) restoreUnapplied(call llm.ToolCall, content string) {
 		}
 	case ApplyToolName:
 		if historyOutcome(content) == "ok" || strings.Contains(content, msgDenied) {
-			delete(e.unapplied, applyID(call.Function.Arguments))
+			e.settleChange(applyID(call.Function.Arguments))
 		}
 	}
 }

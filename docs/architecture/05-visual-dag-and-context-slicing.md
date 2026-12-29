@@ -28,6 +28,19 @@ Karmaşık yazılım projelerinin otonom ajan sistemleriyle geliştirilmesi aşa
   +-------------------------------+   +-------------------------------+
 ```
 
+> **Uygulama notu (Faz 4c):** `internal/planner` (graf, STALE, bağlam dilimi), `internal/engine/plan.go` (planı yazdırma ve çalıştırma), `internal/store/plans.go` ve `agentd plan` komutu uygulandı. Aşağıdaki iskelet ilk tasarımdır; farklar:
+>
+> - Durumlar yalnızca görevlerdedir: `DRAFT`, `LOCKED`, `BUILDING`, `DONE`, `FAILED`, `STALE`. `IN_REVIEW` yoktur; onay bekleyen görev `DRAFT` ya da `STALE`'dir. Bağımlılığı bitmemiş görev `LOCKED` kalır, `plan show` neyi beklediğini yazar.
+> - STALE yalnızca doğrudan kullananlara yayılır (kökün tüm görevleri, modülün kendi görevleri, `depends_on` ile bağlılar). Dolaylı etkilenenler kullanıcıya bildirilir, `edit --deep` ile işaretlenir. Yeniden yapılan görevin sonucu değişirse ona dayanan bitmiş görevler de STALE olur.
+> - Planı model salt okunur araçlarla yazar; dosya adı uydurmasın diye projenin dosya listesini (en fazla 200 ad) motor verir. Geçersiz plan, nedeniyle birlikte en fazla üç kez geri çevrilir.
+> - Plan onaysız çalışmaz. Görevler alt ajanlarla (en fazla 3 aynı anda) çalışır; kod değiştirenler kendi worktree'sindedir ve her değişiklik ayrıca onaylanır. Bağımlı görev, değişiklik uygulandıktan sonra başlar.
+> - Çakışan değişiklik yeni halden bir kez daha yapılır. Başarısız görev yalnızca bağımlılarını durdurur; sonraki `plan run` onu yeniden dener.
+> - Halka 1 ve 3 kısaltılmaz: sınırı aşan metin plan yazılırken reddedilir. Halka 2 kademeli kısaltılır (tam sonuç, ilk madde, yalnızca dosyalar); yine sığmazsa görev STALE olur.
+> - Düğümler SQLite'ta tek JSON belgesidir (`plans` tablosu); `dag_*` ve `artifacts` tabloları kurulmadı.
+> - Plan oturumunda her görev kalan bütçeden en fazla 30.000 token alır (sohbetteki %30 payı uygulanmaz).
+> - Bilinen sınır: `edit_file` yalnızca var olan dosyayı değiştirir. Yeni dosya isteyen görev bunu ancak onaylanan bir komutla yapabilir.
+> - Henüz yok: düğüm içi sohbet, referans damıtma, 2 sn / 6 sn beklemeli görev tekrarı, 60 dakika sınırı, halka başına token kaydı, daemon üzerinden plan çalıştırma.
+
 ## 2. Mimari Kurallar ve Tasarım Sınırları
 
 ### 3 Katmanlı Maksimum Derinlik Sınırı
