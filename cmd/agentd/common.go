@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/syhgorath/agatha/internal/agent"
@@ -16,6 +18,7 @@ import (
 	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/mcp"
+	"github.com/syhgorath/agatha/internal/router"
 	"github.com/syhgorath/agatha/internal/store"
 )
 
@@ -27,6 +30,8 @@ type commonFlags struct {
 	llmConcurrency, tokenBudget, contextTokens     *int
 	subAgentTokens                                 *int
 	noSubAgents                                    *bool
+	strongModel, strongURL, strongKeyEnv           *string
+	tier, tag                                      *string
 }
 
 func addCommonFlags(fl *flag.FlagSet) *commonFlags {
@@ -37,6 +42,11 @@ func addCommonFlags(fl *flag.FlagSet) *commonFlags {
 		timeout:        fl.Duration("timeout", 120*time.Second, "tek bir model çağrısının zaman aşımı"),
 		reasoning:      fl.String("reasoning-effort", envOr("AGENTD_REASONING_EFFORT", ""), "düşünme modellerinde akıl yürütme: none|low|medium|high; boş: sunucu varsayılanı (env AGENTD_REASONING_EFFORT). Ollama'da none düşünmeyi kapatır"),
 		llmConcurrency: fl.Int("llm-concurrency", envInt("AGENTD_LLM_CONCURRENCY", 0), "model sunucusuna aynı anda giden en fazla istek; 0: yerel sunucuda 1, uzakta 10 (Ollama'da artırmak için OLLAMA_NUM_PARALLEL de gerekir; env AGENTD_LLM_CONCURRENCY)"),
+		strongModel:    fl.String("strong-model", envOr("AGENTD_STRONG_MODEL", ""), "zor adımların gideceği ikinci, güçlü model; boş: yönlendirme kapalı (env AGENTD_STRONG_MODEL)"),
+		strongURL:      fl.String("strong-url", envOr("AGENTD_STRONG_URL", ""), "güçlü modelin OpenAI uyumlu uç noktası; boş: --ollama-url. Uzak bir adres verilirse proje içeriği o sunucuya gider (env AGENTD_STRONG_URL)"),
+		strongKeyEnv:   fl.String("strong-api-key-env", envOr("AGENTD_STRONG_API_KEY_ENV", ""), "--strong-url için API anahtarının okunacağı ortam değişkeni; boş: anahtar gönderilmez (env AGENTD_STRONG_API_KEY_ENV)"),
+		tier:           fl.String("model-tier", envOr("AGENTD_MODEL_TIER", string(router.Auto)), "auto: adıma göre seç | local: hep --model | strong: hep --strong-model (env AGENTD_MODEL_TIER)"),
+		tag:            fl.String("tag", "", "görev etiketi: architecture|security; güçlü modeli seçtirir"),
 		noSubAgents:    fl.Bool("no-subagents", false, "alt ajan başlatan spawn_subagent aracını kapat"),
 		tokenBudget:    fl.Int("token-budget", envInt("AGENTD_TOKEN_BUDGET", agent.DefaultTokenBudget), "oturum başına en fazla token (prompt+completion, sağlayıcı ile tahminin büyüğü sayılır); 0: sınırsız (env AGENTD_TOKEN_BUDGET)"),
 		subAgentTokens: fl.Int("subagent-tokens", envInt("AGENTD_SUBAGENT_TOKENS", engine.DefaultSubAgentTokens), "bir alt ajanın ya da plan görevinin en fazla token'ı; --token-budget'ı aşamaz (env AGENTD_SUBAGENT_TOKENS)"),
@@ -57,6 +67,7 @@ type services struct {
 	mcp    *mcp.Config
 	apiKey string
 	limit  llm.Semaphore
+	strong *agent.StrongModel // nil: yönlendirme kapalı
 }
 
 func (s *services) Close() {
@@ -77,6 +88,11 @@ func (c *commonFlags) open(ctx context.Context, out io.Writer) (_ *services, cod
 		fmt.Fprintf(out, "--subagent-tokens en az %d olmalı\n", engine.MinSubAgentTokens)
 		return nil, 2
 	}
+	strong, err := c.strong()
+	if err != nil {
+		fmt.Fprintln(out, err)
+		return nil, 2
+	}
 	var level slog.Level
 	if err := level.UnmarshalText([]byte(*c.logLevel)); err != nil {
 		fmt.Fprintf(out, "geçersiz log seviyesi %q\n", *c.logLevel)
@@ -86,7 +102,14 @@ func (c *commonFlags) open(ctx context.Context, out io.Writer) (_ *services, cod
 	if *c.apiKeyEnv != "" {
 		s.apiKey = os.Getenv(*c.apiKeyEnv)
 	}
-	var err error
+	if s.strong = strong; strong != nil {
+		if strong.Limit == nil { // aynı sunucu
+			strong.Limit, strong.APIKey = s.limit, s.apiKey
+		}
+		if !llm.IsLocal(strong.BaseURL) && *c.tier != string(router.LocalOnly) {
+			s.logger.Warn("güçlü model uzak bir sunucuda; seçildiğinde konuşma ve okunan dosyalar oraya gönderilir", "adres", strong.BaseURL)
+		}
+	}
 	if s.mcp, err = mcp.Load(*c.mcpConfig); err != nil {
 		s.logger.Error("MCP yapılandırması okunamadı", "err", err)
 		return nil, 1
@@ -108,13 +131,43 @@ func (c *commonFlags) open(ctx context.Context, out io.Writer) (_ *services, cod
 	return s, 0
 }
 
+// strong, güçlü model bayraklarını doğrular; model verilmemişse nil döner.
+// Limit'i boş bir sonuç, --ollama-url ile aynı sunucu demektir.
+func (c *commonFlags) strong() (*agent.StrongModel, error) {
+	if err := errors.Join(router.ValidateMode(*c.tier), router.ValidateTag(*c.tag)); err != nil {
+		return nil, err
+	}
+	if *c.strongModel == "" {
+		if *c.tier == string(router.StrongOnly) || *c.strongURL != "" {
+			return nil, errors.New("--model-tier strong ve --strong-url için --strong-model gerekir")
+		}
+		return nil, nil
+	}
+	m := &agent.StrongModel{BaseURL: *c.strongURL, Model: *c.strongModel, Breaker: agent.NewBreaker()}
+	if m.BaseURL == "" || strings.TrimRight(m.BaseURL, "/") == strings.TrimRight(*c.baseURL, "/") {
+		m.BaseURL, m.ReasoningEffort = *c.baseURL, *c.reasoning
+		return m, nil
+	}
+	u, err := url.Parse(m.BaseURL)
+	if err != nil || u.Host == "" || u.Scheme != "https" && !(u.Scheme == "http" && llm.IsLocal(m.BaseURL)) {
+		return nil, errors.New("--strong-url geçerli bir https adresi olmalı (http yalnızca yerel ağda)")
+	}
+	m.Limit = llm.NewSemaphore(llm.DefaultConcurrency(m.BaseURL))
+	if name := *c.strongKeyEnv; name != "" {
+		if m.APIKey = os.Getenv(name); m.APIKey == "" {
+			return nil, fmt.Errorf("--strong-api-key-env: %s ortam değişkeni boş", name)
+		}
+	}
+	return m, nil
+}
+
 // options, oturum ayarlarının ortak kısmını doldurur.
 func (c *commonFlags) options(s *services) agent.Options {
 	return agent.Options{
 		BaseURL: *c.baseURL, APIKey: s.apiKey, Model: *c.model, Timeout: *c.timeout,
 		ContextTokens: *c.contextTokens, LogDir: *c.logDir, ReasoningEffort: *c.reasoning, TokenBudget: *c.tokenBudget, SubAgentTokens: *c.subAgentTokens, Retry: &retryPolicy,
 		MCP: s.mcp, Version: Version, NoSubAgents: *c.noSubAgents, LLMLimit: s.limit,
-		Store: s.store, Audit: s.audit, Logger: s.logger,
+		Store: s.store, Audit: s.audit, Logger: s.logger, Strong: s.strong, Tier: router.Mode(*c.tier), Tag: *c.tag,
 	}
 }
 

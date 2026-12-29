@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -14,6 +15,7 @@ import (
 	"github.com/syhgorath/agatha/internal/council"
 	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/events"
+	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/store"
 	"github.com/syhgorath/agatha/internal/tui"
 )
@@ -68,7 +70,7 @@ func runCouncil(ctx context.Context, args []string, env runEnv) int {
 	}
 	defer svc.Close()
 	// Kullanıcının yazdıkları da veritabanına ve modele gider.
-	secrets := agent.NewRedactor(svc.apiKey)
+	secrets := agent.NewRedactor(svc.apiKey, svc.strong)
 	for i := range rest {
 		rest[i], _ = secrets.Redact(rest[i])
 	}
@@ -182,6 +184,7 @@ func (c *councilRun) withEngine(ctx context.Context, fn func(*engine.Engine) err
 	subscribeLogs(bus, c.svc.logger)
 	o := c.common.options(c.svc)
 	o.SessionID, o.Workspace, o.ReadOnly, o.NoSubAgents, o.Bus, o.MCP = newSessionID(), c.root, true, true, bus, nil
+	o.Tag = cmp.Or(o.Tag, llm.TagArchitecture)
 	sess, err := agent.Build(ctx, o)
 	if err != nil {
 		return err

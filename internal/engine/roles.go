@@ -26,6 +26,7 @@ type roleSpec struct {
 	shell  bool              // bash_exec (komutlar yine kullanıcının onayına gider)
 	edit   func(string) bool // değiştirebileceği dosyalar; nil: edit_file yok
 	where  string            // edit'in modele anlatımı
+	tag    string            // model yönlendiricisinin etiketi
 }
 
 func anyFile(string) bool { return true }
@@ -46,11 +47,11 @@ var roles = map[planner.Role]roleSpec{
 		prompt: "Your role is backend developer: you write server, library and command-line code and its tests. If the task builds on a contract, follow it exactly. " + addTests + testRule},
 	planner.Frontend: {shell: true, edit: anyFile,
 		prompt: "Your role is frontend developer: you write user interface code and its tests. If the task builds on a contract, follow it exactly. " + addTests + testRule},
-	planner.Architect: {edit: contractFile, where: "documentation (.md), interface definitions (.proto, .graphql) and schemas under docs/ (.json, .yaml)",
+	planner.Architect: {tag: llm.TagArchitecture, edit: contractFile, where: "documentation (.md), interface definitions (.proto, .graphql) and schemas under docs/ (.json, .yaml)",
 		prompt: "Your role is architect: you write the contract that other agents will follow, not the code. Write names, types, fields, paths and error cases exactly, in as few words as possible. You have no shell."},
 	planner.Writer: {edit: func(f string) bool { return security.OnlyDocs(f) }, where: "documentation (.md)",
 		prompt: "Your role is technical writer: you write documentation for work that is already finished. Describe only what you saw in the files. You have no shell."},
-	planner.Reviewer: {
+	planner.Reviewer: {tag: llm.TagSecurity,
 		prompt: "Your role is reviewer: you check finished work of other agents and you do not change it. Read the files that the task names or that its earlier results list. " +
 			"Reject only for a concrete problem that must be fixed: a bug, an unmet condition of the task, a security problem or a broken contract. Style is not a reason. " + verdictRule},
 	planner.DevOps: {shell: true,

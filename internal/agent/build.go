@@ -22,6 +22,7 @@ import (
 	"github.com/syhgorath/agatha/internal/memory"
 	"github.com/syhgorath/agatha/internal/proc"
 	"github.com/syhgorath/agatha/internal/redact"
+	"github.com/syhgorath/agatha/internal/router"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/store"
 	"github.com/syhgorath/agatha/internal/tools"
@@ -56,8 +57,13 @@ type Options struct {
 	// LLMLimit, sağlayıcıya aynı anda giden istekleri sınırlar; daemon tüm
 	// oturumlara aynısını verir. nil: bu oturuma varsayılan sınır kurulur.
 	LLMLimit llm.Semaphore
-	Retry    *llm.RetryPolicy // nil: llm.DefaultRetry
-	LogDir   string           // kırpılan çıktıların tam halinin yazıldığı dizin; "": yazılmaz
+	// Strong, isteğe bağlı güçlü modeldir; nil: tüm çağrılar Model'e gider.
+	Strong *StrongModel
+	Tier   router.Mode // "": otomatik; yalnızca Strong varken etkilidir
+	Tag    string      // yönlendirici için görev etiketi
+
+	Retry  *llm.RetryPolicy // nil: llm.DefaultRetry
+	LogDir string           // kırpılan çıktıların tam halinin yazıldığı dizin; "": yazılmaz
 	// MCP, kullanıcının MCP sunucu yapılandırmasıdır; nil: MCP kapalı. Bu
 	// workspace için tanımlı sunucular başlatılır, araçları kaydedilir.
 	MCP     *mcp.Config
@@ -73,6 +79,14 @@ type Options struct {
 	Terminal func(source, line string)
 	Bus      *events.Bus
 	Logger   *slog.Logger
+}
+
+// StrongModel, yönlendiricinin zor adımlarda kullandığı modeldir. Breaker ve
+// Limit oturumlar arasında paylaşılır.
+type StrongModel struct {
+	BaseURL, APIKey, Model, ReasoningEffort string
+	Breaker                                 *llm.Breaker
+	Limit                                   llm.Semaphore
 }
 
 // Session, kurulmuş bir oturumdur.
@@ -110,7 +124,7 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 	cfg := engine.Config{
 		SessionID: o.SessionID, Workspace: root, Provider: "openai-compatible",
 		MaxSteps: o.MaxSteps, Model: o.Model, Approver: o.Approver, Audit: o.Audit,
-		Redactor: NewRedactor(o.APIKey),
+		Redactor: NewRedactor(o.APIKey, o.Strong), Tag: o.Tag,
 		OwnerPID: os.Getpid(), Logger: o.Logger, ReadOnly: o.ReadOnly,
 	}
 	cfg.OwnerStarted, _ = proc.StartTime(cfg.OwnerPID)
@@ -183,16 +197,19 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 	if limit == nil {
 		limit = llm.NewSemaphore(llm.DefaultConcurrency(o.BaseURL))
 	}
-	provider := &llm.Resilient{Inner: client, Retry: retry, Breaker: breaker, Limit: limit,
-		OnRetry: func(attempt int, wait time.Duration, err error) {
-			text, _ := cfg.Redactor.Redact(err.Error())
-			o.Logger.Warn("model isteği başarısız; yeniden denenecek", "deneme", fmt.Sprintf("%d/%d", attempt+1, retry.MaxAttempts),
-				"bekleme", wait, "hata", text)
-			if o.Audit != nil {
-				o.Audit.Log(audit.Record{SessionID: o.SessionID, Event: audit.EventLLMRetry, Step: attempt, Error: text,
-					Detail: fmt.Sprintf("retry in %s", wait)})
-			}
-		}}
+	onRetry := func(attempt int, wait time.Duration, err error) {
+		text, _ := cfg.Redactor.Redact(err.Error())
+		o.Logger.Warn("model isteği başarısız; yeniden denenecek", "deneme", fmt.Sprintf("%d/%d", attempt+1, retry.MaxAttempts),
+			"bekleme", wait, "hata", text)
+		if o.Audit != nil {
+			o.Audit.Log(audit.Record{SessionID: o.SessionID, Event: audit.EventLLMRetry, Step: attempt, Error: text,
+				Detail: fmt.Sprintf("retry in %s", wait)})
+		}
+	}
+	var provider llm.Provider = &llm.Resilient{Inner: client, Retry: retry, Breaker: breaker, Limit: limit, OnRetry: onRetry}
+	if o.Strong != nil {
+		provider = newRouter(o, provider, retry, onRetry, cfg.Redactor)
+	}
 	cfg.TokenBudget, cfg.SubAgentTokens = o.TokenBudget, o.SubAgentTokens
 	sess.Engine = engine.New(provider, registry, o.Bus, cfg)
 	if !o.NoSubAgents {
@@ -208,6 +225,30 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 		registry.Register(spawn)
 	}
 	return sess, nil
+}
+
+// newRouter, yerel sağlayıcıyı güçlü modelle birleştirir.
+func newRouter(o Options, local llm.Provider, retry llm.RetryPolicy, onRetry func(int, time.Duration, error), red *redact.Redactor) *router.Router {
+	st := o.Strong
+	client := llm.NewClient(st.BaseURL, st.APIKey, st.Model, o.Timeout)
+	client.ReasoningEffort = st.ReasoningEffort
+	r := &router.Router{Mode: o.Tier, Local: router.Model{Provider: local, Name: o.Model},
+		Strong: router.Model{Name: st.Model, Provider: &llm.Resilient{Inner: client, Retry: retry, Breaker: st.Breaker, Limit: st.Limit, OnRetry: onRetry}},
+		OnRoute: func(model, reason string, fallback error) {
+			if fallback != nil {
+				text, _ := red.Redact(fallback.Error())
+				o.Logger.Warn("model yanıt vermedi; diğer model deneniyor", "model", model, "hata", text)
+				return
+			}
+			o.Logger.Info("güçlü model seçildi", "model", model, "neden", reason)
+		}}
+	if r.Mode == "" {
+		r.Mode = router.Auto
+	}
+	if !llm.IsLocal(st.BaseURL) {
+		r.Redact = func(s string) string { out, _ := red.Redact(s); return out }
+	}
+	return r
 }
 
 // newShell, bash_exec aracını kurar ve istenirse çıktısını canlı iletir.
@@ -282,6 +323,10 @@ func projectNotes(root string, r *redact.Redactor) string {
 }
 
 // NewRedactor, bilinen sır biçimlerini ve bu süreçteki API anahtarlarını maskeler.
-func NewRedactor(apiKey string) *redact.Redactor {
-	return redact.New(apiKey, os.Getenv("OPENAI_API_KEY"), os.Getenv("ANTHROPIC_API_KEY"))
+func NewRedactor(apiKey string, strong *StrongModel) *redact.Redactor {
+	extra := ""
+	if strong != nil {
+		extra = strong.APIKey
+	}
+	return redact.New(apiKey, extra, os.Getenv("OPENAI_API_KEY"), os.Getenv("ANTHROPIC_API_KEY"))
 }

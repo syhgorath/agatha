@@ -2,6 +2,16 @@
 
 Bu doküman, sistemin dağıtık mimariye geçişini sağlayan Uzak SSH Düğüm Havuzu ile görev karmaşıklığına dayalı Akıllı Model Yönlendirici bileşenlerinin teknik tasarımını ve tam çalışan Go uygulamasını içerir.
 
+> **Uygulama notu (Faz 5a — model yönlendirici):** [`internal/router/router.go`](../../internal/router/router.go).
+>
+> - İki katman vardır: varsayılan model (`--model`) ve isteğe bağlı güçlü model (`--strong-model`). Güçlü model verilmezse yönlendirme kapalıdır. İkisi aynı sunucuda ya da güçlü olan başka bir OpenAI uyumlu adreste (`--strong-url`, `--strong-api-key-env`) olabilir. Anthropic'in kendi API'si için adaptör henüz yoktur.
+> - Kural sırası: art arda 2 başarısızlık → etiket (`--tag architecture|security`) → 6.000 token üstü → 2.500 token ve üstünde son 3 turda 3 düzenleme → aksi halde varsayılan model. `plan new`, konsey ve `architect` görevleri `architecture`, `reviewer` görevleri `security` etiketini kendiliğinden alır.
+> - Başarısızlık sayısına belgedekinden fazlası girer: bozuk araç çağrısı, boş ya da uydurma yanıt ve aynı dosyada başarısız düzenleme. Gerçek denemede 8B modelin takıldığı yer sunucu hataları değil bunlardı.
+> - Seçilen sunucu yeniden denemelere rağmen yanıt vermezse (429, 5xx, bağlantı) diğer model denenir. Kalıcı hata (ör. yanlış anahtar) yedeğe geçirmez, kullanıcıya gösterilir. `--model-tier local|strong` kilitler; kilitliyken yedeğe geçilmez.
+> - Uzak güçlü modele giden mesajlar gizli bilgi filtresinden geçer, ama okunan proje dosyaları oraya gider; oturum başında uyarı yazılır. Uzak adres `https` olmalıdır.
+> - Yanıtlayan model ve nedeni audit kaydında, modele göre token sayısı `token_usage` tablosundadır. Token bütçesi iki model için ortaktır.
+> - Aşağıdaki iskelet tasarım taslağıdır; SSH havuzu henüz yazılmadı.
+
 ## 1. Amaç ve Kapsam
 
 Bu fazın temel amacı, ajanın çalışma alanını tek bir yerel makineden SSH protokolü ile bağlanan dağıtık Linux sunucu havuzuna genişletmek ve işlem maliyet/başarım dengesini optimize eden dinamik bir LLM yönlendirme mimarisi kurmaktır.

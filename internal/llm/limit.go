@@ -39,12 +39,19 @@ func (s Semaphore) Release() {
 // istekleri sırayla işledi; fazladan istek hızlandırmaz, sunucuda beklerken
 // kendi zaman aşımını harcar.
 func DefaultConcurrency(baseURL string) int {
-	u, err := url.Parse(baseURL)
-	if err != nil {
-		return 1
-	}
-	if ip := net.ParseIP(u.Hostname()); u.Hostname() == "localhost" || u.Hostname() == "" || ip != nil && (ip.IsLoopback() || ip.IsPrivate()) {
+	if IsLocal(baseURL) {
 		return 1
 	}
 	return 10
+}
+
+// IsLocal, adresin bu makinede ya da özel ağda olup olmadığını söyler;
+// çözümlenemeyen adres yerel sayılır (istek zaten başarısız olur).
+func IsLocal(baseURL string) bool {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return true
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Hostname() == "localhost" || u.Hostname() == "" || ip != nil && (ip.IsLoopback() || ip.IsPrivate())
 }
