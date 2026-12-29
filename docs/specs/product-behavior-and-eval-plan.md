@@ -151,6 +151,8 @@ docs/architecture/04-agent-topology-and-protocol.md
 
 ## BÖLÜM 3 — DAG YÜRÜTME MOTORU (STALE + RETRY + HATA YAYILIMI) (Öncelik 3)
 
+> **Uygulama notu (Faz 4c):** Bu bölüm ilk tasarımdır. STALE dalgalanması ve hata yayılımı `internal/planner` ile uygulandı; otomatik STALE koşusu, beklemeli tekrar ve `content_hash` yoktur, eşzamanlı görev sınırı 3'tür. Farklar [Görsel DAG ve Bağlam Dilimleme](../architecture/05-visual-dag-and-context-slicing.md) belgesindeki Faz 4c notundadır. E09: [`plan_test.go`](../../cmd/agentd/plan_test.go).
+
 ### 5'li Davranış Matrisi
 
 | Kim | Ne Zaman | Hangi Kurala Göre | Hangi Çıktıyla | Hangi Hata Durumında Ne Olur |

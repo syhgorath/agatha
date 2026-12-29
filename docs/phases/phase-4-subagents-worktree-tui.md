@@ -8,6 +8,8 @@ Bu fazın temel amacı, tekil ajan yürütme döngüsünü birden fazla paralel 
 - **Git Worktree İzolasyonu:** Her alt ajanın ana çalışma dizinini kirletmeden, `.agent-worktrees/<task_id>` altında kendi izole alanında çalışması.
 - **TUI Kokpit Arayüzü:** Terminal alanını verimli kullanarak sol panelde ajanların düşünce ve karar akışını, sağ panelde ise canlı PTY terminal çıktılarını izleme olanağı.
 > **Uygulama notu (Faz 4a, 4b):** Aşağıdaki iskeletler ilk tasarımdır. Uygulanan `internal/engine/subagent.go` alt ajanları aynı motorla çalıştırır, `internal/git/worktree.go` yazan alt ajanın worktree'sini yönetir (dal açmaz, otomatik birleştirmez); sözleşme [Araç Sözleşmeleri §3](../architecture/02-security-and-tool-contracts.md) içindedir. Dilimler: [yol haritası](../roadmap.md).
+>
+> **Uygulama notu (Faz 4c):** Görev planı `agentd plan` komutuyla çalışır: [Görsel DAG ve Bağlam Dilimleme](../architecture/05-visual-dag-and-context-slicing.md) belgesindeki Faz 4c notu.
 
 ## 2. Mimari Bileşenler
 

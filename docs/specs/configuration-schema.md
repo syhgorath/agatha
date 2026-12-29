@@ -66,7 +66,7 @@ store:
 # ------------------------------------------------------------------------------
 concurrency:
   session_command_queue_cap: 8          # Doluysa ERR_BUSY + retry_after_ms
-  dag_worker_limit: 4                   # dagWorkerSem
+  dag_worker_limit: 4                   # dagWorkerSem (Faz 4c: sabit 3, alt ajan sınırıyla aynı)
   pty_limit: 8                          # ptySem
   disk_io_limit: 4                      # diskSem
   llm_provider_limits:                  # llmSem
@@ -240,9 +240,9 @@ orchestration:
   dag:
     max_depth: 3                        # ROOT -> BRANCH -> LEAF
     max_nodes: 50
-    max_run_duration_min: 60
-    stale_auto_rerun_max_tokens: 2000   # Yalnızca read-only ise otomatik
-    leaf_retry_backoff_sec: [2, 6]
+    max_run_duration_min: 60            # Faz 4c'de yok
+    stale_auto_rerun_max_tokens: 2000   # Faz 4c'de yok: STALE her zaman onay ister
+    leaf_retry_backoff_sec: [2, 6]      # Faz 4c'de yok: başarısız görevi sonraki `plan run` dener
   council:
     max_rounds: 6
     max_points_per_turn: 4

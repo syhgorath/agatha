@@ -43,7 +43,7 @@ type Checkpointer struct {
 	pathspec  string // workspace'in depo köküne göre yolu ("." kökün kendisi)
 	sessionID string
 	now       func() time.Time
-	wtMu      sync.Mutex // worktree açma/kapama; paralel alt ajanlar aynı Checkpointer'ı paylaşır
+	wtMu      sync.Mutex // worktree açma/kapama ve sonuç uygulama; paralel alt ajanlar aynı Checkpointer'ı paylaşır
 }
 
 // New, workspace'i içeren depoyu bulur. Depo yoksa ErrNotRepo döner.

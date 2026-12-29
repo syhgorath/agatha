@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 
 ### DDL Çekirdek Tablo Şemaları
 
-> **Uygulama notu (Faz 2c):** Faz 2'de kullanılan tablolar (`sessions`, `events`, `tool_calls`, `approvals`, `token_usage`, `checkpoints`) ve indeksleri [`internal/store/migrations/001_core.sql`](../../internal/store/migrations/001_core.sql) ile kurulur. `decisions`, `dag_*` ve `artifacts` tabloları ilgili fazlarda (Faz 4/6) ayrı migration'larla eklenecektir. `sessions.status` 24 saat devam ettirilmeyen `PAUSED` oturumlar için `abandoned` değerini de kabul eder. Faz 3b: `003_messages.sql` kalıcı konuşma geçmişi için `messages(session_id, seq, role, message_json)` tablosunu ve `sessions.read_only` sütununu ekler; geçmişi kayıtlı oturumlar çökme sonrası `paused` kalır ve `agentd --resume` ile sürdürülür.
+> **Uygulama notu (Faz 2c):** Faz 2'de kullanılan tablolar (`sessions`, `events`, `tool_calls`, `approvals`, `token_usage`, `checkpoints`) ve indeksleri [`internal/store/migrations/001_core.sql`](../../internal/store/migrations/001_core.sql) ile kurulur. `decisions`, `dag_*` ve `artifacts` tabloları ilgili fazlarda (Faz 4/6) ayrı migration'larla eklenecektir. `sessions.status` 24 saat devam ettirilmeyen `PAUSED` oturumlar için `abandoned` değerini de kabul eder. Faz 3b: `003_messages.sql` kalıcı konuşma geçmişi için `messages(session_id, seq, role, message_json)` tablosunu ve `sessions.read_only` sütununu ekler; geçmişi kayıtlı oturumlar çökme sonrası `paused` kalır ve `agentd --resume` ile sürdürülür. Faz 4c planları tek `plans` tablosunda tutar ([`005_plans.sql`](../../internal/store/migrations/005_plans.sql)); `dag_*` ve `artifacts` kurulmadı.
 
 ```sql
 -- Oturum Yönetimi Tablosu
@@ -213,7 +213,7 @@ Sistem kaynaklarının aşırı kullanımını önlemek amacıyla global düzeyd
    > **Uygulama notu (Faz 4b-2):** `llm.Semaphore`; daemon'daki tüm oturumlar paylaşır, yalnızca istek sürerken tutulur (yeniden deneme beklemesinde bırakılır). Yerel sunucuda varsayılan 1'dir: ölçümde Ollama, `OLLAMA_NUM_PARALLEL` ayarlanmamışken iki isteği sırayla işledi (tek istek 4,9 sn, iki eşzamanlı istek 9,8 sn). Değiştirmek için `--llm-concurrency` / `AGENTD_LLM_CONCURRENCY`.
 2. `ptySem`**:** Aktif eşzamanlı PTY süreç sayısı sınırı.
 3. `diskSem`**:** Worktree üzerindeki ağır disk I/O operasyonlarının sınırlandırılması.
-4. `dagWorkerSem`**:** Bir DAG çalıştırmasında paralel yürütülebilecek maksimum yaprak düğüm sınırı (varsayılan: 4). ReAct döngüsü içerisindeki araç çağrıları her zaman **sıralı (sequential)** yürütülür.
+4. `dagWorkerSem`**:** Bir DAG çalıştırmasında paralel yürütülebilecek maksimum yaprak düğüm sınırı (varsayılan: 4; Faz 4c'de alt ajan sınırı olan 3 kullanılır). ReAct döngüsü içerisindeki araç çağrıları her zaman **sıralı (sequential)** yürütülür.
 ### Worktree Lease Kilidi
 
 Aynı `git worktree` dizinine birden fazla oturumun veya aktörün eşzamanlı yazma işlemi yapmasını engellemek amacıyla bellek içinde thread-safe bir `worktreeLease` haritası tutulur. Dizin kilitliyken gelen yazma talepleri reddedilir.
