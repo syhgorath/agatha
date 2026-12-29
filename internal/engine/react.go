@@ -142,6 +142,8 @@ type Config struct {
 	TokenBudget int // oturum başına en fazla token (prompt + completion); 0: sınırsız
 	// SubAgentTokens, bir alt ajanın en fazla token'ıdır; 0: DefaultSubAgentTokens.
 	SubAgentTokens int
+	// Tag, model yönlendiricisine bildirilen görev etiketidir (llm.TagSecurity gibi).
+	Tag string
 }
 
 // Recorder, motorun kalıcı kayıt deposudur (store.Store bunu sağlar).
@@ -186,7 +188,8 @@ type Engine struct {
 	lastPrompt int // sağlayıcının son bildirdiği prompt token sayısı
 	lastLen    int // o istekte gönderilen mesaj sayısı
 	usage      *llm.Usage
-	probed     bool // sunucunun gerçek bağlam penceresi soruldu mu
+	probed     map[string]bool // gerçek bağlam penceresi sorulan modeller
+	badReplies int             // art arda kullanılamayan model yanıtları
 
 	spent   int  // bütçeye sayılan token (güvenli taraf: sağlayıcı ile tahminin büyüğü)
 	drifted bool // token_usage_drift bu oturumda bildirildi mi
@@ -250,7 +253,7 @@ func New(provider llm.Provider, tools Executor, bus *events.Bus, cfg Config) *En
 	}
 	e := &Engine{
 		provider: provider, tools: tools, bus: bus, cfg: cfg, state: types.StateIdle,
-		denied: map[string]bool{}, failures: map[string]int{}, failedEdits: map[string]int{}, unapplied: map[string]bool{},
+		denied: map[string]bool{}, probed: map[string]bool{}, failures: map[string]int{}, failedEdits: map[string]int{}, unapplied: map[string]bool{},
 		approvalTurn: llm.NewSemaphore(1),
 	}
 	if cfg.ContextTokens > 0 {
@@ -428,7 +431,7 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 		}
 		start := time.Now()
 		sent := len(e.messages)
-		completion, err := e.provider.Complete(ctx, e.messages, defs)
+		completion, err := e.provider.Complete(llm.WithSignals(ctx, e.signals(est)), e.messages, defs)
 		if err != nil {
 			return res, e.fail(ctx, step, fmt.Errorf("llm completion: %w", err))
 		}
@@ -436,10 +439,15 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 		e.lastPrompt, e.lastLen = completion.Usage.PromptTokens, sent
 		e.auditLLM(step, completion, time.Since(start))
 		e.charge(step, completion, est)
-		e.probeContext(ctx, step)
+		e.probeContext(ctx, step, completion.Model)
 
 		msg := completion.Message
 		msg.Role = llm.RoleAssistant
+		if unusable(msg) {
+			e.badReplies++
+		} else {
+			e.badReplies = 0
+		}
 		for i := range msg.ToolCalls {
 			if msg.ToolCalls[i].ID == "" {
 				// Bazı yerel modeller id göndermez; yanıtı eşleyebilmek için üretiriz.
@@ -1051,18 +1059,18 @@ func (e *Engine) maybeCompact(ctx context.Context, step int, defs []llm.ToolDef)
 }
 
 // probeContext, ilk model çağrısından sonra (Ollama modeli ancak o zaman
-// yükler) sunucunun gerçek bağlam penceresini bir kez sorar. Sunucu daha küçük
+// yükler) sunucunun gerçek bağlam penceresini model başına bir kez sorar. Sunucu daha küçük
 // bir pencereyle çalışıyorsa sıkıştırma eşiği ona göre düşürülür: aksi halde
 // sunucu eski mesajları sessizce atar ve ajan bunu hiç fark etmez.
-func (e *Engine) probeContext(ctx context.Context, step int) {
-	if e.probed || e.compactor == nil {
+func (e *Engine) probeContext(ctx context.Context, step int, model string) {
+	if e.probed[model] || e.compactor == nil {
 		return
 	}
 	p, ok := e.provider.(llm.ContextProber)
 	if !ok {
 		return
 	}
-	e.probed = true
+	e.probed[model] = true
 	server, ok := p.ServerContextWindow(ctx)
 	if !ok || server >= e.compactor.ContextTokens {
 		return
@@ -1096,6 +1104,40 @@ func (e *Engine) summarize(ctx context.Context, msgs []llm.Message) (string, err
 	return c.Message.Content, nil
 }
 
+// recentTurns, RecentEdits sinyalinin baktığı son model yanıtı sayısıdır.
+const recentTurns = 3
+
+// signals, sıradaki model çağrısının yönlendirme sinyallerini toplar.
+func (e *Engine) signals(tokens int) llm.Signals {
+	s := llm.Signals{Tag: e.cfg.Tag, Tokens: tokens, Failures: e.badReplies}
+	for _, n := range e.failedEdits {
+		s.Failures = max(s.Failures, n)
+	}
+	for i, turns := len(e.messages)-1, 0; i >= 0 && turns < recentTurns; i-- {
+		if e.messages[i].Role != llm.RoleAssistant {
+			continue
+		}
+		turns++
+		for _, c := range e.messages[i].ToolCalls {
+			if c.Function.Name == editToolName {
+				s.RecentEdits++
+			}
+		}
+	}
+	return s
+}
+
+// unusable, yanıtın kullanılamaz olduğunu söyler: boş, uydurma çıktılı ya da
+// argümanları geçerli JSON olmayan bir araç çağrısı.
+func unusable(m llm.Message) bool {
+	for _, c := range m.ToolCalls {
+		if c.Function.Arguments != "" && !json.Valid([]byte(c.Function.Arguments)) {
+			return true
+		}
+	}
+	return len(m.ToolCalls) == 0 && (strings.TrimSpace(m.Content) == "" || hasFabricatedOutput(m.Content))
+}
+
 // WrapUntrusted, araç çıktısını güvenilmez veri zarfına koyar. İçerikte geçen
 // kapanış etiketi etkisizleştirilir; böylece dosya içeriği zarftan "kaçamaz".
 func WrapUntrusted(tool, content string) string {
@@ -1104,7 +1146,11 @@ func WrapUntrusted(tool, content string) string {
 }
 
 func (e *Engine) auditLLM(step int, c *llm.Completion, d time.Duration) {
-	rec := audit.Record{Event: audit.EventLLMCall, Step: step, Model: e.cfg.Model,
+	model := e.cfg.Model
+	if c.Model != "" {
+		model = c.Model
+	}
+	rec := audit.Record{Event: audit.EventLLMCall, Step: step, Model: model, Detail: c.Route,
 		DurationMS: d.Milliseconds(), TokenCountSource: "provider",
 		PromptTokens: c.Usage.PromptTokens, CompletionTokens: c.Usage.CompletionTokens}
 	defer func() {
@@ -1112,7 +1158,7 @@ func (e *Engine) auditLLM(step int, c *llm.Completion, d time.Duration) {
 			return
 		}
 		if err := e.cfg.Store.RecordTokenUsage(context.Background(), store.TokenUsage{ID: newID(), SessionID: e.cfg.SessionID,
-			Model: e.cfg.Model, Provider: e.cfg.Provider, PromptTokens: rec.PromptTokens, CompletionTokens: rec.CompletionTokens}); err != nil {
+			Model: model, Provider: e.cfg.Provider, PromptTokens: rec.PromptTokens, CompletionTokens: rec.CompletionTokens}); err != nil {
 			e.audit(audit.Record{Event: audit.EventDBWriteFailed, Step: step, Error: err.Error()})
 		}
 	}()

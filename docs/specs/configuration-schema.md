@@ -314,7 +314,10 @@ plugins:
 | `daemon.socket_path` | `AGENTD_SOCKET_PATH` | `--socket` | Unix domain socket yolu |
 | `daemon.log_level` | `AGENTD_LOG_LEVEL` | `--log-level` | Log seviyesi (`debug\|info\|warn\|error`) |
 | `store.db_path` | `AGENTD_DB_PATH` | `--db` | SQLite veritabanı dosya yolu |
-| `router.default_tier` | `AGENTD_MODEL_TIER` | `--model-tier` | Model katmanı kilidi (`auto\|local\|cloud`) |
+| `router.default_tier` | `AGENTD_MODEL_TIER` | `--model-tier` | Model katmanı kilidi (`auto\|local\|strong`) |
+| *(güçlü model)* | `AGENTD_STRONG_MODEL` | `--strong-model` | Zor adımların gideceği ikinci model; boş: yönlendirme kapalı |
+| *(güçlü model)* | `AGENTD_STRONG_URL` | `--strong-url` | Güçlü modelin OpenAI uyumlu adresi; boş: `--ollama-url` |
+| *(güçlü model)* | `AGENTD_STRONG_API_KEY_ENV` | `--strong-api-key-env` | O adresin API anahtarını taşıyan ortam değişkeninin adı |
 | `providers.ollama.base_url` | `AGENTD_OLLAMA_URL` | `--ollama-url` | Yerel Ollama uç noktası |
 | `providers.ollama.default_model` | `AGENTD_OLLAMA_MODEL` | `--model` | Varsayılan yerel/aktif model adı |
 | `web.bind_addr` | `AGENTD_WEB_ADDR` | `--web-addr` | Web kokpiti dinleme adresi |

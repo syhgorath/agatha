@@ -192,6 +192,9 @@ func (t *SpawnTool) Execute(ctx context.Context, argsJSON string) (string, error
 	cfg.ParentID, cfg.SessionID = cfg.SessionID, newID()
 	cfg.SystemPrompt, cfg.MaxSteps, cfg.TokenBudget = rolePrompt(subAgentPrompt, args.Role), SubAgentMaxSteps, budget
 	cfg.Approver, cfg.Checkpointer, cfg.ReadOnly = security.DenyAll{}, nil, true
+	if cfg.Tag == "" {
+		cfg.Tag = roles[args.Role].tag
+	}
 	cfg.ProjectMemory = "" // temiz bağlam; gerekli bilgi görev metnindedir
 	if cfg.Truncator != nil {
 		tr := *cfg.Truncator

@@ -61,10 +61,13 @@ func (u Usage) Add(o Usage) Usage {
 type Completion struct {
 	Message Message
 	Usage   Usage
+	// Model ve Route, yönlendirici kullanılıyorsa yanıtlayan model ve seçilme
+	// nedenidir; yoksa boştur.
+	Model, Route string
 }
 
 // Provider, ReAct motorunun konuştuğu soyut model sağlayıcısıdır.
-// Faz 5'te Anthropic adaptörü ve model yönlendirici bu arayüzün arkasına eklenir.
+// Model yönlendirici (internal/router) de bu arayüzü uygular.
 type Provider interface {
 	Complete(ctx context.Context, messages []Message, tools []ToolDef) (*Completion, error)
 }

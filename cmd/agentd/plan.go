@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/syhgorath/agatha/internal/events"
 	"github.com/syhgorath/agatha/internal/events/types"
 	gitpkg "github.com/syhgorath/agatha/internal/git"
+	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/planner"
 	"github.com/syhgorath/agatha/internal/proc"
 	"github.com/syhgorath/agatha/internal/security"
@@ -168,6 +170,7 @@ func planNew(ctx context.Context, common *commonFlags, svc *services, root, requ
 	subscribeLogs(bus, svc.logger)
 	o := common.options(svc)
 	o.SessionID, o.Workspace, o.ReadOnly, o.NoSubAgents, o.Bus = newSessionID(), root, true, true, bus
+	o.Tag = cmp.Or(o.Tag, llm.TagArchitecture)
 	sess, err := agent.Build(ctx, o)
 	if err != nil {
 		svc.logger.Error(err.Error())
@@ -266,7 +269,7 @@ func planRun(ctx context.Context, common *commonFlags, svc *services, logOut *he
 			return func(n *planner.Node) bool { return n.Status == planner.Failed && strings.Contains(n.Note, why.Error()) }
 		}
 		if slices.ContainsFunc(rec.Plan.Leaves(), failed(engine.ErrNoProgress)) {
-			fmt.Fprintln(env.stderr, "Model aynı dosyada takılıp ilerleyemedi; sınırı yükseltmek büyük olasılıkla işe yaramaz. Görevi daha küçük ve açık yaz (agentd plan edit) ya da başka bir model dene (--model).")
+			fmt.Fprintln(env.stderr, "Model aynı dosyada takılıp ilerleyemedi; sınırı yükseltmek büyük olasılıkla işe yaramaz. Görevi daha küçük ve açık yaz (agentd plan edit) ya da başka bir model dene (--model ya da --strong-model).")
 		} else if slices.ContainsFunc(rec.Plan.Leaves(), failed(engine.ErrTokenBudget)) {
 			fmt.Fprintf(env.stderr, "Token sınırına takılan görev var: görevi küçült ya da sınırı yükselt, ör. agentd plan run --plan %s --subagent-tokens %d --token-budget %d\n",
 				rec.ID, 2*o.SubAgentTokens, max(2*o.TokenBudget, 0))
