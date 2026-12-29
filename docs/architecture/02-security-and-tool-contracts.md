@@ -51,6 +51,7 @@ Geri döndürülemez hasar veya veri sızıntısı riski taşıyan kalıplar:
   - `old_text` (string, zorunlu): Dosyada birebir eşleşmesi gereken mevcut kod bloğu.
   - `new_text` (string, zorunlu): Yerine yazılacak yeni kod bloğu.
 - **Kural:** `old_text` dosyada tam olarak 1 kez geçmiyorsa işlem reddedilir ve ajana bağlam satırlarını genişletmesi bildirilir. Metin bulunamadıysa hata, dosyadan ayrıldığı ilk satırı ve oradaki gerçek satırları gösterir (en fazla 30 satır).
+- **`.git`:** `.git` içindeki dosyalar düzenlenemez; sonraki git komutlarına kod çalıştırtabilirler.
 - **Yol hatası:** Var olmayan bir yolun baştaki klasörleri atılınca workspace içinde bir yol bulunuyorsa hata onu önerir (ör. `modul/paket` → `paket`).
 ### 3. Alt Ajan (Sub-Agent) Görev Sözleşmesi
 
@@ -60,7 +61,7 @@ Ana ajan (`orchestrator`) karmaşık veya çok adımlı bir alt görev başlatt�
 - **Yetki Profili:** Yalnızca `read-only` (araştırma/analiz alt ajanı) veya `workspace-write` (kodlama alt ajanı).
 - **Dönüş Formatı:** Alt ajan tüm ara loglarını kendi bağlamında bırakır; ana ajana yalnızca `status` (`success`/`failed`), `summary` (en fazla 5 madde) ve `modified_files` listesini döner.
 
-**Uygulanan kısım (Faz 4a):** `spawn_subagent` aracı (`task`) salt okunur bir alt ajanı çalıştırır ve bitmesini bekler. `workspace-write` profili git worktree yalıtımıyla birlikte Faz 4b'de gelir; o zamana kadar reddedilir.
+**Uygulanan kısım (Faz 4a, `read-only`):** `spawn_subagent` aracı (`task`, `profile`) bir alt ajanı çalıştırır ve bitmesini bekler. Varsayılan profil `read-only`'dir.
 
 - Alt ajanın yalnızca `read_file` ve `list_dir` araçları vardır; komut çalıştıramaz, MCP araçlarını kullanamaz ve alt ajan başlatamaz. Bu yüzden onay istenmez.
 - Ana konuşmayı ve proje hafızasını görmez; görev metni ile `AGENT.md` notlarını alır.
@@ -68,6 +69,17 @@ Ana ajan (`orchestrator`) karmaşık veya çok adımlı bir alt görev başlatt�
 - Harcadığı token ana oturumun bütçesinden düşer. Kalan pay 3000 token'ın altındaysa başlatılmaz.
 - Oturumu `parent_session_id` ile ana oturuma bağlıdır, `agentd sessions` listesinde görünmez ve tek başına sürdürülemez.
 - `--no-subagents` aracı kapatır.
+
+**Uygulanan kısım (Faz 4b-1, `workspace-write`):** Yalnızca yazılabilir bir oturumda ve git deposunda sunulur.
+
+- Alt ajan, workspace'in o anki halinden (commit'lenmemiş değişiklikler dahil) açılan `.agent-worktrees/<id>/tree` worktree'sinde çalışır; kullanıcının dalı, index'i ve dosyaları değişmez. Depo hook'ları çalıştırılmaz. `.gitignore`'daki dosyalar (ör. `node_modules`) kopyada yoktur.
+- Araçları `read_file`, `list_dir`, `edit_file` ve `bash_exec`'tir. Kendi kopyasındaki düzenlemeler onay istemez. Salt okunur olmayan komutlar onay ister: worktree bir sandbox değildir, komut kullanıcının makinesinde çalışır. Kart, alt ajanın o ana kadarki farkını da gösterir ve oturum boyu izin verilemez. Komutla aynı adımdaki düzenlemeler de karta girer.
+- Bitince worktree silinir, sonuç `refs/agentd/subagents/<oturum>/<id>` referansına yazılır. Rapora git'in gördüğü `modified_files`, `change_id` ve varsa `unverified` (testler düştü ya da değişiklik test edilmedi) eklenir; kart da bunu gösterir. Hiçbir şey değiştirmeden ya da test etmeden biten alt ajan bir kez geri çevrilir.
+- Sonuç workspace'e yalnızca `apply_subagent_changes` (`change_id`) ile ve kullanıcı farkı onaylarsa geçer; öncesinde checkpoint alınır. Araç, oturumda uygulanabilecek bir sonuç oluşana kadar modele sunulmaz. Alt ajan başladıktan sonra değişmiş ya da `.gitignore`'da olan bir dosyayı ezecekse `CONFLICT` döner ve hiçbir şey yazılmaz.
+- Uygulanmamış bir sonuç varken verilen nihai cevap bir kez sorgulanır, sürerse kullanıcı uyarılır. Kullanıcı reddettiyse karar verilmiş sayılır.
+- Adım sınırı ya da hata nedeniyle yarım kalan sonuç da kaydedilir; kartta yarım kaldığı yazar.
+- Alt ajan onay beklerken süre dolarsa ana oturum da duraklar; alt ajanın yarım işi atılır.
+- Çökmüş bir oturumdan kalan worktree 24 saat sonra, sahibi olan süreç ölmüşse silinir. Sonuç referansları checkpoint'ler gibi 7 gün saklanır.
 ### 4. Hassas Veri Redaksiyonu (Outgoing Context Redaction)
 
 Komut denylist'ine ek olarak, `read_file` veya `bash_exec` çıktıları LLM'e gönderilmeden önce çalışan çift yönlü regex/entropi redaksiyon filtresi uygulanır:

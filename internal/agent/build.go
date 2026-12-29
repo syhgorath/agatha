@@ -116,6 +116,7 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 	}
 
 	registry := tools.NewReadOnlyRegistry(root)
+	var repo *gitpkg.Checkpointer // nil: git yok ya da oturum salt okunur
 	if !o.ReadOnly {
 		switch cp, err := gitpkg.New(ctx, root, o.SessionID); {
 		case errors.Is(err, gitpkg.ErrNotRepo):
@@ -123,7 +124,12 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 		case err != nil:
 			o.Logger.Warn("checkpoint kullanılamıyor", "err", err)
 		default:
-			cfg.Checkpointer = cp
+			cfg.Checkpointer, repo = cp, cp
+			if n, err := cp.PruneWorktrees(ctx, gitpkg.WorktreeRetention); err != nil {
+				o.Logger.Warn("eski alt ajan worktree'leri temizlenemedi", "err", err)
+			} else if n > 0 {
+				o.Logger.Info("çökmüş oturumlardan kalan alt ajan worktree'leri silindi", "count", n)
+			}
 			if n, err := cp.Prune(ctx, CheckpointRetention); err == nil && n > 0 {
 				o.Logger.Debug("eski checkpoint'ler temizlendi", "count", n)
 			}
@@ -179,7 +185,16 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 	cfg.TokenBudget = o.TokenBudget
 	sess.Engine = engine.New(provider, registry, o.Bus, cfg)
 	if !o.NoSubAgents {
-		registry.Register(engine.NewSpawnTool(sess.Engine, tools.NewReadOnlyRegistry(root)))
+		spawn := engine.NewSpawnTool(sess.Engine, tools.NewReadOnlyRegistry(root))
+		if repo != nil {
+			spawn.Write = &engine.WriteSupport{Git: repo, Tools: func(root string) (engine.Executor, func()) {
+				r, bash := tools.NewWorkspaceRegistry(root), shell.New(root)
+				r.Register(bash)
+				return r, func() { bash.Close() }
+			}}
+			registry.Register(engine.NewApplyTool(sess.Engine, repo))
+		}
+		registry.Register(spawn)
 	}
 	return sess, nil
 }

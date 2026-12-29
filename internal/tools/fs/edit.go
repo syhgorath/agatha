@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/syhgorath/agatha/internal/llm"
@@ -113,6 +114,11 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 	path, err := ResolveInRoot(t.Root, args.Path)
 	if err != nil {
 		return p, err
+	}
+	// .git içindeki bir dosya, sonraki git komutlarına kod çalıştırtabilir.
+	if rel, err := filepath.Rel(t.realRoot(), path); err != nil || slices.ContainsFunc(strings.Split(filepath.ToSlash(rel), "/"),
+		func(part string) bool { return strings.EqualFold(part, ".git") }) {
+		return p, fmt.Errorf("PERMISSION_DENIED: files inside .git cannot be edited: %s", args.Path)
 	}
 	info, err := os.Stat(path)
 	if err != nil {

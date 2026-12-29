@@ -145,6 +145,7 @@ func (t *BashTool) Assess(argsJSON string) security.Assessment {
 		as.OnceOnly = true
 	}
 	if check, ok := security.NewTestCheck(a.Command, a.Workdir); ok {
+		check.MarkMissingTarget(t.Root)
 		as.Check = &check
 	}
 	as.Edit = func(edited string) (string, error) {

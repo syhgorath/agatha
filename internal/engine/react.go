@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -116,6 +117,9 @@ type Config struct {
 	// checkAnswer doluysa nihai cevap bir kez denetlenir; boş olmayan sonuç
 	// modele geri gönderilir (alt ajanın okumadan rapor yazması).
 	checkAnswer func(answer string) string
+	// isolated: oturum kendi worktree'sinde çalışır; dosya düzenlemeleri onay
+	// istemez (bkz. autoEdits).
+	isolated    bool
 	TokenBudget int // oturum başına en fazla token (prompt + completion); 0: sınırsız
 }
 
@@ -172,6 +176,10 @@ type Engine struct {
 	verify        verification   // test koşularının son durumu
 	answerChecked bool           // cfg.checkAnswer cevabı bir kez geri çevirdi
 
+	unapplied      map[string]bool // alt ajanların workspace'e uygulanmamış tamamlanmış sonuçları
+	unappliedAsked bool            // bu durum modele bir kez soruldu
+	hasChanges     bool            // bu oturumda uygulanabilecek bir alt ajan sonucu oluştu
+
 	denied     map[string]bool // reddedilen (araç, argüman) çiftleri
 	allowances []allowance     // oturum boyu izinler
 }
@@ -214,7 +222,7 @@ func New(provider llm.Provider, tools Executor, bus *events.Bus, cfg Config) *En
 	}
 	e := &Engine{
 		provider: provider, tools: tools, bus: bus, cfg: cfg, state: types.StateIdle,
-		denied: map[string]bool{}, failures: map[string]int{},
+		denied: map[string]bool{}, failures: map[string]int{}, unapplied: map[string]bool{},
 	}
 	if cfg.ContextTokens > 0 {
 		e.compactor = memory.NewCompactor(cfg.ContextTokens, e.summarize)
@@ -353,8 +361,6 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 	res = &Result{}
 	e.usage = &res.Usage
 	e.lastPrompt, e.lastLen = 0, 0
-	defs := e.tools.Definitions()
-
 	started := audit.Record{Event: audit.EventSessionStart, Model: e.cfg.Model}
 	if e.cfg.ParentID != "" {
 		started.Detail = "parent=" + e.cfg.ParentID
@@ -396,6 +402,7 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 		}
 		res.Steps = step
 
+		defs := e.definitions()
 		e.setState(ctx, types.StateThinking, step)
 		e.maybeCompact(ctx, step, defs)
 		est := freshEstimate(e.messages, defs)
@@ -466,7 +473,18 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 					continue
 				}
 			}
+			pending, warnPending := e.unappliedProblem()
+			if pending != "" && !e.unappliedAsked {
+				e.unappliedAsked = true
+				e.messages = append(e.messages, llm.Message{Role: llm.RoleUser, Content: pending})
+				e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "unapplied_changes", Detail: pending})
+				continue
+			}
 			problem, warning := e.verify.problem()
+			if warnPending != "" && warning != "" {
+				warnPending += "; "
+			}
+			warning = warnPending + warning
 			if problem != "" && !e.verify.asked && !e.verify.denied {
 				// Son testler düşerken ya da değişiklik test edilmeden verilen
 				// cevap bir kez sorgulanır; araya giren okumalar bunu silmez.
@@ -511,6 +529,20 @@ type callState struct {
 	original string // kullanıcı düzenlediyse özgün argümanlar (audit için)
 }
 
+// editToolName, worktree'de onaysız çalışabilen düzenleme aracıdır.
+const editToolName = "edit_file"
+
+// autoEdits, yalıtılmış bir oturumda bu adımın düzenlemelerinin onaysız
+// yapılıp yapılamayacağını söyler. Aynı adımda onay isteyen bir komut varsa
+// düzenlemeler de karta girer: kullanıcı, göremediği bir kodu çalıştıracak
+// komutu (ör. go test) onaylamış olmasın.
+func (e *Engine) autoEdits(calls []llm.ToolCall) bool {
+	return e.cfg.isolated && !slices.ContainsFunc(calls, func(c llm.ToolCall) bool {
+		return c.Function.Name != editToolName &&
+			e.tools.Assess(c.Function.Name, c.Function.Arguments).Decision == security.PolicyRequiresApproval
+	})
+}
+
 // runTools, bir adımdaki araç çağrılarını değerlendirir, gerekenler için tek
 // seferde onay ister ve sırayla çalıştırır. Bir değişiklik reddedilir ya da
 // başarısız olursa aynı adımdaki sonraki değişiklikler iptal edilir.
@@ -518,6 +550,7 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 	states := make([]*callState, len(calls))
 	var pending []*callState
 	broken := false // bu adımda bir değişiklik reddedildi/başarısız oldu
+	autoEdit := e.autoEdits(calls)
 
 	// 1. Değerlendirme.
 	for i, call := range calls {
@@ -538,7 +571,8 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 			cs.output, cs.outcome = "ERROR: "+cs.assess.Err.Error(), "error"
 		case cs.assess.Decision == security.PolicyBlocked:
 			cs.output, cs.outcome = msgBlocked, "blocked"
-		case cs.assess.Decision == security.PolicyRequiresApproval && !e.sessionAllowed(call.Function.Name, cs.assess):
+		case cs.assess.Decision == security.PolicyRequiresApproval && !e.sessionAllowed(call.Function.Name, cs.assess) &&
+			!(autoEdit && call.Function.Name == editToolName):
 			pending = append(pending, cs)
 		case cs.mutating:
 			cs.verdict = "session"
@@ -571,6 +605,11 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 		start := time.Now()
 		if cs.output == "" {
 			out, err := e.tools.Execute(ctx, cs.call.Function.Name, cs.call.Function.Arguments)
+			if errors.Is(err, security.ErrApprovalTimeout) || errors.Is(err, security.ErrAbandoned) {
+				// Alt ajan onay beklerken süre doldu: bu bir araç hatası değil,
+				// ana oturum da duraklar. Yanıtsız çağrı sürdürmede işaretlenir.
+				return err
+			}
 			if err != nil {
 				// Çıktı da varsa (ör. başarısız komutun çıktısı) korunur.
 				if out != "" && !strings.HasSuffix(out, "\n") {
@@ -829,6 +868,9 @@ func (e *Engine) applyResponse(cs *callState, r security.Response) security.Verd
 	}
 
 	e.denied[callKey(cs.call)] = true
+	if cs.call.Function.Name == ApplyToolName {
+		delete(e.unapplied, applyID(cs.call.Function.Arguments)) // kullanıcı karar verdi
+	}
 	cs.output, cs.outcome = msgDenied, "denied"
 	return security.VerdictDeny
 }

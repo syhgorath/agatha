@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,6 +109,24 @@ func TestReadToolsNeedNoApproval(t *testing.T) {
 	for _, a := range []security.Assessment{(&ReadFileTool{}).Assess(`{}`), (&ListDirTool{}).Assess(`{}`)} {
 		if a.Decision != security.PolicyAllowed {
 			t.Fatalf("read tool requires approval: %+v", a)
+		}
+	}
+}
+
+// .git içindeki dosyalar sonraki git komutlarına kod çalıştırtabilir (ör.
+// core.fsmonitor); büyük/küçük harf ve sembolik link bunu aşamaz.
+func TestEditFileRefusesGitInternals(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "sub", ".git"), 0o755)
+	os.WriteFile(filepath.Join(root, "sub", ".git", "config"), []byte("eski"), 0o644)
+	os.WriteFile(filepath.Join(root, ".git"), []byte("eski"), 0o644)
+	os.WriteFile(filepath.Join(root, ".gitignore"), []byte("eski"), 0o644)
+	os.Symlink(".git", filepath.Join(root, "link"))
+	tool := &EditFileTool{Root: root}
+	for path, ok := range map[string]bool{".git": false, "sub/.git/config": false, "link": false, ".gitignore": true} {
+		as := tool.Assess(fmt.Sprintf(`{"path":%q,"old_text":"eski","new_text":"yeni"}`, path))
+		if (as.Err == nil) != ok {
+			t.Errorf("%s: err = %v", path, as.Err)
 		}
 	}
 }

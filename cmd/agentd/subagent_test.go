@@ -7,7 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -111,5 +114,70 @@ func TestSubAgentEndToEnd(t *testing.T) {
 	run(context.Background(), []string{"--ollama-url", url, "--workspace", ws, "--db", db, "--audit-log", "", "--no-subagents", "konu ne?"}, e)
 	if len(bodies) == 0 || strings.Contains(bodies[0], `"name":"spawn_subagent"`) {
 		t.Error("--no-subagents did not remove the tool")
+	}
+}
+
+// Uçtan uca: alt ajan kendi worktree'sinde yazar, kullanıcı tek kartta farkı
+// onaylar, dosya workspace'e geçer.
+func TestWritingSubAgentEndToEnd(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	changeID := regexp.MustCompile(`"change_id": "([0-9a-f]+)"`)
+	var offered []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			http.NotFound(w, r)
+			return
+		}
+		var req struct {
+			Messages []llm.Message
+			Tools    []llm.ToolDef
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		last := req.Messages[len(req.Messages)-1]
+		child := strings.Contains(req.Messages[0].Content, "coding sub-agent")
+		msg := llm.Message{Role: llm.RoleAssistant}
+		tool := func(name, args string) {
+			msg.ToolCalls = []llm.ToolCall{{ID: "c1", Type: "function", Function: llm.FunctionCall{Name: name, Arguments: args}}}
+		}
+		id := changeID.FindStringSubmatch(last.Content)
+		switch {
+		case child && len(req.Messages) > 2:
+			msg.Content = "- not.txt düzeltildi"
+		case child:
+			for _, d := range req.Tools {
+				offered = append(offered, d.Function.Name)
+			}
+			tool("edit_file", `{"path":"not.txt","old_text":"eski","new_text":"yeni"}`)
+		case id != nil:
+			tool("apply_subagent_changes", `{"change_id":"`+id[1]+`"}`)
+		case last.Role == llm.RoleTool:
+			msg.Content = "Bitti."
+		default:
+			tool("spawn_subagent", `{"task":"not.txt düzelt","profile":"workspace-write"}`)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": msg}}})
+	}))
+	defer srv.Close()
+
+	ws, dir := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(ws, "not.txt"), []byte("eski\n"), 0o644)
+	if out, err := exec.Command("git", "-C", ws, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	e, out, errOut := env("a\n", true)
+	code := run(context.Background(), []string{"--ollama-url", srv.URL, "--workspace", ws, "--db", filepath.Join(dir, "a.db"), "--audit-log", "", "--log-dir", dir, "düzelt"}, e)
+	got, _ := os.ReadFile(filepath.Join(ws, "not.txt"))
+	if code != 0 || out.String() != "Bitti.\n" || string(got) != "yeni\n" {
+		t.Fatalf("code=%d out=%q file=%q stderr:\n%s", code, out, got, errOut)
+	}
+	if n := strings.Count(errOut.String(), "ONAY GEREKİYOR"); n != 1 || !strings.Contains(errOut.String(), "+yeni") {
+		t.Errorf("%d approval cards:\n%s", n, errOut)
+	}
+	if want := []string{"bash_exec", "edit_file", "list_dir", "read_file"}; !slices.Equal(offered, want) {
+		t.Errorf("sub-agent tools = %v, want %v", offered, want)
+	}
+	if _, err := os.Stat(filepath.Join(ws, ".agent-worktrees")); !os.IsNotExist(err) {
+		t.Error("worktree left behind")
 	}
 }

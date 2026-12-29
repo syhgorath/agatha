@@ -225,3 +225,12 @@ func TestPromptHidesSessionAllowForOnceOnly(t *testing.T) {
 		t.Fatalf("once-only item not marked on the card:\n%s", out.String())
 	}
 }
+
+// Dosya içeriği terminal kaçışlarıyla onay kartını değiştiremez.
+func TestApprovalCardShowsControlCharacters(t *testing.T) {
+	var out bytes.Buffer
+	(&cliApprover{out: &out}).printCard([]security.ApprovalRequest{{Summary: "edit\x1b[2K", Detail: "+rm x\r+ls\n+a\u202eb\tş"}})
+	if got := out.String(); strings.ContainsAny(got, "\x1b\r\u202e") || !strings.Contains(got, `+rm x\r+ls`) || !strings.Contains(got, `+a\u202eb`+"\tş") {
+		t.Fatalf("card:\n%q", got)
+	}
+}

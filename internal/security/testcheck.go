@@ -1,6 +1,7 @@
 package security
 
 import (
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -17,6 +18,9 @@ type TestCheck struct {
 	// Masked, komutun çıkış kodunun testin sonucunu göstermediğini söyler
 	// (ör. "go test ./... | tail"): başarı, testlerin geçtiğine kanıt sayılmaz.
 	Masked bool
+	// NoTarget, "go test" hedeflerinin hiçbirinin var olmadığını söyler: komut
+	// düşer ama hiçbir test çalışmamıştır.
+	NoTarget bool
 
 	scope CommandScope
 }
@@ -68,6 +72,28 @@ func NewTestCheck(command, workdir string) (TestCheck, bool) {
 	return TestCheck{}, false
 }
 
+// MarkMissingTarget, NoTarget'ı root altındaki dosyalara bakarak belirler.
+func (c *TestCheck) MarkMissingTarget(root string) {
+	if c.scope.Argv[0] != "go" {
+		return
+	}
+	dir := c.Dir
+	if !path.IsAbs(dir) {
+		dir = path.Join(filepath.ToSlash(root), dir)
+	}
+	found, targets := false, 0
+	for _, a := range c.scope.Argv[2:] {
+		if !strings.HasPrefix(a, "./") && !strings.HasPrefix(a, "../") {
+			continue // modül yolu ya da bayrak değeri: var olup olmadığı bilinmez
+		}
+		targets++
+		if _, err := os.Stat(path.Join(dir, strings.TrimSuffix(a, "..."))); err == nil {
+			found = true
+		}
+	}
+	c.NoTarget = targets > 0 && !found
+}
+
 func isTestCommand(argv []string) bool {
 	arg := func(i int) string {
 		if i < len(argv) {
@@ -97,6 +123,11 @@ func isTestCommand(argv []string) bool {
 // Covers, c geçtiğinde o'nun da geçmiş sayılıp sayılmayacağını söyler: aynı
 // testler ya da onları içeren daha geniş bir koşu. Emin olunamıyorsa false.
 func (c TestCheck) Covers(o TestCheck) bool {
+	if o.NoTarget && !c.NoTarget && c.scope.Argv[0] == o.scope.Argv[0] {
+		// Gerçek denemede qwen3:8b "go test ./tarih"i önce tarih klasöründe,
+		// sonra doğru yerde çalıştırdı; geçen testler "düştü" diye bildirildi.
+		return true
+	}
 	goAll := c.scope.Argv[0] == "go" && slices.Contains(c.scope.Argv, "./...")
 	if c.Dir != o.Dir && !(c.Dir == "." && goAll && !path.IsAbs(o.Dir) && !strings.HasPrefix(o.Dir, "..")) {
 		return false

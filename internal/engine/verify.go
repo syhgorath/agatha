@@ -96,6 +96,7 @@ func (e *Engine) restoreVerification(msgs []llm.Message) {
 		if m.Role != llm.RoleTool || !ok {
 			continue
 		}
+		e.restoreUnapplied(c, m.Content)
 		outcome := historyOutcome(m.Content)
 		if outcome != "" {
 			e.verify.observe(e.tools.Assess(c.Function.Name, c.Function.Arguments), outcome)
