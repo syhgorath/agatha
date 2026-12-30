@@ -315,6 +315,7 @@ plugins:
 | `daemon.log_level` | `AGENTD_LOG_LEVEL` | `--log-level` | Log seviyesi (`debug\|info\|warn\|error`) |
 | `store.db_path` | `AGENTD_DB_PATH` | `--db` | SQLite veritabanı dosya yolu |
 | `router.default_tier` | `AGENTD_MODEL_TIER` | `--model-tier` | Model katmanı kilidi (`auto\|local\|strong`) |
+| `ssh.nodes` | `AGENTD_NODES_CONFIG` | `--nodes-config` | Uzak SSH makineleri dosyası (`~/.agentd/nodes.json`); yoksa `remote_exec` kapalı |
 | *(güçlü model)* | `AGENTD_STRONG_MODEL` | `--strong-model` | Zor adımların gideceği ikinci model; boş: yönlendirme kapalı |
 | *(güçlü model)* | `AGENTD_STRONG_URL` | `--strong-url` | Güçlü modelin adresi; boş: `--ollama-url`, Claude'da `https://api.anthropic.com` |
 | *(güçlü model)* | `AGENTD_STRONG_API_KEY_ENV` | `--strong-api-key-env` | O adresin API anahtarını taşıyan ortam değişkeninin adı; Claude'da boşsa `ANTHROPIC_API_KEY`, sonra `ant auth login` oturumu |

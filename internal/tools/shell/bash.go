@@ -181,21 +181,28 @@ func (t *BashTool) Execute(ctx context.Context, argsJSON string) (string, error)
 	if err != nil {
 		return "", err
 	}
+	return runCommand(ctx, sess, a, dir, t.Output)
+}
+
+const shellRestarted = "(kabuk sonlandı ve yeniden başlatılacak; ortam değişkenleri sıfırlandı)\n"
+
+// runCommand, komutu oturumda çalıştırır ve modele dönecek metni kurar.
+func runCommand(ctx context.Context, sess *pty.Session, a bashArgs, dir string, output func(text string, done bool)) (string, error) {
 	timeout := a.TimeoutSec
 	if timeout == 0 {
 		timeout = DefaultTimeoutSec
 	}
-	if t.Output != nil {
-		t.Output("$ "+a.Command+"\n", false)
+	if output != nil {
+		output("$ "+a.Command+"\n", false)
 	}
 	res, err := sess.Run(ctx, a.Command, dir, time.Duration(timeout)*time.Second)
-	if t.Output != nil {
+	if output != nil {
 		end := fmt.Sprintf("[çıkış kodu %d]", res.ExitCode)
 		if res.TimedOut {
 			end = "[kesildi]"
 		}
-		t.Output("", true)
-		t.Output(end, true)
+		output("", true)
+		output(end, true)
 	}
 	if err != nil {
 		return "", err
@@ -207,7 +214,7 @@ func (t *BashTool) Execute(ctx context.Context, argsJSON string) (string, error)
 	case res.TimedOut:
 		fmt.Fprintf(&b, "(komut %d sn sonra zaman aşımıyla kesildi)\n", timeout)
 	case res.Restarted:
-		b.WriteString("(kabuk sonlandı ve yeniden başlatılacak; ortam değişkenleri sıfırlandı)\n")
+		b.WriteString(shellRestarted)
 	}
 	// Modele gidecek kırpma motorda yapılır (memory.Truncator); burada tam
 	// çıktı döner ki kırpılan kısım log dosyasına eksiksiz yazılabilsin.
@@ -240,10 +247,7 @@ func (t *BashTool) shell() (*pty.Session, error) {
 		return nil, pty.ErrClosed
 	}
 	if t.session == nil {
-		opts := pty.Options{Env: guardGit(scrubEnv(os.Environ()))}
-		if t.Output != nil {
-			opts.OnOutput = func(text string) { t.Output(text, false) }
-		}
+		opts := pty.Options{Env: guardGit(scrubEnv(os.Environ())), OnOutput: live(t.Output)}
 		s, err := pty.Start(opts)
 		if err != nil {
 			return nil, err
@@ -251,6 +255,14 @@ func (t *BashTool) shell() (*pty.Session, error) {
 		t.session = s
 	}
 	return t.session, nil
+}
+
+// live, canlı çıktı alıcısını oturumun biçimine çevirir.
+func live(output func(text string, done bool)) func(string) {
+	if output == nil {
+		return nil
+	}
+	return func(text string) { output(text, false) }
 }
 
 // Close, kabuk oturumunu sonlandırır.

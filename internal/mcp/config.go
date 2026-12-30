@@ -8,15 +8,13 @@
 package mcp
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/syhgorath/agatha/internal/userconf"
 )
 
 // DefaultTimeout, tek bir MCP isteğinin varsayılan zaman aşımıdır
@@ -96,8 +94,8 @@ var serverNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,31}$`)
 var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // ErrInsecureConfig, yapılandırma dosyasını başkalarının değiştirebildiğinde
-// döner: dosya, agentd'nin çalıştıracağı komutları belirler.
-var ErrInsecureConfig = errors.New("insecure MCP config")
+// döner.
+var ErrInsecureConfig = userconf.ErrInsecure
 
 // Load, yapılandırma dosyasını okur. Dosya yoksa (nil, nil) döner.
 //
@@ -108,26 +106,9 @@ func Load(path string) (*Config, error) {
 	if path == "" {
 		return nil, nil
 	}
-	info, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if info.Mode().Perm()&0o022 != 0 {
-		return nil, fmt.Errorf("%w: %s is writable by group or others (mode %v); run: chmod 600 %s",
-			ErrInsecureConfig, path, info.Mode().Perm(), path)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
 	var c Config
-	dec := json.NewDecoder(strings.NewReader(string(data)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+	if ok, err := userconf.Load(path, &c); err != nil || !ok {
+		return nil, err
 	}
 	if err := c.Validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -183,48 +164,13 @@ func (c *Config) ForWorkspace(root string) []ServerConfig {
 	}
 	var out []ServerConfig
 	for _, s := range c.Servers {
-		if s.Disabled || !s.matches(root) {
+		if s.Disabled || !userconf.InWorkspace(s.Workspaces, root) {
 			continue
 		}
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
-}
-
-func (s ServerConfig) matches(root string) bool {
-	if len(s.Workspaces) == 0 {
-		return true
-	}
-	root = canonical(root)
-	for _, w := range s.Workspaces {
-		w = canonical(expandHome(w))
-		if root == w || strings.HasPrefix(root, w+string(filepath.Separator)) {
-			return true
-		}
-	}
-	return false
-}
-
-func expandHome(p string) string {
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, strings.TrimPrefix(p, "~"))
-		}
-	}
-	return p
-}
-
-// canonical, yolu mutlak ve sembolik linkleri çözülmüş hale getirir; çözülemezse
-// temizlenmiş mutlak yolu döner.
-func canonical(p string) string {
-	if abs, err := filepath.Abs(p); err == nil {
-		p = abs
-	}
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		return real
-	}
-	return filepath.Clean(p)
 }
 
 // baseEnv, her sunucuya geçen temel ortam değişkenleridir.

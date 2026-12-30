@@ -57,9 +57,14 @@ type Result struct {
 
 // Options, oturum ayarlarıdır.
 type Options struct {
-	Shell     string   // varsayılan: /bin/bash
-	Env       []string // kabuğun ortamı; nil ise os.Environ()
-	MaxOutput int      // varsayılan: DefaultMaxOutput
+	Shell string // varsayılan: /bin/bash
+	// Command doluysa Shell yerine çalışır ve etkileşimli bir bash açmalıdır
+	// (ör. ssh). Env yalnızca bu yerel sürece geçer.
+	Command []string
+	// StartTimeout, kabuğun hazır olması için beklenen süredir; varsayılan 5 sn.
+	StartTimeout time.Duration
+	Env          []string // kabuğun ortamı; nil ise os.Environ()
+	MaxOutput    int      // varsayılan: DefaultMaxOutput
 	// OnOutput doluysa komut çalışırken çıktısı (ANSI'siz) parça parça verilir.
 	// Komutun okunmasını bekletir; hızlı dönmelidir.
 	OnOutput func(string)
@@ -69,15 +74,25 @@ type Options struct {
 type Session struct {
 	opts Options
 
-	mu     sync.Mutex
-	cmd    *exec.Cmd
-	ptmx   *os.File
-	chunks chan []byte // okuyucu goroutine'den gelen ham çıktı; kapanırsa kabuk öldü
-	closed bool
+	mu       sync.Mutex
+	cmd      *exec.Cmd
+	ptmx     *os.File
+	chunks   chan []byte // okuyucu goroutine'den gelen ham çıktı; kapanırsa kabuk öldü
+	closed   bool
+	starting bool // hazırlık komutları çalışıyor
 }
 
 // Start, yeni bir kabuk oturumu başlatır.
 func Start(opts Options) (*Session, error) {
+	s := New(opts)
+	if err := s.spawn(context.Background()); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// New, kabuğu ilk Run'da başlayan bir oturum döner.
+func New(opts Options) *Session {
 	if opts.Shell == "" {
 		opts.Shell = "/bin/bash"
 	}
@@ -87,15 +102,32 @@ func Start(opts Options) (*Session, error) {
 	if opts.MaxOutput <= 0 {
 		opts.MaxOutput = DefaultMaxOutput
 	}
-	s := &Session{opts: opts}
-	if err := s.spawn(); err != nil {
-		return nil, err
+	if opts.StartTimeout <= 0 {
+		opts.StartTimeout = startTimeout
 	}
-	return s, nil
+	if len(opts.Command) == 0 {
+		opts.Command = []string{opts.Shell, "--noprofile", "--norc", "--noediting"}
+	}
+	return &Session{opts: opts}
 }
 
-func (s *Session) spawn() error {
-	cmd := exec.Command(s.opts.Shell, "--noprofile", "--norc", "--noediting")
+// StartError, kabuğun hiç başlamadığını söyler; komut çalışmamıştır.
+type StartError struct {
+	Output string // sürecin yazdığı (ör. ssh'ın hata iletisi)
+	Err    error
+}
+
+func (e *StartError) Error() string {
+	if e.Output == "" {
+		return "shell did not start: " + e.Err.Error()
+	}
+	return "shell did not start: " + e.Err.Error() + ": " + e.Output
+}
+
+func (e *StartError) Unwrap() error { return e.Err }
+
+func (s *Session) spawn(ctx context.Context) error {
+	cmd := exec.Command(s.opts.Command[0], s.opts.Command[1:]...)
 	cmd.Env = append(append([]string(nil), s.opts.Env...),
 		"PS1=", "PS2=", "PROMPT_COMMAND=", "TERM=dumb", "PAGER=cat", "GIT_PAGER=cat")
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 50, Cols: 250})
@@ -107,13 +139,28 @@ func (s *Session) spawn() error {
 	go readLoop(ptmx, s.chunks)
 
 	// Yankıyı ve geçmişi kapat, ardından kabuğun hazır olduğunu işaretle doğrula.
-	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
+	ctx, cancel := context.WithTimeout(ctx, s.opts.StartTimeout)
 	defer cancel()
-	if _, _, err := s.exchange(ctx, "stty -echo 2>/dev/null; set +o history; set +m", 0); err != nil {
+	s.starting = true
+	defer func() { s.starting = false }()
+	if out, _, err := s.exchange(ctx, startLine, 4096); err != nil {
 		s.kill()
-		return fmt.Errorf("shell did not start: %w", err)
+		return &StartError{Output: startOutput(out.String()), Err: err}
 	}
 	return nil
+}
+
+const startLine = "stty -echo 2>/dev/null; set +o history; set +m"
+
+// startOutput, yankılanan hazırlık satırlarını atar.
+func startOutput(out string) string {
+	var keep []string
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.Contains(l, startLine) && !strings.Contains(l, markerPrefix) {
+			keep = append(keep, l)
+		}
+	}
+	return strings.Join(keep, "\n")
 }
 
 func readLoop(r io.Reader, out chan<- []byte) {
@@ -140,7 +187,7 @@ func (s *Session) Run(ctx context.Context, command, dir string, timeout time.Dur
 		return Result{ExitCode: -1}, ErrClosed
 	}
 	if s.cmd == nil {
-		if err := s.spawn(); err != nil {
+		if err := s.spawn(ctx); err != nil {
 			return Result{ExitCode: -1}, err
 		}
 	}
@@ -202,7 +249,7 @@ func (s *Session) collect(ctx context.Context, marker string, max int) (*capped,
 	// printf'in yazdığı "\n" PTY'de "\r\n" olur; işaretten önceki bu satır sonu da tüketilir.
 	re := regexp.MustCompile(`(?:\r?\n)?` + regexp.QuoteMeta(marker) + `:(\d+)\r?\n`)
 	live := tap{marker: []byte(marker)}
-	if max > 0 { // kabuğun kendi hazırlık komutları gösterilmez
+	if max > 0 && !s.starting { // kabuğun kendi hazırlık komutları gösterilmez
 		live.out = s.opts.OnOutput
 	}
 	var pending []byte // işaret iki parçaya bölünmüş gelebilir diye sonun bir kısmı tutulur
@@ -340,10 +387,12 @@ func (s *Session) Close() error {
 	return nil
 }
 
+const markerPrefix = "__AGENTD_DONE_"
+
 func newMarker() string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
-	return "__AGENTD_DONE_" + hex.EncodeToString(b) + "__"
+	return markerPrefix + hex.EncodeToString(b) + "__"
 }
 
 // shellQuote, s'yi tek tırnaklı bir kabuk dizgisine çevirir.
