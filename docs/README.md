@@ -28,7 +28,7 @@ docs/
 │   ├── phase-3-context-compaction-mcp.md      # Faz 3: Çıktı kırpma, otomatik sıkıştırma ve MCP istemcisi
 │   ├── phase-4-subagents-worktree-tui.md      # Faz 4: Alt ajan delegasyonu, Git worktree ve TUI kokpiti
 │   ├── phase-5-ssh-pool-model-router.md       # Faz 5: Uzak SSH düğüm havuzu ve akıllı model yönlendirici
-│   └── phase-6-web-cockpit-sdk-packaging.md   # Faz 6: Web kokpiti (xterm.js), eklenti SDK ve paketleme
+│   └── phase-6-web-cockpit-sdk-packaging.md   # Faz 6: Web kokpiti, macOS uygulaması, eklenti SDK ve paketleme
 └── _archive/                                  # Orijinal Word (.docx) ve Excel (.xlsx) dosyaları
 ```
 
