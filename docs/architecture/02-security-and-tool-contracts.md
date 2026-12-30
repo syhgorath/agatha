@@ -88,6 +88,7 @@ Ana ajan (`orchestrator`) karmaşık veya çok adımlı bir alt görev başlatt�
 - Adım sınırı verilmemişse 15'tir; son 5 adımda bir dosya değiştiyse 5'er adım uzar, en çok 45'e kadar (`step_limit` audit olayı). `--max-steps` ile verilen sınır uzatılmaz. Token bütçesi ayrıca geçerlidir.
 - Kökteki `go.mod`'un modül adıyla başlayan bir yol (`uzun/aralik/a.go`), o adda bir klasör yoksa dosya araçlarında workspace yoluna (`aralik/a.go`) çevrilir ve modele bildirilir. Çevirme; rol yetkisi, kilitli sözleşme ve onay kartından önce yapılır.
 - `edit_file`'da `old_text` tutmazsa hata, istenen fonksiyonun dosyadaki gerçek satırlarını gösterir.
+- `old_text` yalnızca boş satırlarda ayrılıyorsa ya da satır sonları yerine `\n` karakterleri yazılmışsa düzenleme yine yapılır; metin dosyada tek bir yere uymalıdır ve kart gerçek farkı gösterir. Kaçışlı metinde kaçışsız bir tırnak varsa (oradaki `\n` bir dizginin parçası olabilir) tahmin yürütülmez, modele açıklayıcı hata döner.
 - `edit_file` bir Go dosyasını derlenmeyecek halde bırakırsa hatalı satırlar modele ve onay kartına yazılır; değişiklik yine yapılır.
 - Aynı dosyada araya başarılı bir düzenleme girmeden 4 düzenleme başarısız olursa oturum durur (`ErrNoProgress`); bu kural ana oturumda da geçerlidir.
 - Yazan alt ajan hiç dosya okumamış ve değiştirmemişse raporu atılır (`status: failed`).
