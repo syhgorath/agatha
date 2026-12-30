@@ -104,6 +104,22 @@ func reindent(text string, tabs, skipFirst bool) string {
 	return strings.Join(lines, "\n")
 }
 
+// dedent, dolu satırların ortak girintisini kaldırır; girintiler boşluğa çevrilir.
+func dedent(text string) string {
+	lines := strings.Split(text, "\n")
+	common := -1
+	for i, l := range lines {
+		lines[i] = ExpandIndent(l)
+		if indent, rest := splitIndent(lines[i]); rest != "" && (common < 0 || len(indent) < common) {
+			common = len(indent)
+		}
+	}
+	for i, l := range lines {
+		lines[i] = l[min(len(l), max(common, 0)):]
+	}
+	return strings.Join(lines, "\n")
+}
+
 // textLines, metni satırlara böler; sondaki tek satır sonu boş satır sayılmaz.
 func textLines(s string) []string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
