@@ -192,6 +192,9 @@ func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
 	content := string(data)
 	p.path = path
 	if args.Append && content != "" {
+		if wholeGoFile(args) {
+			return p, fmt.Errorf("INVALID_ARGS: nothing was added to %s: %s", args.Path, msgWholeFile)
+		}
 		return p, p.appendText(content)
 	}
 	if args.OldText == "" {
@@ -277,7 +280,22 @@ func appendHint(args editArgs) string {
 	if lineCount(args.NewText) <= lineCount(args.OldText) {
 		return ""
 	}
+	if wholeGoFile(args) {
+		return ". " + msgWholeFile
+	}
 	return ". To add text at the end of the file, set append to true, old_text to an empty string and new_text to only the new lines"
+}
+
+// msgWholeFile, var olan bir dosyaya bütün bir Go dosyası gönderen modele
+// gösterilir. Gerçek denemede qwen3:8b test dosyasını append ile yeniden
+// gönderdi ve dosyada iki "package" satırı oluştu.
+const msgWholeFile = "new_text has a package line, so it is a whole file, but this file already exists. Send only the lines that change: as old_text the lines that are there now, as new_text their new form"
+
+var packageRe = regexp.MustCompile(`(?m)^[ \t]*package[ \t]+\w+[ \t\r]*$`)
+
+// wholeGoFile, new_text'in bir parça değil bütün bir Go dosyası olduğunu söyler.
+func wholeGoFile(args editArgs) bool {
+	return strings.EqualFold(filepath.Ext(args.Path), ".go") && packageRe.MatchString(args.NewText)
 }
 
 // appendText, new_text'i var olan dosyanın sonuna ekler. Bir tanımdan önce boş
