@@ -219,7 +219,7 @@ func TestUntestedChangeVariants(t *testing.T) {
 	}{
 		"tested after the question": {results: []error{nil}, replies: []llm.Message{edit, final("Bitti."), run, final("Bitti.")}, calls: 4},
 		"tested before the answer":  {results: []error{nil}, replies: []llm.Message{edit, run, final("Bitti.")}, calls: 3},
-		"failed test":               {results: []error{errExit}, replies: []llm.Message{edit, run, final("Bitti."), final("Bitti.")}, calls: 4, warning: "go test ./..."},
+		"failed test":               {results: []error{errExit}, replies: []llm.Message{edit, run, final("Bitti."), final("Bitti."), final("Bitti.")}, calls: 5, warning: "go test ./..."},
 		"masked result":             {results: []error{nil}, replies: []llm.Message{edit, toolCall("2", "cmd", "go test ./... | tail -3"), final("Bitti."), final("Bitti.")}, calls: 4, warning: "test yok"},
 		"documentation only":        {replies: []llm.Message{toolCall("1", "edit_file", "README.md"), final("Bitti.")}, calls: 2},
 		"code and documentation":    {replies: []llm.Message{edit, toolCall("2", "edit_file", "README.md"), final("Bitti."), final("Bitti.")}, calls: 4, warning: "test yok"},

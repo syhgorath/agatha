@@ -281,13 +281,13 @@ func TestWriterFailedTestsAreShown(t *testing.T) {
 	ap := &scriptedApprover{answers: [][]security.Verdict{yes, yes}}
 	s := newWriteSession(t, ap, Config{},
 		toolCall("s", SpawnToolName, writeTask),
-		toolCall("e", "edit_file", editA), toolCall("t", "bash_exec", `{"command":"go test ./yok"}`), final("- geçti"), final("- geçti"),
+		toolCall("e", "edit_file", editA), toolCall("t", "bash_exec", `{"command":"go test ./yok"}`), final("- geçti"), final("- geçti"), final("- geçti"),
 		toolCall("u", ApplyToolName, "SON"), final("bitti"), final("bitti"))
 	s.run(t)
 	if d := ap.asked[1][0].Detail; !strings.HasPrefix(d, "⚠ ") || !strings.Contains(d, "go test ./yok") {
 		t.Fatalf("card detail = %q", d)
 	}
-	if r := parseReport(t, lastTool(s.p.calls[5])); !strings.Contains(r.Unverified, "failed") {
+	if r := parseReport(t, lastTool(s.p.calls[6])); !strings.Contains(r.Unverified, "failed") {
 		t.Fatalf("report = %+v", r)
 	}
 }

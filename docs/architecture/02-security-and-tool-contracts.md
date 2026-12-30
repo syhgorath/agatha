@@ -117,6 +117,8 @@ Repo dosyaları, web çıktıları, MCP araç yanıtları ve terminal logları "
 Motor, `bash_exec` ile çalışan test komutlarının (`go test`, `npm test`, `pytest` …) sonucunu izler. Son testler düşerken ya da son testten sonra dosya değişmişken gelen nihai cevap bir kez sorgulanır (`unverified_answer`). Sorun sürerse cevap `DOĞRULANMADI` uyarısıyla gösterilir ve denetim kaydına `unverified` yazılır; yalnızca rapor istenmiş olabileceği için çıkış kodu değişmez.
 
 - Düşen bir test ancak aynı ya da daha geniş bir koşu geçince düşmüş sayılmaktan çıkar. `| tail` gibi çıkış kodunu gizleyen bir komutun başarısı kanıt sayılmaz.
+- Testler düşerken sorulan bu soruyu, tanımlıysa güçlü model yanıtlar ve iş testler geçene kadar onda kalır; yalnızca rapor istendiyse raporu da o yazar.
+- Model bu sorguya rağmen testler düşerken bırakırsa ve bu istekte bir dosya düzenlemesi denediyse, istek başına bir kez daha işe döndürülür (`gave_up`): kullanıcının isteği yeniden gösterilir. Hiç düzenleme denenmediyse (istek yalnızca rapor olabilir), kullanıcı son düzenlemeyi reddettiyse ya da adım hakkı kalmadıysa yapılmaz.
 - Kullanıcı test komutunu reddettiyse model yeniden zorlanmaz, ama uyarı kalır.
 - Dosyalar değiştiği halde oturumda sonucu görülen hiçbir test yoksa cevap yine bir kez sorgulanır ve uyarıyla gösterilir. Yalnızca belge (`.md`, `.markdown`, `.rst`, `.adoc`) değiştiren ya da değişikliği geri alınan adımlar sayılmaz. Bu kural `edit_file` ve `apply_subagent_changes` ile yapılan değişiklikleri görür; kabuk komutlarının değiştirdiği dosyaları görmez.
 - Durum, `--resume` ile sürdürülen oturumda konuşma geçmişinden yeniden kurulur.
