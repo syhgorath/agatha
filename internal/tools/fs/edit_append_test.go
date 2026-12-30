@@ -42,6 +42,13 @@ func TestEditAppend(t *testing.T) {
 		{name: "whole Go file (real run)", content: program, text: "package main\n\n" + fn, err: "new_text is a whole file"},
 		{name: "package line in another language", file: "a.txt", content: "a\n", text: "package main", want: "a\npackage main\n"},
 		{name: "empty Go file takes a whole file", content: "", text: "package main\n", want: "package main\n"},
+		{name: "old_text only names the place (real run)", content: program, old: "}\n", text: fn, want: program + added},
+		{name: "inexact last lines as old_text (real run)", content: program, old: "x()\n}\n", text: fn, want: program + added},
+		{name: "old_text is a declaration", content: program, old: "func main() {", text: fn, err: "old_text must be an empty string"},
+		{name: "old_text is repeated in new_text", content: program, old: "    x()", text: "func Ekle() {\n    x()\n}", err: "old_text must be an empty string"},
+		{name: "old_text without a new declaration", content: program, old: "x()", text: "z()", err: "old_text must be an empty string"},
+		{name: "function that is already there (real run)", content: program, text: "func main() {\n    z()\n}", err: "already declares"},
+		{name: "same words in another language", file: "a.txt", content: "func a\n", text: "func a\nb", want: "func a\n\nfunc a\nb\n"},
 		{name: "only blanks", content: program, text: "\n \n", err: "nothing to append"},
 	} {
 		root := t.TempDir()

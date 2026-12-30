@@ -137,7 +137,13 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return editPlan{}, fmt.Errorf("INVALID_ARGS: %w", err)
 	}
+	if args.Append && strayOldText(args) {
+		args.OldText = ""
+	}
 	p, err := t.plan(args)
+	if err == nil && args.Append && strings.EqualFold(filepath.Ext(args.Path), ".go") && p.repeatedDecl() {
+		return p, fmt.Errorf("INVALID_ARGS: nothing was added, because %s already declares a function or type of new_text. To change it, leave append out and send its lines as old_text", args.Path)
+	}
 	if err == nil && wholeGoFile(p.args) && p.repeatedDecl() {
 		data, err := os.ReadFile(p.path)
 		if err != nil {
@@ -405,6 +411,21 @@ func (p editPlan) repeatedDecl() bool {
 		}
 	}
 	return false
+}
+
+// strayOldText, append ile gelen old_text'in yalnızca ekleme yerini tarif
+// ettiğini söyler: new_text yeni bir tanımdır ve old_text'ten hiçbir şey
+// içermez. Ölçümde qwen3:8b append'e rağmen old_text'e dosyanın son
+// satırlarını yazdı. Tanım içeren bir old_text değiştirme isteği olabilir.
+func strayOldText(args editArgs) bool {
+	added := textLines(args.NewText)
+	if !slices.ContainsFunc(added, declRe.MatchString) {
+		return false
+	}
+	return !slices.ContainsFunc(textLines(args.OldText), func(l string) bool {
+		l = strings.TrimSpace(l)
+		return declRe.MatchString(l) || len(l) > 2 && slices.ContainsFunc(added, func(a string) bool { return strings.TrimSpace(a) == l })
+	}) && !strings.HasPrefix(strings.TrimSpace(args.NewText), strings.TrimSpace(args.OldText))
 }
 
 // appendText, new_text'i var olan dosyanın sonuna ekler. Bir tanımdan önce boş

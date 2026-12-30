@@ -36,6 +36,7 @@ func TestEditRefusesAWholeFileInPlaceOfAPart(t *testing.T) {
 		{name: "same line with tabs and with spaces", content: "package main\n\nfunc a() {\n    x()\n}\n\nfunc b() {\n\tx()\n}\n", old: "package main",
 			new: "package main\n\nfunc a() {\n    x()\n}\n\nfunc b() {\n    y()\n}\n", err: "only lines 7-8 of it change"},
 		{name: "a part may repeat a declaration", old: "func yardim() {}", new: "func yardim() {}\n\nfunc TestEkle() {}", want: wholeOld + "\nfunc TestEkle() {}\n"},
+		{name: "a line may be replaced by a new declaration", old: "import \"testing\"", new: "func yeni() {}", want: strings.Replace(wholeOld, "import \"testing\"", "func yeni() {}", 1)},
 		{name: "blank file is filled", content: "\n", old: "", new: "package main\n", want: "package main\n"},
 		{name: "nothing differs", old: "package main", new: "\n" + wholeOld, err: "already has exactly this content"},
 		{name: "the whole file as old_text", old: wholeOld, new: whole, want: strings.Replace(wholeOld, "!= 1", "!= 2", 1)},
