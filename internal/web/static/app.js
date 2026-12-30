@@ -167,7 +167,7 @@ async function read(r, id, mine) {
 
 const STATE = { THINKING: "Düşünüyor", EXECUTING: "Çalıştırıyor", WAITING_APPROVAL: "Onayını bekliyor", COMPLETED: "Bitti", ERROR: "Hata" };
 
-const OP = { plan_new: "Plan yazılıyor", plan_run: "Plan çalışıyor", council_new: "Konsey konuşuyor", council_say: "Konsey konuşuyor", council_lock: "Plan yazılıyor" };
+const OP = { plan_new: "Plan yazılıyor", plan_run: "Plan çalışıyor", plan_chat: "Cevap yazılıyor", plan_ref: "Kaynak özetleniyor", council_new: "Konsey konuşuyor", council_say: "Konsey konuşuyor", council_lock: "Plan yazılıyor" };
 
 function show(m) {
   switch (m.type) {
@@ -192,7 +192,8 @@ function show(m) {
     case "result":
       finish("Bitti");
       if (m.record_id) {
-        settle(m, [["", m.answer], ["warn", m.warning]]);
+        // Sohbetin cevabı görevin kartındadır; kaydedilemediyse üstte gösterilir.
+        settle(m, [["", running.op === "plan_chat" && !m.warning ? "" : m.answer], ["warn", m.warning]]);
         break;
       }
       say("answer", m.answer || "");
@@ -203,6 +204,7 @@ function show(m) {
         finish("Yarıda kaldı");
         const text = /context canceled/.test(m.error) ? "Oturum iptal edildi." : "Oturum bitmeden durdu: " + m.error;
         if (running.op === "council_say") drafts.set("say", running.prompt); // tur kaydedilmedi, yazdığın kaybolmasın
+        if (TASKOP[running.op]) drafts.set(TASKOP[running.op] + running.args[0], running.prompt);
         if (m.record_id) {
           settle(m, [["bad", text]]);
           break;
@@ -215,7 +217,8 @@ function show(m) {
 
 // settle, plan ya da konsey işlemi bitince kaydın son halini gösterir.
 function settle(m, outcome) {
-  openRecord(running.workspace, m.op, m.record_id, false, outcome).then(() => $("board").scrollIntoView({ block: "start" }));
+  const task = TASKOP[running.op] && !outcome.some((o) => o[1]) ? "task-" + running.args[0] : "";
+  openRecord(running.workspace, m.op, m.record_id, false, outcome).then(() => ($(task) || $("board")).scrollIntoView({ block: "start" }));
 }
 
 function finish(text) {

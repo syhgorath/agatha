@@ -18,6 +18,9 @@ type Slice struct {
 	Goal    string // halka 1: kök
 	Results string // halka 2: modül ve doğrudan bağımlılıkların sonuçları
 	Task    string // halka 3: görevin kendisi
+	// References, kullanıcının eklediği kaynakların özetidir (yoksa boş). Web
+	// sayfasından gelebildiği için alt ajana veri olarak verilir.
+	References string
 	// Feedback, ret bulgularıdır (yoksa boş). Dosya okumuş bir modelden geldiği
 	// için alt ajana veri olarak verilir.
 	Feedback string
@@ -69,14 +72,14 @@ func (n *Node) result(detail int) string {
 // sonuçları kademeli olarak kısaltılır.
 func (p *Plan) Slice(id string) (Slice, error) {
 	n := p.Node(id)
-	s := Slice{Goal: p.Node(rootID).Description, Task: n.spec()}
+	s := Slice{Goal: p.Node(rootID).Description, Task: n.spec(), References: n.references()}
 	if len(n.Result) > 0 && !n.Role.Gate() { // STALE ya da ret sonrası yeniden yapım
 		why := "Something it depends on has changed since: check the existing work and change only what is needed."
 		if len(n.Feedback) > 0 {
 			why = "It was checked and rejected: fix the problems that were found and change nothing else."
 		}
 		prev := s.Task + "\nThis task was already done once and its result is in the workspace. " + why + " Earlier result:\n" + n.result(0)
-		if tokens(prev) <= ring3Max {
+		if tokens(prev+s.References) <= ring3Max {
 			s.Task = prev
 		}
 	}

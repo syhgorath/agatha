@@ -3,11 +3,15 @@
 // bütün metinler textContent ile yazılır.
 
 let board = null; // açık kayıt: {workspace, op, id, live, outcome}
+let shown = ""; // son gösterilen kayıt
 const drafts = new Map(); // yazılıp gönderilmemiş metinler; ekran yenilenince kaybolmasın
 
 const TASK = { DRAFT: "onayını bekliyor", LOCKED: "sırada", BUILDING: "çalışıyor", DONE: "bitti", FAILED: "başarısız", STALE: "yeniden onay istiyor" };
 const ROLES = { architect: "Mimar", researcher: "Araştırmacı", backend: "Backend", frontend: "Frontend", reviewer: "Denetçi", devops: "DevOps", writer: "Belge yazarı" };
 const DECISION = { PROPOSED: "öneri", DECIDED: "karar", REJECTED: "reddedildi" };
+
+const REFERENCE = { url: "web sayfası", file: "proje dosyası", text: "yapıştırılan metin" };
+const opened = new Set(); // açık bırakılan bölümler; ekran yenilenince kapanmasın
 
 const isPlan = (op) => op.startsWith("plan_");
 
@@ -19,7 +23,8 @@ async function ask(op, extra) {
 // openRecord, kaydı gösterir. live: bu kayıt üzerinde çalışan oturum izleniyor.
 // outcome: az önce biten işlemin sonucu, [sınıf, metin] listesi.
 function openRecord(workspace, op, id, live, outcome = []) {
-  if (!board || board.id !== id) drafts.clear();
+  if (shown !== id) { drafts.clear(); opened.clear(); }
+  shown = id;
   $("board").before($("approval")); // onay kartı uzun planın altında kaybolmasın
   board = { workspace, op: isPlan(op) ? "plan_show" : "council_show", id, live, outcome };
   return reload();
@@ -58,10 +63,10 @@ async function change(op, args, draft) {
 }
 
 // start, model kullanan bir işlemi oturum olarak başlatır.
-async function start(op, prompt, draft) {
+async function start(op, prompt, draft, args) {
   notice("");
   try {
-    if (await follow(null, "POST", "sessions", { op, workspace: board.workspace, record_id: board.id, prompt }) && draft) drafts.delete(draft);
+    if (await follow(null, "POST", "sessions", { op, workspace: board.workspace, record_id: board.id, prompt, args }) && draft) drafts.delete(draft);
   } catch (e) {
     notice(e.message);
   }
@@ -109,17 +114,33 @@ function editor(box, actions, { key, label, title, value, submit, empty }) {
   actions.append(button(label, key, "quiet", () => { drafts.set(key, value); reload(); }));
 }
 
+// section, açılıp kapanan bir bölümdür; açık mı kapalı mı olduğu hatırlanır.
+function section(box, key, title) {
+  const d = el("details");
+  d.open = opened.has(key);
+  d.ontoggle = () => { d.open ? opened.add(key) : opened.delete(key); };
+  d.append(el("summary", "", title));
+  box.append(d);
+  return d;
+}
+
 // --- plan
 
+// TASKOP, tek bir görev üzerinde çalışan oturumlar: yarıda kalırsa kullanıcının
+// yazdığı, görevin ilgili kutusuna geri konur.
+const TASKOP = { plan_chat: "chat:", plan_ref: "ref:" };
+
 function planView(info) {
+  const working = board.live && TASKOP[running.op] ? running.args?.[0] : ""; // üzerinde konuşulan görev
   const plan = info.plan, tasks = plan.nodes.filter((n) => n.kind === "LEAF"), root = plan.nodes[0];
   const out = [el("h2", "", "Plan: " + info.title)];
   const head = el("div", "goal"), actions = el("div", "actions");
   head.append(el("p", "", root.description));
+  info.busy = info.running || !!working;
   const open = tasks.filter((n) => n.status === "DRAFT" || n.status === "STALE");
   if (info.running) {
     head.append(el("p", "note", board.live ? "Plan çalışıyor; bitene kadar değiştirilemez." : "Plan şu anda çalışıyor. İzlemek için soldaki listeden çalışan oturumu aç."));
-  } else {
+  } else if (!working) {
     if (open.length) actions.append(button("Hepsini onayla", "approve", "", () => change("plan_approve", open.map((n) => n.id))));
     if (tasks.some((n) => n.status === "FAILED" || (n.status === "LOCKED" && !info.waiting?.[n.id]))) {
       actions.append(button("Onaylı görevleri çalıştır", "run", open.length ? "quiet" : "", () => start("plan_run")));
@@ -129,7 +150,7 @@ function planView(info) {
   head.append(actions);
   out.push(head);
   if (tasks.length > 1) out.push(graph(tasks, info));
-  for (const n of tasks) out.push(taskCard(n, plan, info));
+  for (const n of tasks) out.push(taskCard(n, plan, info, n.id === working));
   return out;
 }
 
@@ -138,7 +159,7 @@ function statusText(n, info) {
   return n.status === "LOCKED" && wait ? wait.join(", ") + " bitmesini bekliyor" : TASK[n.status] || n.status;
 }
 
-function taskCard(n, plan, info) {
+function taskCard(n, plan, info, working) {
   const c = el("article", "task " + n.status), actions = el("div", "actions");
   c.id = "task-" + n.id;
   c.append(el("h3", "", n.id + " " + n.title), el("p", "status", statusText(n, info)));
@@ -150,16 +171,19 @@ function taskCard(n, plan, info) {
   lines(c, "warn", "", n.note);
   lines(c, "warn", "Düzeltilecek: ", n.feedback);
   if (n.result?.length || n.files?.length) {
-    const d = el("details");
-    d.append(el("summary", "", "Sonuç"));
+    const d = section(c, "result:" + n.id, "Sonuç");
     lines(d, "", "", n.result);
     lines(d, "meta", "Değişen dosyalar: ", (n.files || []).join(", "));
-    c.append(d);
   }
-  if (info.running) return c;
+  references(c, n, info);
+  if (working && running.op === "plan_ref") c.append(el("p", "note", "Kaynak okunup özetleniyor…"));
+  chat(c, n, info, working && running.op === "plan_chat");
+  if (info.busy) return c;
 
   if (n.status === "DRAFT" || n.status === "STALE") actions.append(button("Onayla", "approve:" + n.id, "", () => change("plan_approve", [n.id])));
   editor(c, actions, { key: "edit:" + n.id, label: "Değiştir", title: n.id + " görevinin açıklaması", value: n.description, submit: (t, k) => change("plan_edit", [n.id, t], k) });
+  editor(c, actions, { key: "chat:" + n.id, label: "Konuş", title: "Yalnızca bu görev üzerine yaz: soru sor ya da değişiklik iste", value: "", submit: (t, k) => { opened.add(k); start("plan_chat", t, k, [n.id]); } });
+  if ((n.references || []).length < 3) editor(c, actions, { key: "ref:" + n.id, label: "Kaynak ekle", title: "Web adresi, projedeki bir dosyanın yolu ya da yapıştırılmış metin", value: "", submit: (t, k) => start("plan_ref", t, k, [n.id]) });
   if (n.status !== "DONE") actions.append(button("Bitmiş say", "done:" + n.id, "quiet", () => change("plan_done", [n.id])));
   actions.append(button("Çıkar", "remove:" + n.id, "quiet", () => change("plan_remove", [n.id])));
   const role = el("select");
@@ -172,6 +196,43 @@ function taskCard(n, plan, info) {
   actions.append(role);
   c.append(actions);
   return c;
+}
+
+// references, göreve eklenen kaynakların özetleridir: ajan bunları görür.
+function references(c, n, info) {
+  for (const r of n.references || []) {
+    const d = section(c, "ref:" + n.id + r.id, "Kaynak: " + r.source);
+    d.append(el("p", "meta", (REFERENCE[r.kind] || r.kind) + ". İşi yapan ajana yalnızca bu özet verilir:"));
+    const ul = el("ul");
+    for (const t of r.digest || []) ul.append(el("li", "", t));
+    d.append(ul);
+    lines(d, "warn", "", r.note);
+    if (!info.busy) d.append(button("Kaynağı çıkar", "unref:" + n.id + r.id, "quiet", () => change("plan_unref", [n.id, r.id])));
+  }
+}
+
+// chat, yalnızca bu görev üzerine konuşmadır.
+function chat(c, n, info, working) {
+  const turns = n.chat || [];
+  if (!turns.length && !working) return;
+  const d = section(c, "chat:" + n.id, "Bu görev üzerine konuşma");
+  if (working) d.open = true;
+  for (const [i, t] of turns.entries()) {
+    d.append(el("h4", "", "Sen"), el("p", "", t.user), el("h4", "", "Agatha"), el("p", "", t.reply));
+    if (!t.description) continue;
+    if (t.applied) {
+      d.append(el("p", "meta", "Önerdiği görev metni uygulandı."));
+    } else if (i < turns.length - 1) {
+      d.append(el("p", "meta", "Bir görev metni önerdi; uygulanmadı."));
+    } else {
+      const box = el("div", "proposal");
+      box.append(el("h4", "", "Önerilen görev metni"), el("p", "", t.description));
+      lines(box, "", "Bitti sayılır: ", t.done_when);
+      if (!info.busy) box.append(button("Görevi böyle değiştir", "accept:" + n.id, "", () => change("plan_accept", [n.id])));
+      d.append(box);
+    }
+  }
+  if (working) d.append(el("h4", "", "Sen"), el("p", "", running.prompt), el("p", "note", "Cevap yazılıyor…"));
 }
 
 // graph, görevleri bağımlılık sırasına göre sütunlara dizer.

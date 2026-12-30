@@ -31,7 +31,7 @@
 | Faz 6: Web & Paketleme | Hafta 6 | API Katmanı | REST/WebSocket Kokpit API Katmanı | Ajan durumu, terminal akışı ve onay mekanizması için iki yönlü WebSocket ve REST uç noktaları | Kritik | Uygulandı (6a; WebSocket yerine akışlı HTTP) |
 | Faz 6: Web & Paketleme | Hafta 6 | Web Arayüzü | Web Tabanlı Görsel Kontrol Paneli ve Canlı Terminal (xterm.js) | xterm.js tabanlı gömülü terminal ve ajan çalışma geçmişini gösteren modern web arayüzü | Yüksek | Kısmen (6a: sohbet, onay, canlı komut çıktısı; elle yazılan terminal yok) |
 | Faz 6: Web & Paketleme | Hafta 6 | Eklenti Sistemi | Modüler Eklenti SDK ve Yapılandırma Paketleme | Özel araçlar geliştirmek için SDK arayüzü ve tek komutla yapılandırma paketleme altyapısı | Orta | Planlandı |
-| Faz 6: Web & Paketleme | Hafta 6 | Görsel Planlama (DAG) | Referans Damıtma ve Düğüm İçi İzole Sohbet UI | Ekran görüntüsü/GitHub/Web referans özetleme (digest) ve Web kokpitinde Node-Scoped Chat paneli | Yüksek | Planlandı |
+| Faz 6: Web & Paketleme | Hafta 6 | Görsel Planlama (DAG) | Referans Damıtma ve Düğüm İçi İzole Sohbet UI | Ekran görüntüsü/GitHub/Web referans özetleme (digest) ve Web kokpitinde Node-Scoped Chat paneli | Yüksek | Kısmen (6c-2; ekran görüntüsü yok) |
 | Faz 6: Web & Paketleme | Hafta 6 | Kalite & Dağıtım | Eval Harness, agentd doctor & Çapraz Derleme | Scripted fake-model regresyon testleri, sistem tanı komutu ve goreleaser paketleme | Yüksek | Kısmen (6b: tanı ve paketleme; canlı model eval harness'ı yok) |
 
 ---
@@ -41,7 +41,7 @@
 - **6a — web kokpiti:** `agentd serve --web`; görev başlatma, canlı adımlar ve çıktı, onay, iptal, sürdürme (`internal/web`); uygulandı.
 - **6b — `agentd doctor` ve paketleme:** sistem tanısı, macOS/Linux için çapraz derleme, launchd/systemd dosyaları (`agentd doctor`, `agentd service`, `make dist`); uygulandı.
 - **6c — planlar ve konsey kokpitte:** plan grafiği, görev kartları, konsey turları ve karar defteri (`cmd/agentd/desk.go`, `internal/web/static/board.js`); uygulandı.
-- **6c-2 — görev bazlı sohbet ve referans damıtma:** tek bir görev üzerine yalıtılmış sohbet; ekran görüntüsü, GitHub ve web referanslarının özeti.
+- **6c-2 — görev bazlı sohbet ve referans damıtma:** tek bir görev üzerine yalıtılmış sohbet; web, GitHub, proje dosyası ve metin kaynaklarının özeti (`internal/reference`, `internal/engine/talk.go`, `internal/planner/talk.go`); uygulandı. Ekran görüntüsü yok: görsel okuyan bir model gerekir.
 - **6d — eklenti SDK (`pkg/sdk`):** MCP sunucuları aynı ihtiyacı bugün karşılıyor; gerekip gerekmediği önce tartışılmalı.
 
 ### Faz 4 dilimleri (sıra önerisi)

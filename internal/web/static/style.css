@@ -89,6 +89,10 @@ select { font: inherit; padding: .4rem; border: 1px solid var(--line); border-ra
 .task.FAILED .status { color: var(--bad); font-weight: 600; }
 .task details { margin: .3rem 0; }
 .task .actions { margin-top: .5rem; }
+.task summary { cursor: pointer; overflow-wrap: anywhere; }
+.task details[open] { border-left: 2px solid var(--line); padding-left: .7rem; }
+.proposal { border: 1px solid var(--accent); border-radius: 5px; padding: .5rem .7rem; margin: .5rem 0; }
+#board .proposal h4 { margin-top: 0; }
 .graph { overflow-x: auto; margin: 0 0 1rem; }
 .graph svg { display: block; }
 .graph .edge { fill: none; stroke: var(--dim); stroke-width: 1.5; }

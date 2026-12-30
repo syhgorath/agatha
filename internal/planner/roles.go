@@ -242,19 +242,20 @@ func (p *Plan) TestedTogether() bool {
 // TaskArtifact, roller arasında gidip gelen görev kartıdır: alt ajanın
 // konuşması değil, yalnızca bunlar aktarılır. Plandan türetilir.
 type TaskArtifact struct {
-	SchemaVersion      string   `json:"schema_version"`
-	ID                 string   `json:"id"`
-	NodeID             string   `json:"node_id"`
-	FromRole           Role     `json:"from_role"`
-	ToRole             Role     `json:"to_role,omitempty"`
-	Kind               string   `json:"kind"` // task ya da Role.Output
-	Status             Status   `json:"status"`
-	Title              string   `json:"title"`
-	Task               string   `json:"task,omitempty"`
-	AcceptanceCriteria []string `json:"acceptance_criteria,omitempty"`
-	Feedback           []string `json:"feedback,omitempty"` // önceki turun ret bulguları
-	Summary            []string `json:"summary,omitempty"`
-	Files              []string `json:"files,omitempty"`
+	SchemaVersion      string      `json:"schema_version"`
+	ID                 string      `json:"id"`
+	NodeID             string      `json:"node_id"`
+	FromRole           Role        `json:"from_role"`
+	ToRole             Role        `json:"to_role,omitempty"`
+	Kind               string      `json:"kind"` // task ya da Role.Output
+	Status             Status      `json:"status"`
+	Title              string      `json:"title"`
+	Task               string      `json:"task,omitempty"`
+	AcceptanceCriteria []string    `json:"acceptance_criteria,omitempty"`
+	Feedback           []string    `json:"feedback,omitempty"` // önceki turun ret bulguları
+	Summary            []string    `json:"summary,omitempty"`
+	Files              []string    `json:"files,omitempty"`
+	References         []Reference `json:"references,omitempty"`
 	// Inputs, görevin dayandığı görevlerin bitirdiği kartlardır.
 	Inputs []TaskArtifact `json:"inputs,omitempty"`
 }
@@ -266,7 +267,7 @@ func (p *Plan) Card(planID, id string) (TaskArtifact, error) {
 		return TaskArtifact{}, fmt.Errorf("planda %q görevi yok", id)
 	}
 	c := TaskArtifact{SchemaVersion: "v1", ID: planID + "-" + id, NodeID: id, FromRole: "orchestrator", ToRole: n.Role, Kind: "task", Status: n.Status,
-		Title: n.Title, Task: n.Description, AcceptanceCriteria: n.DoneWhen, Feedback: n.Feedback, Summary: n.Result, Files: n.Files}
+		Title: n.Title, Task: n.Description, AcceptanceCriteria: n.DoneWhen, Feedback: n.Feedback, Summary: n.Result, Files: n.Files, References: n.References}
 	for _, d := range n.DependsOn {
 		dep := p.Node(d)
 		c.Inputs = append(c.Inputs, TaskArtifact{SchemaVersion: "v1", ID: planID + "-" + d + "-out", NodeID: d, FromRole: dep.Role, ToRole: n.Role,

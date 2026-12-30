@@ -306,9 +306,9 @@ func TestBoardReachesTheDaemon(t *testing.T) {
 		t.Errorf("refused board = %d", r.StatusCode)
 	}
 
-	sc := bufio.NewScanner(do(t, s, "POST", "/api/sessions", `{"workspace":"/ws","op":"plan_run","record_id":"p1"}`, nil).Body)
+	sc := bufio.NewScanner(do(t, s, "POST", "/api/sessions", `{"workspace":"/ws","op":"plan_run","record_id":"p1","args":["t1"]}`, nil).Body)
 	next(t, sc, daemon.TypeStarted)
-	if m, _ := next(t, sc, daemon.TypeStarted); m.Op != daemon.OpPlanRun || m.RecordID != "p1" {
+	if m, _ := next(t, sc, daemon.TypeStarted); m.Op != daemon.OpPlanRun || m.RecordID != "p1" || strings.Join(m.Args, "") != "t1" {
 		t.Errorf("started = %+v", m)
 	}
 }

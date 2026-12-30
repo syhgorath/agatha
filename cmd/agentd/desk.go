@@ -21,6 +21,7 @@ import (
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/planner"
 	"github.com/syhgorath/agatha/internal/proc"
+	"github.com/syhgorath/agatha/internal/reference"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/store"
 )
@@ -92,7 +93,8 @@ func idlePlan(r *store.PlanRecord, retryFailed bool) error {
 }
 
 // planArgs, planı değiştiren işlemlerin en az ve en çok argüman sayısıdır.
-var planArgs = map[string][2]int{"edit": {2, 99}, "remove": {1, 1}, "role": {2, 2}, "approve": {0, 99}, "done": {1, 1}}
+var planArgs = map[string][2]int{"edit": {2, 99}, "remove": {1, 1}, "role": {2, 2}, "approve": {0, 99}, "done": {1, 1},
+	"accept": {1, 1}, "unref": {2, 2}}
 
 // changePlan, planda kullanıcının istediği değişikliği yapar ve kaydeder.
 // note, kullanıcıya söylenecek bir şey varsa doludur.
@@ -104,9 +106,14 @@ func changePlan(ctx context.Context, st *store.Store, r *store.PlanRecord, op st
 		return "", err
 	}
 	switch op {
-	case "edit":
+	case "edit", "accept":
 		var indirect []*planner.Node
-		if indirect, err = r.Plan.Edit(args[0], strings.Join(args[1:], " "), deep); len(indirect) > 0 {
+		if op == "accept" {
+			indirect, err = r.Plan.Accept(args[0], deep)
+		} else {
+			indirect, err = r.Plan.Edit(args[0], strings.Join(args[1:], " "), deep)
+		}
+		if len(indirect) > 0 {
 			names := make([]string, len(indirect))
 			for i, n := range indirect {
 				names[i] = n.ID
@@ -117,12 +124,14 @@ func changePlan(ctx context.Context, st *store.Store, r *store.PlanRecord, op st
 		err = r.Plan.Remove(args[0])
 	case "role":
 		err = r.Plan.SetRole(args[0], args[1])
+	case "unref":
+		err = r.Plan.RemoveReference(args[0], args[1])
 	case "approve":
 		_, err = r.Plan.Approve(args...)
 	case "done":
-		n := r.Plan.Node(args[0])
-		if n == nil || n.Kind != planner.Leaf {
-			return "", fmt.Errorf("planda %q görevi yok", args[0])
+		n, err := r.Plan.Task(args[0])
+		if err != nil {
+			return "", err
 		}
 		n.Status, n.Note, n.Feedback, n.Rejections = planner.Done, "elle bitmiş sayıldı", nil, 0
 	}
@@ -130,6 +139,66 @@ func changePlan(ctx context.Context, st *store.Store, r *store.PlanRecord, op st
 		return "", err
 	}
 	return note, st.SavePlan(ctx, r)
+}
+
+// updatePlan, model çalışırken plan değişmiş olabileceği için değişikliği
+// planın o anki haline uygular.
+func updatePlan(ctx context.Context, st *store.Store, root, id string, fn func(*planner.Plan) error) (r *store.PlanRecord, err error) {
+	for range 3 {
+		if r, err = st.LoadPlan(ctx, root, id); err != nil {
+			return nil, err
+		}
+		if err = idlePlan(r, false); err != nil {
+			return nil, err
+		}
+		if err = fn(r.Plan); err != nil {
+			return nil, err
+		}
+		if err = st.SavePlan(ctx, r); !errors.Is(err, store.ErrPlanChanged) {
+			break
+		}
+	}
+	return r, err
+}
+
+// chat, kullanıcının bir görev üzerine yazdığı mesajı yanıtlatır ve turu
+// göreve kaydeder. Tur kaydedilemese de dönen cevap kaybolmaz.
+func (j *job) chat(ctx context.Context, r *store.PlanRecord, node, message string) (t *planner.ChatTurn, err error) {
+	if err := j.reader(ctx, func(o *agent.Options) { o.MCP = nil }, func(e *engine.Engine) (err error) {
+		t, err = e.Talk(ctx, r.Plan, node, message)
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("cevap alınamadı: %w", err)
+	}
+	if _, err = updatePlan(ctx, j.svc.store, j.root, r.ID, func(p *planner.Plan) error { return p.AddTurn(node, *t) }); err != nil {
+		err = fmt.Errorf("cevap sohbete kaydedilemedi: %w", err)
+	}
+	return t, err
+}
+
+// refer, kullanıcının verdiği kaynağı okuyup özetletir ve göreve ekler.
+func (j *job) refer(ctx context.Context, r *store.PlanRecord, node, input string) (*planner.Reference, error) {
+	n, err := r.Plan.Task(node)
+	if err != nil {
+		return nil, err
+	}
+	src, err := reference.Load(ctx, j.root, input)
+	if err != nil {
+		return nil, err
+	}
+	j.step(node + ": kaynak okundu, özetleniyor")
+	ref := planner.Reference{Kind: src.Kind, Source: src.Name}
+	if err := j.reader(ctx, func(o *agent.Options) { o.MCP = nil }, func(e *engine.Engine) (err error) {
+		ref.Digest, ref.Note, err = e.Digest(ctx, n, src.Name, src.Text)
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("kaynak özetlenemedi: %w", err)
+	}
+	if src.Cut && ref.Note == "" {
+		ref.Note = "kaynak uzun: yalnızca başı okundu"
+	}
+	_, err = updatePlan(ctx, j.svc.store, j.root, r.ID, func(p *planner.Plan) error { return p.AddReference(node, ref) })
+	return &ref, err
 }
 
 func checkArgs(want map[string][2]int, op string, args []string) error {
@@ -484,6 +553,10 @@ func (j *job) board(ctx context.Context, req daemon.Message) (*boardRunner, erro
 		}}, nil
 	}
 
+	if req.Op == daemon.OpPlanChat || req.Op == daemon.OpPlanRef {
+		return j.taskRunner(ctx, req.Op, req.RecordID, req.Args[0], text[0])
+	}
+
 	r, err := j.svc.store.LoadCouncil(ctx, j.root, req.RecordID)
 	if err != nil {
 		return nil, err
@@ -521,5 +594,39 @@ func (j *job) board(ctx context.Context, req daemon.Message) (*boardRunner, erro
 			return nil, err
 		}
 		return &engine.Result{Answer: fmt.Sprintf("Tur %d bitti.", len(r.Session.Rounds))}, j.svc.store.SaveCouncil(ctx, r)
+	}}, nil
+}
+
+// taskRunner, tek bir görev üzerindeki sohbeti ya da kaynak eklemeyi yürütür.
+func (j *job) taskRunner(ctx context.Context, op, plan, node, text string) (*boardRunner, error) {
+	r, err := j.svc.store.LoadPlan(ctx, j.root, plan)
+	if err == nil {
+		err = idlePlan(r, false)
+	}
+	if err == nil {
+		_, err = r.Plan.Task(node)
+	}
+	if err == nil && op == daemon.OpPlanRef {
+		err = r.Plan.CanRefer(node)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &boardRunner{op: daemon.OpPlanShow, record: r.ID, run: func(ctx context.Context, _ *boardRunner) (*engine.Result, error) {
+		if op == daemon.OpPlanRef {
+			if _, err := j.refer(ctx, r, node, text); err != nil {
+				return nil, err
+			}
+			return &engine.Result{Answer: node + " görevine kaynak eklendi. Özetini kontrol edip görevi yeniden onayla."}, nil
+		}
+		t, err := j.chat(ctx, r, node, text)
+		if t == nil {
+			return nil, err
+		}
+		res := &engine.Result{Answer: t.Reply}
+		if err != nil {
+			res.Warning = err.Error()
+		}
+		return res, nil
 	}}, nil
 }

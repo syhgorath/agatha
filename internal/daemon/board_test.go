@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -26,12 +27,17 @@ func (r stubRunner) Record() (op, id string) { return OpPlanShow, "yeni" }
 func TestOpsDecideTheirOwnAccess(t *testing.T) {
 	wait := make(chan struct{})
 	var got []Message
-	s, err := Listen(Config{SocketPath: filepath.Join(t.TempDir(), "s"), Build: func(_ context.Context, req Message, _ string, _ security.Approver, _ *events.Bus, _ func(string, string)) (Runner, string, func(), error) {
+	dir, err := os.MkdirTemp("/tmp", "agd") // Unix soket yolu kısa olmalı
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	s, err := Listen(Config{SocketPath: filepath.Join(dir, "s"), Build: func(_ context.Context, req Message, _ string, _ security.Approver, _ *events.Bus, _ func(string, string)) (Runner, string, func(), error) {
 		got = append(got, req)
 		return stubRunner{wait}, req.Workspace, func() {}, nil
 	}})
 	if err != nil {
-		t.Skip(err) // geçici dizinin yolu soket için fazla uzun
+		t.Fatal(err)
 	}
 	defer s.Close()
 	ctx := context.Background()
@@ -49,14 +55,16 @@ func TestOpsDecideTheirOwnAccess(t *testing.T) {
 	if err := start(Message{Prompt: "yaz"}); !errors.Is(err, errBusy) {
 		t.Errorf("a session next to a running plan: %v", err)
 	}
-	for _, m := range []Message{{Op: OpPlanNew, Prompt: "x", RecordID: "eski"}, {Op: OpCouncilNew, Prompt: "x"}, {Op: OpCouncilSay, Prompt: "x", RecordID: "k"}, {Op: OpCouncilLock, RecordID: "k"}} {
+	for _, m := range []Message{{Op: OpPlanNew, Prompt: "x", RecordID: "eski"}, {Op: OpCouncilNew, Prompt: "x"}, {Op: OpCouncilSay, Prompt: "x", RecordID: "k"}, {Op: OpCouncilLock, RecordID: "k"},
+		{Op: OpPlanChat, Prompt: "x", RecordID: "p", Args: []string{"t1"}}, {Op: OpPlanRef, Prompt: "x", RecordID: "p", Args: []string{"t1"}}} {
 		if err := start(m); err != nil {
 			t.Errorf("%s next to a running plan: %v", m.Op, err)
 		} else if last := got[len(got)-1]; !last.ReadOnly || m.Op == OpPlanNew && last.RecordID != "" {
 			t.Errorf("%s was built as %+v", m.Op, last)
 		}
 	}
-	for _, m := range []Message{{Op: "plan_sil", Prompt: "x"}, {Op: OpPlanRun}, {Op: OpCouncilSay, Prompt: "x"}, {Op: OpCouncilLock}, {Op: OpPlanNew}, {Op: OpCouncilSay, RecordID: "k"}} {
+	for _, m := range []Message{{Op: "plan_sil", Prompt: "x"}, {Op: OpPlanRun}, {Op: OpCouncilSay, Prompt: "x"}, {Op: OpCouncilLock}, {Op: OpPlanNew}, {Op: OpCouncilSay, RecordID: "k"},
+		{Op: OpPlanChat, Prompt: "x", RecordID: "p"}, {Op: OpPlanRef, Prompt: "x", Args: []string{"t1"}}, {Op: OpPlanRef, RecordID: "p", Args: []string{"t1"}}} {
 		if err := start(m); err == nil {
 			t.Errorf("%+v started", m)
 		}
