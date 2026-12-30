@@ -104,7 +104,7 @@ func TestParseRetryAfter(t *testing.T) {
 		"nonsense":                      0,
 	}
 	for in, want := range cases {
-		if got := parseRetryAfter(in, now); got != want {
+		if got := ParseRetryAfter(in, now); got != want {
 			t.Errorf("%q → %v, want %v", in, got, want)
 		}
 	}

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -82,6 +84,7 @@ func TestHybridRouting(t *testing.T) {
 
 func TestStrongModelFlags(t *testing.T) {
 	t.Setenv("BOS_KEY", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
 	for _, c := range []struct{ args, want string }{
 		{"--model-tier strong", "--strong-model gerekir"},
 		{"--strong-url https://x.example", "--strong-model gerekir"},
@@ -90,6 +93,11 @@ func TestStrongModelFlags(t *testing.T) {
 		{"--strong-model m --strong-url http://x.example/v1", "https"},
 		{"--strong-model m --strong-url x.example/v1", "https"},
 		{"--strong-model m --strong-url https://x.example --strong-api-key-env BOS_KEY", "BOS_KEY"},
+		{"--strong-provider anthropic", "--strong-model gerekir"},
+		{"--strong-model m --strong-provider claude", "geçersiz strong-provider"},
+		{"--strong-model m --strong-effort high", "--strong-provider anthropic"},
+		{"--strong-model m --strong-provider anthropic --strong-effort none", "geçersiz strong-effort"},
+		{"--strong-model m --strong-provider anthropic --strong-url https://x.example", "anahtar gerekir"},
 	} {
 		e, _, errOut := env("", false)
 		if code := run(context.Background(), append(strings.Fields(c.args), "--db", "", "--audit-log", "", "x"), e); code != 2 || !strings.Contains(errOut.String(), c.want) {
@@ -119,5 +127,55 @@ func TestPlanAndCouncilUseTheStrongModel(t *testing.T) {
 		if len(seen) == 0 || seen[0] != "buyuk Bearer ortak-anahtar-123456" {
 			t.Errorf("%q: %q\n%s", args, seen, errOut)
 		}
+	}
+}
+
+// Claude güçlü model olarak bir araç çağrısı yapar; düşünme bloğu sonraki
+// istekte geri gider.
+func TestClaudeAsStrongModel(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "claude-anahtar-123456")
+	ws, dir := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("merhaba\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/messages" || r.Header.Get("Authorization") != "Bearer claude-anahtar-123456" {
+			t.Errorf("%s %v", r.URL, r.Header)
+		}
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(body))
+		w.Header().Set("Content-Type", "text/event-stream")
+		send := func(events ...string) {
+			for _, e := range events {
+				kind, _, _ := strings.Cut(strings.TrimPrefix(e, `{"type":"`), `"`)
+				fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind, e)
+			}
+		}
+		send(`{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"c","content":[],"usage":{"input_tokens":10,"output_tokens":1}}}`)
+		reason := "end_turn"
+		if len(bodies) == 1 {
+			reason = "tool_use"
+			send(`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":"imza-1"}}`,
+				`{"type":"content_block_stop","index":0}`,
+				`{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"read_file","input":{}}}`,
+				`{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"a.txt\"}"}}`,
+				`{"type":"content_block_stop","index":1}`)
+		} else {
+			send(`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+				`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"claude cevabı"}}`,
+				`{"type":"content_block_stop","index":0}`)
+		}
+		send(`{"type":"message_delta","delta":{"stop_reason":"`+reason+`"},"usage":{"output_tokens":5}}`, `{"type":"message_stop"}`)
+	}))
+	defer srv.Close()
+	e, out, errOut := env("", false)
+	code := run(context.Background(), []string{"--workspace", ws, "--db", filepath.Join(dir, "a.db"), "--audit-log", "", "--log-dir", "", "--api-key-env", "",
+		"--strong-provider", "anthropic", "--strong-model", "claude-x", "--strong-url", srv.URL, "--strong-effort", "high", "--model-tier", "strong", "a.txt içinde ne var?"}, e)
+	if code != 0 || !strings.Contains(out.String(), "claude cevabı") || len(bodies) != 2 {
+		t.Fatalf("code=%d requests=%d\n%s%s", code, len(bodies), out, errOut)
+	}
+	if !strings.Contains(bodies[0], `"effort":"high"`) || !strings.Contains(bodies[1], "imza-1") || !strings.Contains(bodies[1], "merhaba") {
+		t.Errorf("second request:\n%s", bodies[1])
 	}
 }

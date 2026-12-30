@@ -36,6 +36,11 @@ func IsRetryable(err error) bool {
 // ErrCircuitOpen, devre kesici açıkken sağlayıcıya gidilmeden döner.
 var ErrCircuitOpen = errors.New("model server unavailable (circuit breaker open)")
 
+// ErrUnusableReply, sunucunun yanıt verdiği ama yanıtın kullanılamadığı
+// durumdur: model reddetti ya da yanıt yarıda kesildi. Aynı isteği yinelemek
+// işe yaramaz; başka bir model deneyebilir.
+var ErrUnusableReply = errors.New("unusable reply")
+
 // Breaker, art arda geçici hatalarda sağlayıcıyı bir süre denemeyi bırakan
 // devre kesicidir (docs/specs/configuration-schema.md: router.circuit_breaker).
 // Daemon'daki tüm oturumlar aynı sağlayıcı için tek bir Breaker paylaşır;
