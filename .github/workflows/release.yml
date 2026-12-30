@@ -1,0 +1,32 @@
+name: Release
+
+# v* etiketi push'lanınca macOS ve Linux paketlerini derler ve TASLAK bir
+# sürüm açar. Taslağı yalnızca depo sahipleri görür; yayınlamak elle yapılır.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: test
+        run: make test
+
+      - name: paketler
+        run: make -j2 dist VERSION="$GITHUB_REF_NAME"
+
+      - name: taslak sürüm
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes dist/*.tar.gz dist/SHA256SUMS

@@ -80,6 +80,10 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			return runTUI(ctx, args[1:], env)
 		case "mcp":
 			return runMCP(ctx, args[1:], env)
+		case "doctor":
+			return runDoctor(ctx, args[1:], env)
+		case "service":
+			return runService(args[1:], env)
 		}
 	}
 	stdout, stderr := env.stdout, env.stderr
@@ -95,6 +99,8 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			"         agentd plan new \"<istek>\" | show | approve | run ...   (isteği görevlere böl; ayrıntı: agentd plan -h)\n"+
 			"         agentd memory [--workspace dizin] list | forget <id> | clear --yes   (proje hafızası)\n"+
 			"         agentd mcp [--workspace dizin] list   (bu workspace'te açılan MCP sunucuları ve araçları)\n"+
+			"         agentd doctor [--workspace dizin]   (kurulumu denetle: model, araçlar, dosyalar)\n"+
+			"         agentd service [serve bayrakları]   (oturum açılınca başlatan launchd/systemd dosyasını yazdır)\n"+
 			"         agentd checkpoints [--workspace dizin]\n"+
 			"         agentd rollback [--workspace dizin] [--yes] <ref>\n\nBayraklar:\n")
 		fl.PrintDefaults()

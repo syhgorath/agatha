@@ -1,10 +1,12 @@
 package llm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -87,6 +89,58 @@ func (c *Client) getJSON(ctx context.Context, url string, v any) bool {
 	if err != nil {
 		return false
 	}
+	return c.probe(req, v) == nil
+}
+
+// Models, sunucunun sunduğu model adlarını döner (GET /models). Token harcamaz.
+func (c *Client) Models(ctx context.Context) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*probeTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	var list struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := c.probe(req, &list); err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, m := range list.Data {
+		names = append(names, m.ID)
+	}
+	return names, nil
+}
+
+// HasModel, c.Model'in names içinde olup olmadığını söyler.
+func (c *Client) HasModel(names []string) bool {
+	return slices.ContainsFunc(names, func(n string) bool { return sameModel(n, c.Model) })
+}
+
+// SupportsTools, modelin araç çağırabildiğini Ollama'ya sorar (/api/show);
+// başka sunucularda known false'tur.
+func (c *Client) SupportsTools(ctx context.Context) (supported, known bool) {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	body, _ := json.Marshal(map[string]string{"model": c.Model})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(c.BaseURL, "/v1")+"/api/show", bytes.NewReader(body))
+	if err != nil {
+		return false, false
+	}
+	var show struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if c.probe(req, &show) != nil || len(show.Capabilities) == 0 {
+		return false, false
+	}
+	return slices.Contains(show.Capabilities, "tools"), true
+}
+
+// probe, sorgu isteğini gönderir ve JSON yanıtı v'ye okur.
+func (c *Client) probe(req *http.Request, v any) error {
 	if c.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}
@@ -96,11 +150,12 @@ func (c *Client) getJSON(ctx context.Context, url string, v any) bool {
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return false
+		return &TransportError{Op: "probe", Err: err}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return false
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+		return &APIError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body))}
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(v) == nil
+	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(v)
 }

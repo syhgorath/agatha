@@ -22,15 +22,21 @@ import (
 
 func defaultSocket() string { return envOr("AGENTD_SOCKET_PATH", dataPath("agentd.sock")) }
 
+// addServeFlags, serve bayraklarını ekler; agentd service aynı bayrakları
+// yazdığı dosyaya koymadan önce doğrular.
+func addServeFlags(fl *flag.FlagSet) (socket *string, webOn *bool, webAddr *string, common *commonFlags) {
+	socket = fl.String("socket", defaultSocket(), "Unix domain socket yolu (env AGENTD_SOCKET_PATH)")
+	webOn = fl.Bool("web", envOr("AGENTD_WEB_ENABLED", "") == "true", "web kokpitini de aç; adresi başlarken yazılır (env AGENTD_WEB_ENABLED=true)")
+	webAddr = fl.String("web-addr", envOr("AGENTD_WEB_ADDR", web.DefaultAddr), "web kokpitinin adresi; yalnızca bu bilgisayar (env AGENTD_WEB_ADDR)")
+	return socket, webOn, webAddr, addCommonFlags(fl)
+}
+
 // runServe, daemon'ı ön planda çalıştırır (systemd/launchd ile ya da bir
 // terminalde). SIGINT/SIGTERM ile kapanır.
 func runServe(ctx context.Context, args []string, env runEnv) int {
 	fl := flag.NewFlagSet("agentd serve", flag.ContinueOnError)
 	fl.SetOutput(env.stderr)
-	socket := fl.String("socket", defaultSocket(), "Unix domain socket yolu (env AGENTD_SOCKET_PATH)")
-	webOn := fl.Bool("web", envOr("AGENTD_WEB_ENABLED", "") == "true", "web kokpitini de aç; adresi başlarken yazılır (env AGENTD_WEB_ENABLED=true)")
-	webAddr := fl.String("web-addr", envOr("AGENTD_WEB_ADDR", web.DefaultAddr), "web kokpitinin adresi; yalnızca bu bilgisayar (env AGENTD_WEB_ADDR)")
-	common := addCommonFlags(fl)
+	socket, webOn, webAddr, common := addServeFlags(fl)
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}

@@ -10,7 +10,17 @@
 > - Onay isteğinin kimliği vardır (`approval_id`). Bayat bir sekme, yanıtlanmış bir kartla sonraki isteği onaylayamaz. Komut düzenlenince "bu oturumda hep izin ver" kapanır.
 > - `Replay` isteyen istemciye oturumun geçmişi (son 1000 olay, 3000 çıktı satırı) gönderilir. Biten son 20 oturum bellekte kalır; daemon yeniden başlayınca yalnızca listede görünürler, yarıda kalanlar sürdürülebilir.
 > - Tarayıcı bir adrese en fazla 6 bağlantı açar: aynı anda 6 sekmede oturum izlenirse sonraki istekler bekler.
-> - Aşağıdaki iskelet tasarım taslağıdır; eklenti SDK'sı ve paketleme henüz yazılmadı.
+> - Aşağıdaki iskelet tasarım taslağıdır; eklenti SDK'sı henüz yazılmadı.
+
+> **Uygulama notu (Faz 6b — tanı ve paketleme):** [`cmd/agentd/doctor.go`](../../cmd/agentd/doctor.go), [`cmd/agentd/service.go`](../../cmd/agentd/service.go), [`Makefile`](../../Makefile).
+>
+> - `agentd doctor` yalnızca okur: dizin ya da veritabanı oluşturmaz, modele istek göndermez, MCP sunucularını ve SSH bağlantılarını başlatmaz. Anthropic'e hiç istek atmaz. Çalışmayı engelleyen sorunda çıkış kodu 1'dir, uyarıda 0.
+> - Denetimler: model sunucusu, model adı, araç desteği ve bağlam penceresi (Ollama), güçlü model, veri dizini izinleri, veritabanı bütünlüğü ve şema sürümü, `mcp.json`, `nodes.json`, bash, git, daemon.
+> - `agentd service` servis dosyasını yazdırır ama kurmaz. Servisler kabuk ayarlarını okumadığı için `PATH` ve `AGENTD_*` dosyaya konur, API anahtarları konmaz.
+> - `make dist`: macOS ve Linux için dört paket ve `SHA256SUMS`. goreleaser kullanılmaz; ek araç gerektirmez. CI her PR'da paketleri derler.
+> - `v*` etiketi push'lanınca [`release.yml`](../../.github/workflows/release.yml) testleri çalıştırır ve **taslak** sürüm açar; yayınlamak elle yapılır.
+> - Paketler imzalı değildir: tarayıcıyla indirilen macOS ikilisini Gatekeeper engeller (`xattr -d com.apple.quarantine agentd`).
+> - launchd dosyasının biçimi `plutil` ile doğrulandı; servis olarak yüklenip denenmedi. systemd dosyası Linux'ta denenmedi.
 
 ## 1. Amaç ve Kapsam
 

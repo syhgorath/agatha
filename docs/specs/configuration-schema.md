@@ -334,6 +334,8 @@ plugins:
 
 ## 4. Başlangıç Doğrulama Kuralları (`agentd doctor`)
 
+> **Uygulama notu (Faz 6b):** `user.yaml` henüz okunmuyor; ayarlar bayrak, ortam değişkeni ve JSON dosyalarıyla verilir. Bu yüzden aşağıdaki YAML kontrolleri (1-4) yazılmadı. `agentd doctor`'ın bugün yaptığı denetimler [Faz 6 belgesindedir](../phases/phase-6-web-cockpit-sdk-packaging.md).
+
 Daemon başlarken ve `agentd doctor` çalıştırıldığında şu kontroller zorunlu olarak yapılır:
 
 1. `schema_version == "v1"` kontrolü.

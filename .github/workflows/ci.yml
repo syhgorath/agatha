@@ -48,5 +48,6 @@ jobs:
         # E01 dahil tüm testler httptest sahte modelle koşar; gerçek LLM gerekmez.
         run: go test -race -count=1 ./...
 
-      - name: build
-        run: CGO_ENABLED=0 go build -o /dev/null ./cmd/agentd
+      - name: paketler
+        # Dört hedefin de derlendiğini ve paketlendiğini gösterir; yayınlanmaz.
+        run: make -j2 dist
