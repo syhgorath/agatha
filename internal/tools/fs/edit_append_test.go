@@ -21,6 +21,8 @@ func TestEditAppend(t *testing.T) {
 	for _, c := range []struct{ name, file, content, old, text, want, err string }{
 		{name: "function gets a blank line and tabs", content: program, text: fn, want: program + added},
 		{name: "text with its own spacing", content: program, text: "\n" + fn + "\n\n", want: program + added},
+		{name: "two leading blank lines (real run)", content: program, text: "\n\n" + fn, want: program + added},
+		{name: "leading and existing blank lines", content: program + "\n", text: "\n" + fn, want: program + added},
 		{name: "indented as a whole (real run)", content: program, text: "    func Ekle() {\n        y()\n\n        z()\n    }", want: program + "\nfunc Ekle() {\n\ty()\n\n\tz()\n}\n"},
 		{name: "indented with tabs", content: program, text: "\tfunc Ekle() {\n\t\ty()\n\t}", want: program + added},
 		{name: "commented function", content: program, text: "// Ekle ekler.\n" + fn, want: program + "\n// Ekle ekler." + added},

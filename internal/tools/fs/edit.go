@@ -324,10 +324,12 @@ func (p *editPlan) appendText(content string) error {
 		sep = eol
 	}
 	blank := len(old) > 1 && strings.TrimSpace(old[len(old)-1]) == "" && strings.TrimSpace(old[len(old)-2]) == ""
-	if !blank && strings.TrimSpace(add[0]) != "" && slices.ContainsFunc(add, func(l string) bool {
+	if slices.ContainsFunc(want, func(l string) bool {
 		return l != "" && l[0] != ' ' && l[0] != '\t' && declRe.MatchString(l)
 	}) {
-		add = append([]string{""}, add...)
+		if add = want; !blank {
+			add = append([]string{""}, want...)
+		}
 	}
 	p.added = strings.Join(add, eol) + eol
 	p.updated = content + sep + p.added
