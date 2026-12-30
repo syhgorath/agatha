@@ -27,6 +27,7 @@ const (
 	EventCompaction   = "context_compacted"
 	// EventContextWindow, sunucunun bağlam penceresi varsayılandan küçük çıktığında yazılır.
 	EventContextWindow = "context_window"
+	EventStepLimit     = "step_limit" // adım sınırı uzatıldı
 	// EventTokenDrift, sağlayıcının token sayısı ile yerel tahmin %5'ten fazla ayrıştığında yazılır.
 	EventTokenDrift = "token_usage_drift"
 	// EventLLMRetry, geçici bir sağlayıcı hatasından sonra yeniden denemeden önce yazılır.

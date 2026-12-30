@@ -13,8 +13,14 @@ type Signals struct {
 	Tag         string // görev etiketi; "": yok
 	Tokens      int    // isteğin tahmini boyutu
 	RecentEdits int    // son 3 turdaki edit_file çağrıları
-	Failures    int    // art arda başarısızlık (aynı dosyanın düzenlemesi ya da bozuk araç çağrısı)
+	Failures    int    // düzelmemiş başarısız düzenlemeler ve art arda bozuk yanıtlar
+	// Stuck, bu istekte Failures bir kez MaxFailures'a ulaştıysa testler geçene
+	// kadar doğrudur: iş iki model arasında gidip gelmesin.
+	Stuck bool
 }
+
+// MaxFailures, işin güçlü modele geçmesi için gereken başarısızlık sayısıdır.
+const MaxFailures = 2
 
 type signalsKey struct{}
 

@@ -102,7 +102,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 
 	common := addCommonFlags(fl)
 	workspace := fl.String("workspace", ".", "ajanın erişebileceği çalışma dizini (workspace root)")
-	maxSteps := fl.Int("max-steps", engine.DefaultMaxSteps, "en fazla model çağrısı")
+	maxSteps := fl.Int("max-steps", 0, "en fazla model çağrısı; 0: 15, dosyalar değişmeye devam ettikçe 45 adıma kadar uzar")
 	readOnly := fl.Bool("read-only", false, "yalnızca okuma araçları (edit_file ve bash_exec kapalı)")
 	showVersion := fl.Bool("version", false, "sürümü yazdır ve çık")
 	useDaemon := fl.Bool("daemon", false, "isteği çalışan daemon'a gönder (agentd serve)")

@@ -43,15 +43,16 @@ const (
 	LocalMaxTokens = 2500 // altında yerel
 	StrongTokens   = 6000 // üstünde güçlü
 	BusyEdits      = 3    // orta bantta son 3 turdaki düzenleme sayısı
-	MaxFailures    = 2    // art arda bu kadar başarısızlıkta güçlü
 )
 
 // Route, otomatik kipte çağrının güçlü modele gidip gitmeyeceğini ve
 // nedenini söyler.
 func Route(s llm.Signals) (strong bool, reason string) {
 	switch {
-	case s.Failures >= MaxFailures:
-		return true, fmt.Sprintf("%d failures in a row", s.Failures)
+	case s.Failures >= llm.MaxFailures:
+		return true, fmt.Sprintf("%d failures", s.Failures)
+	case s.Stuck:
+		return true, "failed earlier, tests have not passed yet"
 	case s.Tag != "":
 		return true, "tag " + s.Tag
 	case s.Tokens > StrongTokens:

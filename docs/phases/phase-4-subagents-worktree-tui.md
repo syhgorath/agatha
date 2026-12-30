@@ -26,7 +26,7 @@ Bu fazın temel amacı, tekil ajan yürütme döngüsünü birden fazla paralel 
 
 | Bileşen | Dosya Yolu | Temel İşlev ve Sorumluluklar |
 | --- | --- | --- |
-| **Alt Ajan Delegasyon Motoru** | `internal/engine/subagent.go` | Ana orkestratörün `spawn_subagent` aracı ile temiz bağlamlı (clean-context) alt ajanlar başlatması. `read-only` veya `workspace-write` yetki profillerinin atanması, maksimum 15 adım sınırı kontrolü ve görev sonunda yapılandırılmış JSON özet raporunun üretilmesi. |
+| **Alt Ajan Delegasyon Motoru** | `internal/engine/subagent.go` | Ana orkestratörün `spawn_subagent` aracı ile temiz bağlamlı (clean-context) alt ajanlar başlatması. `read-only` veya `workspace-write` yetki profillerinin atanması, 15 adım sınırı kontrolü (dosya değiştikçe 45'e kadar uzar) ve görev sonunda yapılandırılmış JSON özet raporunun üretilmesi. |
 | **Git Worktree İzolasyon Yöneticisi** | `internal/git/worktree.go` | Paralel görevler için `.agent-worktrees/<task_id>` dizin yapısı altında geçici branch ve çalışma alanlarının oluşturulması. Görev tamamlandığında diff üretimi, birleştirme veya güvenli temizlik operasyonları. |
 | **Bölünmüş Ekran TUI Kokpiti** | `internal/tui/cockpit.go` | Etkileşimli arayüz (ilk tasarımda `bubbletea`/`lipgloss`; Faz 4e notuna bakın). Sol panelde ajan düşünce/araç akışı ve onay mekanizması (`WAITING_APPROVAL`), sağ panelde canlı PTY terminal çıktısı. |
 
