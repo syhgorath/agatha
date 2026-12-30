@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -211,6 +212,12 @@ func (c *commonFlags) options(s *services) agent.Options {
 		MCP: s.mcp, Nodes: s.nodes, Version: Version, NoSubAgents: *c.noSubAgents, LLMLimit: s.limit,
 		Store: s.store, Audit: s.audit, Logger: s.logger, Strong: s.strong, Tier: router.Mode(*c.tier), Tag: *c.tag,
 	}
+}
+
+// withCommands, ortak işlemlere komutun kendi alt komutlarını ekler.
+func withCommands(shared, own map[string][2]int) map[string][2]int {
+	maps.Copy(own, shared)
+	return own
 }
 
 // parseCommand, "agentd plan edit t1 …" gibi alt komutları ayırır; bayraklar

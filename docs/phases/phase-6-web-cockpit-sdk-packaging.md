@@ -22,6 +22,18 @@
 > - Paketler imzalı değildir: tarayıcıyla indirilen macOS ikilisini Gatekeeper engeller (`xattr -d com.apple.quarantine agentd`).
 > - launchd dosyasının biçimi `plutil` ile doğrulandı; servis olarak yüklenip denenmedi. systemd dosyası Linux'ta denenmedi.
 
+> **Uygulama notu (Faz 6c — planlar ve konsey kokpitte):** [`cmd/agentd/desk.go`](../../cmd/agentd/desk.go), [`internal/web/static/board.js`](../../internal/web/static/board.js).
+>
+> - Plan ve konsey kuralları tek yerdedir (`desk.go`): `agentd plan`, `agentd council` ve daemon aynı fonksiyonları çağırır, aynı kayıtları kullanır.
+> - Model kullanan işlemler (plan yazma, plan çalıştırma, konsey turu, kilitleme) `op` alanı dolu bir `start` ile sıradan birer daemon oturumudur; onay, iptal, geçmiş ve yeniden bağlanma değişmeden çalışır. Diğerleri tek yanıtlı `board` isteğidir.
+> - Proje kilidini yalnızca plan çalıştırmak alır ve buna istemci değil daemon karar verir. Çalışan plan değiştirilemez, ikinci kez başlatılamaz.
+> - Şimdiden yanlış olduğu belli olan istek (onaysız plan, git deposu olmayan klasör, açık öneri varken kilitleme, belirsiz "tamam") oturum açmadan reddedilir.
+> - Kullanıcının yazdığı metinlerdeki sırlar kaydedilmeden maskelenir. Bu, `agentd plan edit` için de yeni bir düzeltmedir: önceden metin veritabanına olduğu gibi yazılıyordu.
+> - Konsey turunun iki konuşmacısı oturum listesinde tek satırdır.
+> - Kesilen bir plan koşusu `agentd resume` ile değil, planı yeniden çalıştırarak sürer.
+> - Kokpitte olmayanlar: modül açıklamasını değiştirme, dolaylı etkilenen görevleri de yeniden yaptırma (`plan edit --deep`), görev kartının JSON hali (`plan card`).
+> - Görev bazlı sohbet ve referans damıtma yapılmadı. Sayfanın JavaScript'i için otomatik test yoktur; tarayıcıda elle denendi.
+
 ## 1. Amaç ve Kapsam
 
 Bu fazın temel amacı, arka planda çalışan sistem daemon'ını modern, yüksek performanslı bir Web/Masaüstü kontrol paneline kavuşturmak, sistemi harici geliştiricilere açacak modüler bir Go eklenti mimarisi (`pkg/sdk`) inşa etmek ve dağıtım süreçlerini tamamen basitleştirmektir.

@@ -40,7 +40,8 @@
 
 - **6a — web kokpiti:** `agentd serve --web`; görev başlatma, canlı adımlar ve çıktı, onay, iptal, sürdürme (`internal/web`); uygulandı.
 - **6b — `agentd doctor` ve paketleme:** sistem tanısı, macOS/Linux için çapraz derleme, launchd/systemd dosyaları (`agentd doctor`, `agentd service`, `make dist`); uygulandı.
-- **6c — planlar ve konsey kokpitte:** plan grafiği, görev kartları, görev bazlı sohbet, referans damıtma.
+- **6c — planlar ve konsey kokpitte:** plan grafiği, görev kartları, konsey turları ve karar defteri (`cmd/agentd/desk.go`, `internal/web/static/board.js`); uygulandı.
+- **6c-2 — görev bazlı sohbet ve referans damıtma:** tek bir görev üzerine yalıtılmış sohbet; ekran görüntüsü, GitHub ve web referanslarının özeti.
 - **6d — eklenti SDK (`pkg/sdk`):** MCP sunucuları aynı ihtiyacı bugün karşılıyor; gerekip gerekmediği önce tartışılmalı.
 
 ### Faz 4 dilimleri (sıra önerisi)

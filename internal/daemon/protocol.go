@@ -13,6 +13,10 @@
 //	istemci → {"type":"approve", "session_id":..., "responses":[...]}
 //	sunucu  → {"type":"result", ...} | {"type":"error", ...}
 //
+// Plan ve konsey: modelle çalışan işlemler (Op*New, OpPlanRun, OpCouncilSay,
+// OpCouncilLock) "op" alanı dolu bir start ile sıradan birer oturum olarak
+// başlar; diğerleri tek seferlik "board" isteğidir.
+//
 // Kesilmiş (paused/failed) bir oturum {"type":"resume", "session_id":...,
 // "prompt": isteğe bağlı ek talimat} ile sürdürülür; akış start ile aynıdır.
 //
@@ -23,7 +27,9 @@ package daemon
 import (
 	"time"
 
+	"github.com/syhgorath/agatha/internal/council"
 	"github.com/syhgorath/agatha/internal/events/types"
+	"github.com/syhgorath/agatha/internal/planner"
 	"github.com/syhgorath/agatha/internal/security"
 )
 
@@ -35,6 +41,7 @@ const (
 	TypeApprove = "approve"
 	TypeList    = "list"
 	TypeCancel  = "cancel"
+	TypeBoard   = "board"  // plan ve konsey kayıtları; yanıtın türü de budur (Faz 6c)
 	TypeResume  = "resume" // kesilmiş oturumu kayıtlı geçmişinden sürdür (Faz 3b)
 
 	// Sunucudan istemciye.
@@ -48,6 +55,22 @@ const (
 	TypeSessions        = "sessions"
 	TypeOK              = "ok"
 	TypeTerminal        = "terminal" // yalnızca Replay isteyen istemciye
+)
+
+// Plan ve konsey işlemleri. Kaydı değiştiren board işlemlerinin adı
+// "plan_" ya da "council_" ile komut satırındaki alt komuttan oluşur
+// (plan_edit, plan_approve, council_decide …).
+const (
+	OpList        = "list"
+	OpPlanShow    = "plan_show"
+	OpCouncilShow = "council_show"
+
+	// start ile.
+	OpPlanNew     = "plan_new"
+	OpPlanRun     = "plan_run"
+	OpCouncilNew  = "council_new"
+	OpCouncilSay  = "council_say"
+	OpCouncilLock = "council_lock"
 )
 
 // Hata kodları.
@@ -69,6 +92,13 @@ type Message struct {
 	Model     string `json:"model,omitempty"`
 	ReadOnly  bool   `json:"read_only,omitempty"`
 	MaxSteps  int    `json:"max_steps,omitempty"`
+
+	// Op, plan ya da konsey işlemidir; RecordID üzerinde çalıştığı kayıttır.
+	// Son mesajda ikisi, açılacak kaydı gösterir.
+	Op       string   `json:"op,omitempty"`
+	RecordID string   `json:"record_id,omitempty"`
+	Args     []string `json:"args,omitempty"` // board: komut satırındaki argümanlar
+	Deep     bool     `json:"deep,omitempty"` // plan_edit: dolaylı etkilenenler de
 
 	// Replay (start, resume, attach): oturumun geçmişini ve komut çıktısını da
 	// gönder. Biten son oturumlara da böyle bağlanılabilir (web kokpiti).
@@ -95,6 +125,10 @@ type Message struct {
 
 	// list
 	Sessions []SessionSummary `json:"sessions,omitempty"`
+
+	// board
+	Plans    []PlanInfo    `json:"plans,omitempty"`
+	Councils []CouncilInfo `json:"councils,omitempty"`
 }
 
 // SessionSummary, "list" yanıtındaki bir oturumdur.
@@ -106,4 +140,28 @@ type SessionSummary struct {
 	CreatedAt time.Time `json:"created_at"`
 	Live      bool      `json:"live"`             // bu daemon'da çalışıyor
 	Waiting   bool      `json:"waiting_approval"` // onay bekliyor
+}
+
+// PlanInfo, kayıtlı bir plandır. Plan ve Waiting yalnızca tek kayıt istenince dolar.
+type PlanInfo struct {
+	ID        string              `json:"id"`
+	Title     string              `json:"title"`
+	CreatedAt time.Time           `json:"created_at"`
+	Running   bool                `json:"running"`
+	Done      int                 `json:"done"`
+	Total     int                 `json:"total"`
+	Plan      *planner.Plan       `json:"plan,omitempty"`
+	Waiting   map[string][]string `json:"waiting,omitempty"` // görev → bitmesini beklediği görevler
+}
+
+// CouncilInfo, kayıtlı bir konseydir. Session yalnızca tek kayıt istenince dolar.
+type CouncilInfo struct {
+	ID        string           `json:"id"`
+	Title     string           `json:"title"`
+	CreatedAt time.Time        `json:"created_at"`
+	Rounds    int              `json:"rounds"`
+	MaxRounds int              `json:"max_rounds"`
+	Open      int              `json:"open"`              // karar bekleyen öneri sayısı
+	PlanID    string           `json:"plan_id,omitempty"` // doluysa kilitli
+	Session   *council.Session `json:"session,omitempty"`
 }

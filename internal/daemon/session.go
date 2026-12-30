@@ -42,6 +42,7 @@ type pendingApproval struct {
 type session struct {
 	id, workspace, model string
 	prompt               string
+	op, record           string // plan ya da konsey işlemi
 	created              time.Time
 	cancel               context.CancelFunc
 	timing               Timing
@@ -82,7 +83,7 @@ func (s *session) subscribe(replay bool) *subscriber {
 	}
 	sub := &subscriber{ch: make(chan Message, size), replay: replay}
 	if replay {
-		sub.ch <- Message{Type: TypeStarted, SessionID: s.id, Prompt: s.prompt, Workspace: s.workspace}
+		sub.ch <- Message{Type: TypeStarted, SessionID: s.id, Prompt: s.prompt, Workspace: s.workspace, Op: s.op, RecordID: s.record}
 		for _, m := range s.events {
 			sub.ch <- m
 		}

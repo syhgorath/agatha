@@ -153,6 +153,10 @@ func TestPlanOwnership(t *testing.T) {
 	if code, out := do("new", "x"); code != 0 {
 		t.Fatal(out)
 	}
+	// Komut satırında yazılan sır da veritabanına girmez.
+	if code, out := do("edit", "t2", "DOSYA b.txt "+fakeSecret); code != 0 || strings.Contains(out, "AAAA") {
+		t.Fatalf("code=%d\n%s", code, out)
+	}
 	do("approve")
 	set := func(pid int) {
 		st, err := store.Open(context.Background(), db)
@@ -173,7 +177,7 @@ func TestPlanOwnership(t *testing.T) {
 	}
 	set(os.Getpid())
 	for _, args := range [][]string{{"run"}, {"edit", "t2", "y"}, {"approve"}} {
-		if code, out := do(args...); code != 1 || !strings.Contains(out, "başka bir süreçte") {
+		if code, out := do(args...); code != 1 || !strings.Contains(out, "şu anda çalışıyor") {
 			t.Fatalf("%v: code=%d\n%s", args, code, out)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"net/http"
@@ -47,7 +48,12 @@ func cockpit(t *testing.T) *Server {
 		}), req.Workspace, func() {}, nil
 	}
 	socket := filepath.Join(dir, "s")
-	d, err := daemon.Listen(daemon.Config{SocketPath: socket, Build: build})
+	d, err := daemon.Listen(daemon.Config{SocketPath: socket, Build: build, Board: func(_ context.Context, m daemon.Message) (daemon.Message, error) {
+		if m.Op == "bozuk" {
+			return m, errors.New("geçersiz istek")
+		}
+		return m, nil // isteği olduğu gibi geri verir
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +138,7 @@ func TestEveryAPICallNeedsTheKey(t *testing.T) {
 		t.Fatalf("keys: %q %q", s.token, other.token)
 	}
 	for _, c := range [][2]string{{"GET", "/api/sessions"}, {"POST", "/api/sessions"}, {"GET", "/api/sessions/x/events"},
-		{"POST", "/api/sessions/x/approve"}, {"POST", "/api/sessions/x/cancel"}, {"POST", "/api/sessions/x/resume"}, {"GET", "/api/yok"}} {
+		{"POST", "/api/sessions/x/approve"}, {"POST", "/api/sessions/x/cancel"}, {"POST", "/api/sessions/x/resume"}, {"POST", "/api/board"}, {"GET", "/api/yok"}} {
 		for _, h := range []string{"", "Bearer ", "Bearer " + s.token[:63], s.token + "x"} {
 			r := do(t, s, c[0], c[1], `{}`, func(r *http.Request) { r.Header.Set("Authorization", h) })
 			if r.StatusCode != http.StatusUnauthorized {
@@ -282,5 +288,27 @@ func TestErrorsReachThePage(t *testing.T) {
 	s.socket += "yok"
 	if r := do(t, s, "GET", "/api/sessions", "", nil); r.StatusCode != http.StatusBadGateway {
 		t.Errorf("daemon down = %d", r.StatusCode)
+	}
+}
+
+// Plan ve konsey istekleri daemon'a eksiksiz ulaşır.
+func TestBoardReachesTheDaemon(t *testing.T) {
+	s := cockpit(t)
+	home, _ := os.UserHomeDir()
+	r := do(t, s, "POST", "/api/board", `{"workspace":"~/ws","op":"plan_edit","record_id":"p1","args":["t1","yeni"],"deep":true}`, nil)
+	var m daemon.Message
+	json.NewDecoder(r.Body).Decode(&m)
+	if r.StatusCode != http.StatusOK || m.Type != daemon.TypeBoard || m.Workspace != filepath.Join(home, "ws") || m.Op != "plan_edit" ||
+		m.RecordID != "p1" || strings.Join(m.Args, " ") != "t1 yeni" || !m.Deep {
+		t.Errorf("board = %d %+v", r.StatusCode, m)
+	}
+	if r := do(t, s, "POST", "/api/board", `{"workspace":"/ws","op":"bozuk"}`, nil); r.StatusCode != http.StatusBadRequest {
+		t.Errorf("refused board = %d", r.StatusCode)
+	}
+
+	sc := bufio.NewScanner(do(t, s, "POST", "/api/sessions", `{"workspace":"/ws","op":"plan_run","record_id":"p1"}`, nil).Body)
+	next(t, sc, daemon.TypeStarted)
+	if m, _ := next(t, sc, daemon.TypeStarted); m.Op != daemon.OpPlanRun || m.RecordID != "p1" {
+		t.Errorf("started = %+v", m)
 	}
 }

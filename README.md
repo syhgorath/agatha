@@ -2,7 +2,7 @@
 
 Go ile yazılan, tek ikili dosya (single binary) olarak dağıtılan, yerel ve bulut modelleri birlikte kullanabilen otonom kodlama ajanı ve orkestrasyon platformu.
 
-> **Durum: Faz 6b.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
+> **Durum: Faz 6c.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
 
 ## Hızlı başlangıç
 
@@ -45,7 +45,11 @@ Web kokpiti: aynı daemon'ı tarayıcıdan kullanmak için `serve` komutuna `--w
 ./bin/agentd serve --web                   # web kokpiti: http://127.0.0.1:8080/#<anahtar>
 ```
 
-Sayfada görev başlatılır, ajanın adımları ve komutların canlı çıktısı izlenir, onay kartları yanıtlanır, oturum iptal edilir ya da sürdürülür. Sekme kapanınca oturum sürer. Kokpit yalnızca bu bilgisayardan açılır; başka bir adres (`--web-addr 0.0.0.0:8080` gibi) reddedilir. Adresteki anahtar her başlangıçta değişir ve kokpitin tüm yetkisini taşır: paylaşmayın. Daemon'ın çıktısını bir dosyaya yönlendirirseniz anahtar da o dosyaya yazılır.
+Sayfada görev başlatılır, ajanın adımları ve komutların canlı çıktısı izlenir, onay kartları yanıtlanır, oturum iptal edilir ya da sürdürülür. Sekme kapanınca oturum sürer.
+
+İşi hemen yaptırmak yerine önce görevlere böldürebilir (plan) ya da tartışabilirsiniz (konsey). Plan sayfası görevlerin sırasını çizer; görevler kartlarından onaylanır, değiştirilir, başka role verilir ve çalıştırılır. Konsey sayfasında öneriler onaylanır, değiştirilir ya da reddedilir, sonra plan kilitlenir. Kayıtlar `agentd plan` ve `agentd council` ile aynıdır: terminalde başlayan plan kokpitte, kokpitte başlayan terminalde sürer.
+
+Kokpit yalnızca bu bilgisayardan açılır; başka bir adres (`--web-addr 0.0.0.0:8080` gibi) reddedilir. Adresteki anahtar her başlangıçta değişir ve kokpitin tüm yetkisini taşır: paylaşmayın. Daemon'ın çıktısını bir dosyaya yönlendirirseniz anahtar da o dosyaya yazılır.
 
 Daemon'ı oturum açılınca kendiliğinden başlatmak için servis dosyasını yazdırın (macOS'ta launchd, Linux'ta systemd kullanıcı servisi); kurma ve kaldırma komutları da ekrana yazılır:
 
