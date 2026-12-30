@@ -13,8 +13,8 @@
 //	istemci → {"type":"approve", "session_id":..., "responses":[...]}
 //	sunucu  → {"type":"result", ...} | {"type":"error", ...}
 //
-// Plan ve konsey: modelle çalışan işlemler (Op*New, OpPlanRun, OpCouncilSay,
-// OpCouncilLock) "op" alanı dolu bir start ile sıradan birer oturum olarak
+// Plan ve konsey: modelle çalışan işlemler (Op*New, OpPlanRun, OpPlanChat,
+// OpPlanRef, OpCouncilSay, OpCouncilLock) "op" alanı dolu bir start ile sıradan birer oturum olarak
 // başlar; diğerleri tek seferlik "board" isteğidir.
 //
 // Kesilmiş (paused/failed) bir oturum {"type":"resume", "session_id":...,
@@ -68,6 +68,8 @@ const (
 	// start ile.
 	OpPlanNew     = "plan_new"
 	OpPlanRun     = "plan_run"
+	OpPlanChat    = "plan_chat" // Args: görev; Prompt: mesaj
+	OpPlanRef     = "plan_ref"  // Args: görev; Prompt: adres, dosya ya da metin
 	OpCouncilNew  = "council_new"
 	OpCouncilSay  = "council_say"
 	OpCouncilLock = "council_lock"
@@ -97,7 +99,7 @@ type Message struct {
 	// Son mesajda ikisi, açılacak kaydı gösterir.
 	Op       string   `json:"op,omitempty"`
 	RecordID string   `json:"record_id,omitempty"`
-	Args     []string `json:"args,omitempty"` // board: komut satırındaki argümanlar
+	Args     []string `json:"args,omitempty"` // board: komut satırındaki argümanlar; plan_chat, plan_ref: görev
 	Deep     bool     `json:"deep,omitempty"` // plan_edit: dolaylı etkilenenler de
 
 	// Replay (start, resume, attach): oturumun geçmişini ve komut çıktısını da

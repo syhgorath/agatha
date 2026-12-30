@@ -2,7 +2,7 @@
 
 Go ile yazılan, tek ikili dosya (single binary) olarak dağıtılan, yerel ve bulut modelleri birlikte kullanabilen otonom kodlama ajanı ve orkestrasyon platformu.
 
-> **Durum: Faz 6c.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
+> **Durum: Faz 6c-2.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
 
 ## Hızlı başlangıç
 
@@ -47,7 +47,7 @@ Web kokpiti: aynı daemon'ı tarayıcıdan kullanmak için `serve` komutuna `--w
 
 Sayfada görev başlatılır, ajanın adımları ve komutların canlı çıktısı izlenir, onay kartları yanıtlanır, oturum iptal edilir ya da sürdürülür. Sekme kapanınca oturum sürer.
 
-İşi hemen yaptırmak yerine önce görevlere böldürebilir (plan) ya da tartışabilirsiniz (konsey). Plan sayfası görevlerin sırasını çizer; görevler kartlarından onaylanır, değiştirilir, başka role verilir ve çalıştırılır. Konsey sayfasında öneriler onaylanır, değiştirilir ya da reddedilir, sonra plan kilitlenir. Kayıtlar `agentd plan` ve `agentd council` ile aynıdır: terminalde başlayan plan kokpitte, kokpitte başlayan terminalde sürer.
+İşi hemen yaptırmak yerine önce görevlere böldürebilir (plan) ya da tartışabilirsiniz (konsey). Plan sayfası görevlerin sırasını çizer; görevler kartlarından onaylanır, değiştirilir, başka role verilir ve çalıştırılır; her görev üzerine ayrıca konuşulabilir ve göreve kaynak eklenebilir. Konsey sayfasında öneriler onaylanır, değiştirilir ya da reddedilir, sonra plan kilitlenir. Kayıtlar `agentd plan` ve `agentd council` ile aynıdır: terminalde başlayan plan kokpitte, kokpitte başlayan terminalde sürer.
 
 Kokpit yalnızca bu bilgisayardan açılır; başka bir adres (`--web-addr 0.0.0.0:8080` gibi) reddedilir. Adresteki anahtar her başlangıçta değişir ve kokpitin tüm yetkisini taşır: paylaşmayın. Daemon'ın çıktısını bir dosyaya yönlendirirseniz anahtar da o dosyaya yazılır.
 
@@ -137,6 +137,9 @@ Büyük bir işi önce görevlere böldürebilirsin:
 agentd plan new "istek"        # projeyi okur, plan yazar; hiçbir şeyi değiştirmez
 agentd plan edit t2 "..."      # görevi değiştir (remove ile çıkar)
 agentd plan role t2 frontend   # görevi başka bir role ver
+agentd plan chat t2 "..."      # yalnızca bu görev üzerine konuş; görev metni önerebilir
+agentd plan accept t2          # önerilen metni uygula
+agentd plan ref t2 <kaynak>    # web adresi, proje dosyası ya da metin ekle (unref ile çıkar)
 agentd plan card t2            # görev kartı ve ona gelen sonuçlar (JSON)
 agentd plan approve            # görevleri onayla
 agentd plan run                # hazır görevleri aynı anda çalıştır
@@ -145,6 +148,8 @@ agentd plan run                # hazır görevleri aynı anda çalıştır
 Her görevin bir rolü vardır ve rol yetkisini belirler: `backend` ve `frontend` kod yazar, `architect` yalnızca sözleşme (kimse değiştiremez), `writer` yalnızca belge; `researcher` ve `reviewer` okur, `devops` testleri çalıştırır. `reviewer` ya da `devops` işi reddederse görev bulgularla geri döner; 2 turda düzelmezse karar sana kalır.
 
 Her görev kendi kopyasında yapılır ve değişikliği ayrıca onayına gelir. Bitmiş bir görevi değiştirirsen ona dayananlar `STALE` olur ve yeniden onay ister. Yarıda kalan plan `agentd plan run` ile sürer.
+
+Görev sohbeti projeyi yalnızca okur ve planı kendisi değiştirmez: önerdiği metin sen kabul edince geçerli olur, görev yeniden onayını bekler. Kaynağın kendisi değil kısa bir özeti göreve eklenir; onaylamadan önce özeti oku, çünkü onu model yazar. Sayfayı yalnızca senin verdiğin adresten indirir; yerel ağdaki adresleri ve görselleri okumaz.
 
 Nasıl yapılacağı belli değilse önce konseye tartıştır:
 

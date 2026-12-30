@@ -268,9 +268,12 @@ func checkOp(req *Message) error {
 	switch req.Op {
 	case OpPlanNew, OpCouncilNew:
 		req.RecordID = ""
-	case OpPlanRun, OpCouncilSay, OpCouncilLock:
+	case OpPlanRun, OpPlanChat, OpPlanRef, OpCouncilSay, OpCouncilLock:
 		if req.RecordID == "" {
 			return errors.New("record_id is required")
+		}
+		if (req.Op == OpPlanChat || req.Op == OpPlanRef) && len(req.Args) != 1 {
+			return errors.New("args must be the id of one task")
 		}
 	default:
 		return fmt.Errorf("unknown op %q", req.Op)
@@ -333,7 +336,7 @@ func (s *Server) start(ctx context.Context, req Message) (*session, error) {
 		cancel()
 		return nil, err
 	}
-	ss.workspace, ss.prompt, ss.op, ss.record = workspace, req.Prompt, req.Op, req.RecordID
+	ss.workspace, ss.prompt, ss.op, ss.record, ss.args = workspace, req.Prompt, req.Op, req.RecordID, req.Args
 	if old := s.finished(id); old != nil { // sürdürülen oturum: önceki kısmın görünümü kaybolmasın
 		ss.prompt = strings.TrimSpace(old.prompt + "\n" + req.Prompt)
 		ss.events, ss.output = slices.Clone(old.events), slices.Clone(old.output)

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/syhgorath/agatha/internal/daemon"
 	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/events"
 	"github.com/syhgorath/agatha/internal/events/types"
@@ -28,6 +29,11 @@ const planUsage = `Kullanım: agentd plan [bayraklar] <komut>
   remove <id>               görevi plandan çıkar
   role <id> <rol>           görevi başka bir role ver (architect, researcher, backend,
                             frontend, reviewer, devops, writer)
+  chat <id> "<mesaj>"       yalnızca bu görev üzerine konuş; görev metni önerebilir
+  accept <id>               sohbette önerilen görev metnini uygula
+  ref <id> <kaynak>         göreve kaynak ekle: web adresi, proje dosyası ya da metin;
+                            işi yapan ajana kısa bir özeti verilir
+  unref <id> <r1>           kaynağı çıkar
   card <id>                 görevin kartını ve ona gelen kartları JSON olarak yaz
   approve [<id> ...]        onay bekleyen görevleri onayla (id yoksa hepsini)
   run                       onaylanmış görevleri çalıştır (başarısızlar yeniden denenir)
@@ -50,7 +56,7 @@ func runPlan(ctx context.Context, args []string, env runEnv) int {
 	workspace := fl.String("workspace", ".", "çalışma dizini (workspace root)")
 	planID := fl.String("plan", "", "plan kimliği (boş: en yeni plan)")
 	deep := fl.Bool("deep", false, "edit: dolaylı etkilenen görevleri de STALE yap")
-	cmd, rest, code := parseCommand(fl, args, withCommands(planArgs, map[string][2]int{"new": {1, 99}, "show": {}, "list": {}, "card": {1, 1}, "run": {}}))
+	cmd, rest, code := parseCommand(fl, args, withCommands(planArgs, map[string][2]int{"new": {1, 99}, "show": {}, "list": {}, "card": {1, 1}, "run": {}, "chat": {2, 99}, "ref": {2, 99}}))
 	if cmd == "" {
 		return code
 	}
@@ -122,6 +128,9 @@ func runPlan(ctx context.Context, args []string, env runEnv) int {
 		}
 		return 0
 	}
+	if cmd == "chat" || cmd == "ref" {
+		return planTask(ctx, j, rec, cmd, rest[0], strings.Join(rest[1:], " "), env)
+	}
 	if cmd == "run" {
 		return planRun(ctx, j, logOut, rec, env)
 	}
@@ -133,6 +142,43 @@ func runPlan(ctx context.Context, args []string, env runEnv) int {
 		fmt.Fprintln(env.stderr, note+" (onları da yeniden yaptırmak için edit --deep)")
 	}
 	printPlan(env.stdout, rec)
+	return 0
+}
+
+// planTask, tek bir görev üzerinde modelle konuşur ya da ona kaynak ekler.
+func planTask(ctx context.Context, j *job, rec *store.PlanRecord, cmd, node, text string, env runEnv) int {
+	j.step = func(t string) { j.logger.Info(t) }
+	op := map[string]string{"chat": daemon.OpPlanChat, "ref": daemon.OpPlanRef}[cmd]
+	b, err := j.taskRunner(ctx, op, rec.ID, node, text)
+	if err != nil {
+		fmt.Fprintln(env.stderr, err)
+		return 1
+	}
+	res, err := b.Run(ctx, "")
+	if err != nil {
+		j.logger.Error(err.Error())
+		return 1
+	}
+	fmt.Fprintln(env.stdout, visibleLines(res.Answer))
+	if res.Warning != "" {
+		fmt.Fprintln(env.stderr, "⚠ "+res.Warning)
+		return 1
+	}
+	rec, err = j.svc.store.LoadPlan(ctx, j.root, rec.ID)
+	if err != nil {
+		fmt.Fprintln(env.stderr, err)
+		return 1
+	}
+	n := rec.Plan.Node(node)
+	if cmd == "ref" {
+		printLeaf(env.stdout, rec.Plan, n)
+	} else if t := n.Chat[len(n.Chat)-1]; t.Description != "" {
+		fmt.Fprintf(env.stdout, "\nÖnerilen görev metni:\n%s\n", visibleLines(t.Description))
+		for _, d := range t.DoneWhen {
+			fmt.Fprintf(env.stdout, "bitti sayılır: %s\n", tui.Visible(oneLine(d)))
+		}
+		fmt.Fprintf(env.stderr, "\nUygulamak için: agentd plan accept %s --plan %s\n", node, rec.ID)
+	}
 	return 0
 }
 
@@ -240,6 +286,13 @@ func printLeaf(w io.Writer, p *planner.Plan, n *planner.Node) {
 	line("", n.Description)
 	line("bitti sayılır: ", strings.Join(n.DoneWhen, "; "))
 	line("bağlı: ", strings.Join(n.DependsOn, ", "))
+	for _, r := range n.References {
+		line("kaynak "+r.ID+": ", r.Source)
+		for _, d := range r.Digest {
+			line("  · ", d)
+		}
+		line("  ⚠ ", r.Note)
+	}
 	line("⚠ ", n.Note)
 	for _, f := range n.Feedback {
 		line("↺ ", f)
@@ -250,6 +303,15 @@ func printLeaf(w io.Writer, p *planner.Plan, n *planner.Node) {
 		}
 		line("dosyalar: ", strings.Join(n.Files, ", "))
 	}
+}
+
+// visibleLines, tui.Visible'ın satır sonlarını koruyan halidir.
+func visibleLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i := range lines {
+		lines[i] = tui.Visible(lines[i])
+	}
+	return strings.Join(lines, "\n")
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

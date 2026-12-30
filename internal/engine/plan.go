@@ -364,6 +364,9 @@ func leafTask(n *planner.Node, s planner.Slice) string {
 	if s.Results != "" {
 		out += "\n\nThis task builds on:\n" + WrapUntrusted("plan", s.Results)
 	}
+	if s.References != "" {
+		out += "\n\nReference material that the user attached to this task, summarized:\n" + WrapUntrusted("reference", s.References)
+	}
 	switch {
 	case s.Feedback == "":
 	case n.Role.Gate():

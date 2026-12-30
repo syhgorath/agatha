@@ -32,7 +32,18 @@
 > - Konsey turunun iki konuşmacısı oturum listesinde tek satırdır.
 > - Kesilen bir plan koşusu `agentd resume` ile değil, planı yeniden çalıştırarak sürer.
 > - Kokpitte olmayanlar: modül açıklamasını değiştirme, dolaylı etkilenen görevleri de yeniden yaptırma (`plan edit --deep`), görev kartının JSON hali (`plan card`).
-> - Görev bazlı sohbet ve referans damıtma yapılmadı. Sayfanın JavaScript'i için otomatik test yoktur; tarayıcıda elle denendi.
+> - Sayfanın JavaScript'i için otomatik test yoktur; tarayıcıda elle denendi.
+
+> **Uygulama notu (Faz 6c-2 — görev sohbeti ve referans damıtma):** [`internal/planner/talk.go`](../../internal/planner/talk.go), [`internal/engine/talk.go`](../../internal/engine/talk.go), [`internal/reference`](../../internal/reference/reference.go).
+>
+> - Sohbet göreve aittir: model yalnızca o görevi, dayandığı sonuçları, kaynaklarını ve kendi sohbetini görür; projeyi okuyabilir, değiştiremez. Görev başına son 20 tur saklanır.
+> - Sohbet geçmişi işi yapan ajana hiç verilmez (taslaktaki `chat_summary` yerine). Model yeni görev metni önerir; kullanıcı kabul ederse (`plan accept`) sonuç `plan edit` ile aynıdır: görev `DRAFT`, ona dayananlar `STALE` olur.
+> - Kaynak: web adresi, GitHub dosyası ya da deposu (README), proje dosyası ya da yapıştırılan metin. Görev başına en fazla 3 kaynak, kaynak başına 400 token özet. Kısa metin özetlenmeden aynen eklenir. Kaynak eklemek ve çıkarmak görevi yeniden onaya düşürür.
+> - Özetleyen modelin aracı yoktur ve proje bilgisi almaz: sayfaya yazılmış bir talimat ona bir şey okutamaz. Özet her yerde güvenilmez veri zarfıyla taşınır ve sırlar maskelenir.
+> - Adresi yalnızca kullanıcı verir; modelin sayfa indiren bir aracı yoktur. Yalnızca http ve https; yerel ağ, bu bilgisayar ve bulut kimlik adresleri, yönlendirmeler dahil, bağlanırken reddedilir. Bu yüzden vekil sunucu ayarları kullanılmaz. En çok 2 MB indirilir, modele ilk 12.000 baytı verilir; kesildiyse kartta yazar.
+> - Ham kaynak saklanmaz (taslaktaki `.agent/assets` yok). Sayfa sonradan değişirse özet değişmez; yenilemek için çıkarıp yeniden eklemek gerekir.
+> - Ekran görüntüsü okunmaz: varsayılan yerel modeller yalnızca metin okur. İçeriği tarayıcıda JavaScript ile oluşan sayfalar da okunamaz.
+> - Cevap yazılırken plan değişirse tur yeni hale eklenir; plan çalışmaya başladıysa cevap gösterilir ama kaydedilmez.
 
 ## 1. Amaç ve Kapsam
 

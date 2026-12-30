@@ -91,14 +91,15 @@ func (s *Server) handler() http.Handler {
 	})
 	api.HandleFunc("POST /api/sessions", func(w http.ResponseWriter, r *http.Request) {
 		var b struct {
-			Prompt    string `json:"prompt"`
-			Workspace string `json:"workspace"`
-			ReadOnly  bool   `json:"read_only"`
-			Op        string `json:"op"`
-			RecordID  string `json:"record_id"`
+			Prompt    string   `json:"prompt"`
+			Workspace string   `json:"workspace"`
+			ReadOnly  bool     `json:"read_only"`
+			Op        string   `json:"op"`
+			RecordID  string   `json:"record_id"`
+			Args      []string `json:"args"`
 		}
 		if decode(w, r, &b) {
-			s.stream(w, r, daemon.Message{Type: daemon.TypeStart, Prompt: b.Prompt, Workspace: expandHome(b.Workspace), ReadOnly: b.ReadOnly, Op: b.Op, RecordID: b.RecordID, Replay: true})
+			s.stream(w, r, daemon.Message{Type: daemon.TypeStart, Prompt: b.Prompt, Workspace: expandHome(b.Workspace), ReadOnly: b.ReadOnly, Op: b.Op, RecordID: b.RecordID, Args: b.Args, Replay: true})
 		}
 	})
 	api.HandleFunc("POST /api/board", func(w http.ResponseWriter, r *http.Request) {

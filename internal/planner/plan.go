@@ -66,6 +66,9 @@ type Node struct {
 	// düzelip düzelmediğine bakar. Görev bitince silinir.
 	Feedback   []string `json:"feedback,omitempty"`
 	Rejections int      `json:"rejections,omitempty"` // denetleyenin açtırdığı düzeltme turları
+
+	References []Reference `json:"references,omitempty"`
+	Chat       []ChatTurn  `json:"chat,omitempty"`
 }
 
 // Plan, düğümleri sabit sırada tutar: kök, modüller, görevler.
@@ -157,7 +160,9 @@ func (p *Plan) validate() error {
 		case n.Title == "" || n.Description == "":
 			return fmt.Errorf("task %s needs a title and a description", n.ID)
 		}
-		if t := tokens(n.spec()); t > ring3Max {
+		if t := tokens(n.spec() + n.references()); t > ring3Max && len(n.References) > 0 {
+			return fmt.Errorf("task %s and its references are too long together (%d tokens, at most %d)", n.ID, t, ring3Max)
+		} else if t > ring3Max {
 			return fmt.Errorf("task %s is too long (%d tokens, at most %d): split it", n.ID, t, ring3Max)
 		}
 	}

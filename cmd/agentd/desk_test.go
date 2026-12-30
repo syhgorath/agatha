@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +14,9 @@ import (
 	"time"
 
 	"github.com/syhgorath/agatha/internal/daemon"
+	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/planner"
+	"github.com/syhgorath/agatha/internal/proc"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/store"
 )
@@ -83,14 +88,14 @@ func (d *deskDaemon) refused(m daemon.Message, want string) {
 }
 
 // session, işlemi oturum olarak başlatır. İlk mesaj started ya da error'dır.
-func (d *deskDaemon) session(op, id, prompt string) (*daemon.Client, daemon.Message) {
+func (d *deskDaemon) session(op, id, prompt string, args ...string) (*daemon.Client, daemon.Message) {
 	d.t.Helper()
 	c, err := daemon.Dial(d.socket)
 	if err != nil {
 		d.t.Fatal(err)
 	}
 	d.t.Cleanup(func() { c.Close() })
-	c.Send(daemon.Message{Type: daemon.TypeStart, Workspace: d.ws, Op: op, RecordID: id, Prompt: prompt, Replay: true})
+	c.Send(daemon.Message{Type: daemon.TypeStart, Workspace: d.ws, Op: op, RecordID: id, Prompt: prompt, Args: args, Replay: true})
 	return c, d.recv(c)
 }
 
@@ -104,9 +109,9 @@ func (d *deskDaemon) recv(c *daemon.Client) daemon.Message {
 }
 
 // final, oturumu sonuna kadar izler.
-func (d *deskDaemon) final(op, id, prompt string) daemon.Message {
+func (d *deskDaemon) final(op, id, prompt string, args ...string) daemon.Message {
 	d.t.Helper()
-	c, m := d.session(op, id, prompt)
+	c, m := d.session(op, id, prompt, args...)
 	for m.Type != daemon.TypeResult && m.Type != daemon.TypeError {
 		m = d.recv(c)
 	}
@@ -197,6 +202,8 @@ func TestPlanOnTheDaemon(t *testing.T) {
 				}
 				d.refused(d.board("plan_edit", id, "t2", "DOSYA c.txt"), "çalışıyor")
 				_, again := d.session(daemon.OpPlanRun, id, "")
+				d.refused(again, "çalışıyor")
+				_, again = d.session(daemon.OpPlanChat, id, "soru", "t2")
 				d.refused(again, "çalışıyor")
 			}
 			c.Send(daemon.Message{Type: daemon.TypeApprove, ApprovalID: m.ApprovalID, Responses: []security.Response{{Verdict: security.VerdictApprove}}})
@@ -368,5 +375,188 @@ func TestCouncilRoundFailsOnTheDaemon(t *testing.T) {
 	}
 	if m := d.final(daemon.OpCouncilNew, "", "y"); m.Type != daemon.TypeError || m.RecordID != "" {
 		t.Errorf("failed new = %+v", m)
+	}
+}
+
+// taskServer, plan yazan, görev üzerine konuşan ve kaynak özetleyen sahte
+// modeldir. during, sohbet cevabı yazılırken çağrılır.
+func taskServer(t *testing.T, during func()) string {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			http.NotFound(w, r)
+			return
+		}
+		var req struct{ Messages []llm.Message }
+		json.NewDecoder(r.Body).Decode(&req)
+		out := `{"goal":"h","tasks":[{"id":"t1","module":"m","title":"a","description":"a yaz","role":"backend"},{"id":"t2","module":"m","title":"b","description":"b yaz","role":"backend"}]}`
+		switch system := req.Messages[0].Content; {
+		case strings.Contains(system, "wants to talk about one of them"):
+			during()
+			out = `{"reply":"Boş metni reddetmeli.","new_description":"a yaz, boş metni reddet"}`
+		case strings.Contains(system, "summarize reference material"):
+			out = `{"digest":["KAYNAK ÖZETİ"]}`
+		}
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": llm.Message{Role: llm.RoleAssistant, Content: out}}}})
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func TestTaskChatAndReferencesOnTheDaemon(t *testing.T) {
+	during := func() {}
+	d := startDesk(t, taskServer(t, func() { during() }))
+	id := d.final(daemon.OpPlanNew, "", "x").RecordID
+	d.plan("plan_approve", id)
+
+	// Cevap yazılırken kullanıcı başka bir görevi değiştirir: ikisi de kalır.
+	during = func() { d.plan("plan_edit", id, "t2", "b değişti") }
+	res := d.final(daemon.OpPlanChat, id, "Boş gelirse? "+fakeSecret, "t1")
+	if res.Type != daemon.TypeResult || res.Answer != "Boş metni reddetmeli." || res.Warning != "" || res.RecordID != id || res.Op != daemon.OpPlanShow {
+		t.Fatalf("chat = %+v", res)
+	}
+	p := d.plan(daemon.OpPlanShow, id)
+	n := p.Node("t1")
+	if len(n.Chat) != 1 || strings.Contains(n.Chat[0].User, "AAAA") || n.Description != "a yaz" || n.Status != planner.Locked || p.Node("t2").Description != "b değişti" || len(p.Node("t2").Chat) != 0 {
+		t.Fatalf("after chat = %+v, t2 %+v", n, p.Node("t2"))
+	}
+	d.refused(d.board("plan_accept", id, "t2"), "öneri yok")
+	if n = d.plan("plan_accept", id, "t1").Node("t1"); n.Description != "a yaz, boş metni reddet" || n.Status != planner.Draft {
+		t.Errorf("accept = %+v", n)
+	}
+
+	os.WriteFile(filepath.Join(d.ws, "sema.sql"), []byte(strings.Repeat("create table notlar;\n", 500)), 0o644)
+	d.plan("plan_approve", id)
+	if res = d.final(daemon.OpPlanRef, id, "sema.sql", "t1"); res.Type != daemon.TypeResult || res.RecordID != id {
+		t.Fatalf("ref = %+v", res)
+	}
+	n = d.plan(daemon.OpPlanShow, id).Node("t1")
+	if len(n.References) != 1 || n.References[0].Source != "sema.sql" || n.References[0].Digest[0] != "KAYNAK ÖZETİ" || n.Status != planner.Draft {
+		t.Fatalf("after ref = %+v", n)
+	}
+	if res = d.final(daemon.OpPlanRef, id, "yok.sql", "t1"); res.Type != daemon.TypeError || res.RecordID != id || !strings.Contains(res.Error, "yok.sql") {
+		t.Errorf("missing file = %+v", res)
+	}
+	d.final(daemon.OpPlanRef, id, "kısa bir not", "t1")
+	d.final(daemon.OpPlanRef, id, "ikinci kısa not", "t1")
+	_, m := d.session(daemon.OpPlanRef, id, "bir not daha", "t1")
+	d.refused(m, "en fazla 3")
+	if n = d.plan("plan_unref", id, "t1", "r1").Node("t1"); len(n.References) != 2 || n.References[0].Digest[0] != "kısa bir not" {
+		t.Errorf("unref = %+v", n.References)
+	}
+	for _, op := range []string{daemon.OpPlanChat, daemon.OpPlanRef} {
+		_, m = d.session(op, id, "x", "m1")
+		d.refused(m, "m1")
+	}
+
+	// Oturuma sonradan bağlanan sayfa hangi görev olduğunu bilir.
+	c, m := d.session(daemon.OpPlanChat, id, "soru", "t2")
+	for m.Type == daemon.TypeStarted && len(m.Args) == 0 {
+		m = d.recv(c)
+	}
+	if m.Type != daemon.TypeStarted || m.Args[0] != "t2" {
+		t.Errorf("replayed start = %+v", m)
+	}
+	for m.Type != daemon.TypeResult {
+		m = d.recv(c)
+	}
+
+	// Bu sırada plan çalışmaya başlarsa cevap kaybolmaz ama kaydedilemez.
+	st, err := store.Open(context.Background(), d.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	during = func() {
+		r, err := st.LoadPlan(context.Background(), d.ws, id)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		r.OwnerPID = os.Getpid()
+		r.OwnerStarted, _ = proc.StartTime(r.OwnerPID)
+		if err := st.SavePlan(context.Background(), r); err != nil {
+			t.Error(err)
+		}
+	}
+	if res = d.final(daemon.OpPlanChat, id, "bir soru daha", "t2"); res.Answer == "" || !strings.Contains(res.Warning, "kaydedilemedi") {
+		t.Errorf("chat while the plan starts = %+v", res)
+	}
+	if n = d.plan(daemon.OpPlanShow, id).Node("t2"); len(n.Chat) != 1 {
+		t.Errorf("%d turns", len(n.Chat))
+	}
+}
+
+func TestTaskChatAndReferencesInTheTerminal(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ws, dir := t.TempDir(), t.TempDir()
+	url := taskServer(t, func() {})
+	plan := func(want int, args ...string) (string, string) {
+		t.Helper()
+		e, out, errOut := env("", false)
+		base := []string{"plan", "--ollama-url", url, "--workspace", ws, "--db", filepath.Join(dir, "a.db"), "--audit-log", "", "--log-dir", dir}
+		if code := run(context.Background(), append(base, args...), e); code != want {
+			t.Fatalf("plan %v: exit %d, want %d\n%s\n%s", args, code, want, out, errOut)
+		}
+		return out.String(), errOut.String()
+	}
+	plan(0, "new", "x")
+	if out, errOut := plan(0, "chat", "t1", "boş", "gelirse?"); !strings.Contains(out, "Boş metni reddetmeli.\n\nÖnerilen görev metni:\na yaz, boş metni reddet") || !strings.Contains(errOut, "plan accept t1") {
+		t.Errorf("chat:\n%s\n%s", out, errOut)
+	}
+	if out, _ := plan(0, "accept", "t1"); !strings.Contains(out, "a yaz, boş metni reddet") {
+		t.Errorf("accept:\n%s", out)
+	}
+	if out, _ := plan(0, "ref", "t1", "kısa", "not", fakeSecret); !strings.Contains(out, "· kısa not") || strings.Contains(out, "AAAA") {
+		t.Errorf("ref:\n%s", out)
+	}
+	if out, _ := plan(0, "unref", "t1", "r1"); strings.Contains(out, "kısa not") {
+		t.Errorf("unref:\n%s", out)
+	}
+	plan(1, "chat", "t9", "x")
+	plan(1, "ref", "t1", "http://127.0.0.1:1/")
+	plan(2, "chat", "t1")
+	if got := visibleLines("a\x1b[2J\nb"); got != `a\x1b[2J`+"\nb" {
+		t.Errorf("visibleLines = %q", got)
+	}
+}
+
+// Plan, okunmasıyla kaydedilmesi arasında değişirse değişiklik yeni hale
+// uygulanır; sürekli değişiyorsa hata döner.
+func TestUpdatePlanRetriesOnTheNewState(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	p, err := planner.Parse("x", `{"goal":"h","tasks":[{"id":"t1","title":"a","description":"b","role":"backend"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := st.CreatePlan(ctx, "/ws", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ conflicts, calls int }{{1, 2}, {99, 3}} {
+		calls := 0
+		r, err := updatePlan(ctx, st, "/ws", rec.ID, func(p *planner.Plan) error {
+			if calls++; calls <= c.conflicts {
+				other, err := st.LoadPlan(ctx, "/ws", rec.ID)
+				if err != nil {
+					return err
+				}
+				other.Plan.Edit("root", "başkası yazdı", false)
+				if err := st.SavePlan(ctx, other); err != nil {
+					return err
+				}
+			}
+			return p.AddTurn("t1", planner.ChatTurn{User: "s", Reply: "r"})
+		})
+		if calls != c.calls || (err != nil) != (c.conflicts == 99) {
+			t.Fatalf("%d conflicts: %d calls, %v", c.conflicts, calls, err)
+		}
+		if err == nil && (r.Plan.Node("root").Description != "başkası yazdı" || len(r.Plan.Node("t1").Chat) != 1) {
+			t.Errorf("plan = %+v", r.Plan)
+		}
 	}
 }
