@@ -121,12 +121,20 @@ type editPlan struct {
 // satırlar girinti genişliğine göre eşleştirilir (read_file tabları boşluk
 // gösterir, bkz. TabWidth). Her iki durumda new_text'in girintisi dosyanın
 // kendi biçimine çevrilir.
+//
+// Tutmayan metin iki durumda daha denenir: yalnızca boş satırlarda ayrılıyorsa
+// ve satır sonları yerine "\n" karakterleri yazılmışsa (bkz. unescapeArgs).
+// İkisinde de dosyada tek bir yere uymalıdır; kart gerçek farkı gösterir.
 func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
-	var p editPlan
-	if err := json.Unmarshal([]byte(argsJSON), &p.args); err != nil {
-		return p, fmt.Errorf("INVALID_ARGS: %w", err)
+	var args editArgs
+	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+		return editPlan{}, fmt.Errorf("INVALID_ARGS: %w", err)
 	}
-	args := p.args
+	return t.plan(args)
+}
+
+func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
+	p := editPlan{args: args}
 	switch {
 	case args.Path == "":
 		return p, fmt.Errorf("INVALID_ARGS: path is required")
@@ -200,14 +208,23 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 
 	want := textLines(args.OldText)
 	if strings.TrimSpace(args.OldText) != "" {
-		switch m := matchIndented(lines, want); len(m) {
+		newText := args.NewText
+		m := matchIndented(lines, want)
+		if len(m) == 0 {
+			// Yalnızca boş satırlarda ayrılan metin. Baştaki ve sondaki boş
+			// satırlarda dosyanın kendi hali kalır.
+			if m = matchIgnoringBlanks(lines, want); len(m) > 0 {
+				newText = strings.Join(trimBlankLines(strings.Split(newText, "\n")), "\n")
+			}
+		}
+		switch len(m) {
 		case 1:
-			i, k := m[0], len(want)
+			i, k := m[0].at, m[0].n
 			region := lines[i : i+k]
 			crlf := strings.HasSuffix(region[0], "\r")
 			var added []string
-			if args.NewText != "" {
-				added = textLines(reindent(strings.ReplaceAll(args.NewText, "\r\n", "\n"), tabStyle(path, region, lines), false))
+			if newText != "" {
+				added = textLines(reindent(strings.ReplaceAll(newText, "\r\n", "\n"), tabStyle(path, region, lines), false))
 				if crlf {
 					for j := range added {
 						added[j] += "\r"
@@ -224,7 +241,42 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 			return p, fmt.Errorf("INVALID_ARGS: old_text occurs %d times in %s; include more surrounding lines to make it unique", len(m), args.Path)
 		}
 	}
+	if escapedLines(args.OldText) {
+		if dec, ok := unescapeArgs(args); ok {
+			if q, err := t.plan(dec); err == nil {
+				return q, nil
+			}
+		}
+		return p, fmt.Errorf("INVALID_ARGS: old_text not found in %s; %s%s", args.Path, msgEscaped, mismatchHint(content, unescaper.Replace(args.OldText)))
+	}
 	return p, fmt.Errorf("INVALID_ARGS: old_text not found in %s; read the file again and copy the exact text%s", args.Path, mismatchHint(content, args.OldText))
+}
+
+// msgEscaped, satır sonu yerine "\n" karakterleri yazan modele gösterilir.
+const msgEscaped = `it contains the two characters \ and n instead of line breaks. Send real line breaks (in the JSON arguments write \n, not \\n)`
+
+// unescaper, bir kez fazla kaçışlanmış metni bir düzey çözer.
+var unescaper = strings.NewReplacer(`\\`, `\`, `\n`, "\n", `\t`, "\t", `\r`, "\r", `\"`, `"`)
+
+// escapedLines, metnin hiç gerçek satır sonu içermeyip "\n" karakterleri
+// içerdiğini söyler.
+func escapedLines(s string) bool { return !strings.Contains(s, "\n") && strings.Contains(s, `\n`) }
+
+// unescapeArgs, satır sonları kaçışlı yazılmış bir düzenlemeyi çözer. Gerçek
+// denemede qwen3 modelleri old_text ve new_text'i böyle yazdı ve aynı dosyada
+// dört kez takıldı. Metinde kaçışsız bir tırnak varsa ok false'tur: oradaki
+// "\n" satır sonu değil, koddaki bir dizginin parçası olabilir.
+func unescapeArgs(a editArgs) (dec editArgs, ok bool) {
+	for _, s := range []*string{&a.OldText, &a.NewText} {
+		if !strings.Contains(*s, `\`) || strings.Contains(*s, "\n") {
+			continue // gerçek satır sonlarıyla ya da kaçışsız yazılmış
+		}
+		if strings.ContainsAny(strings.ReplaceAll(*s, `\"`, ""), "\"'`") {
+			return a, false
+		}
+		*s = unescaper.Replace(*s)
+	}
+	return a, true
 }
 
 func (t *EditFileTool) realRoot() string {

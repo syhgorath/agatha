@@ -2,6 +2,7 @@ package fs
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -124,10 +125,13 @@ func sameLine(fileLine, want string) bool {
 	return fr == wr && indentWidth(fi) == indentWidth(wi)
 }
 
-// matchIndented, old satırlarının dosyada (girinti genişliğine göre) geçtiği
-// satır başlangıçlarını döner.
-func matchIndented(lines, want []string) []int {
-	var out []int
+// span, dosyada at satırından başlayan n satırdır.
+type span struct{ at, n int }
+
+// matchIndented, want satırlarının dosyada (girinti genişliğine göre) geçtiği
+// yerleri döner.
+func matchIndented(lines, want []string) []span {
+	var out []span
 	for i := 0; i+len(want) <= len(lines); i++ {
 		ok := true
 		for j, w := range want {
@@ -137,7 +141,33 @@ func matchIndented(lines, want []string) []int {
 			}
 		}
 		if ok {
-			out = append(out, i)
+			out = append(out, span{i, len(want)})
+		}
+	}
+	return out
+}
+
+// matchIgnoringBlanks, want'ın dolu satırlarının dosyada art arda (aralarında
+// yalnızca boş satırlar olabilir) geçtiği yerleri döner.
+func matchIgnoringBlanks(lines, want []string) []span {
+	blank := func(l string) bool { return strings.TrimSpace(l) == "" }
+	var at []int // dosyanın dolu satırları
+	for i, l := range lines {
+		if !blank(l) {
+			at = append(at, i)
+		}
+	}
+	want = slices.DeleteFunc(slices.Clone(want), blank)
+	var out []span
+	for i := 0; len(want) > 0 && i+len(want) <= len(at); i++ {
+		ok := true
+		for j, w := range want {
+			if ok = sameLine(lines[at[i+j]], w); !ok {
+				break
+			}
+		}
+		if ok {
+			out = append(out, span{at[i], at[i+len(want)-1] - at[i] + 1})
 		}
 	}
 	return out
