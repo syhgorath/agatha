@@ -296,8 +296,8 @@ ssh:
 web:
   enabled: false
   bind_addr: "127.0.0.1:8080"           # Varsayılan yalnızca loopback
-  allowed_origins: ["http://127.0.0.1:8080", "http://localhost:8080"]
-  ws_pty_ping_sec: 20
+  # allowed_origins ve ws_pty_ping_sec kaldırıldı: istekler anahtar ve Host başlığıyla
+  # denetlenir, WebSocket kullanılmaz (Faz 6a).
 
 plugins:
   enabled: false
@@ -323,8 +323,8 @@ plugins:
 | *(güçlü model)* | `AGENTD_STRONG_EFFORT` | `--strong-effort` | Claude'un düşünme düzeyi (`low\|medium\|high\|xhigh\|max`); boş: modelin varsayılanı |
 | `providers.ollama.base_url` | `AGENTD_OLLAMA_URL` | `--ollama-url` | Yerel Ollama uç noktası |
 | `providers.ollama.default_model` | `AGENTD_OLLAMA_MODEL` | `--model` | Varsayılan yerel/aktif model adı |
-| `web.bind_addr` | `AGENTD_WEB_ADDR` | `--web-addr` | Web kokpiti dinleme adresi |
-| `web.enabled` | `AGENTD_WEB_ENABLED` | `--web` | Web kokpitini etkinleştirme |
+| `web.bind_addr` | `AGENTD_WEB_ADDR` | `--web-addr` | Web kokpiti dinleme adresi (varsayılan `127.0.0.1:8080`); yalnızca loopback kabul edilir |
+| `web.enabled` | `AGENTD_WEB_ENABLED` | `--web` | `agentd serve` ile web kokpitini açar (ortam değişkeninde `true`) |
 | *(Görev etiketi)* | — | `--tag` | Yönlendirici için açık görev etiketi (`architecture`, `security`) |
 | *(Yapılandırma dosyası)* | `AGENTD_CONFIG` | `--config` | Özel `user.yaml` yolu |
 
@@ -341,4 +341,4 @@ Daemon başlarken ve `agentd doctor` çalıştırıldığında şu kontroller zo
 3. `security.redaction.sliding_buffer_bytes >= 4096` kontrolü.
 4. Proje düzeyindeki `.agent/policy.yaml` dosyasının `denylist_patterns` veya `workspace_root_jail` kurallarını gevşetmediğinin doğrulanması.
 5. `ssh.enabled == true` ise `known_hosts_path` erişilebilirliği ve parola kimlik doğrulamasının kapalı olduğu garantisi.
-6. `web.enabled == true` ve `bind_addr` loopback dışıysa (`0.0.0.0`) açık uyarı/kimlik doğrulama kontrolü.
+6. `web.enabled == true` ve `bind_addr` loopback dışıysa (`0.0.0.0`) hata: loopback dışı adres kabul edilmez.

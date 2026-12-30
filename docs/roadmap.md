@@ -25,16 +25,23 @@
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Departman & Konsey | Departman Topolojisi ve TaskArtifact Protokolü | 8 uzman departman rolü, API kontrat hakemi ve standart görev kartı (TaskArtifact) iletişimi | Yüksek | Uygulandı (4f) |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Görsel Planlama (DAG) | DAG Planlama Motoru ve 3 Halkalı Bağlam Dilimleme (`internal/planner`) | Kök->Dal->Yaprak grafı, depends_on bağımlılıkları, STALE dalgalanma ve Context Slicing (E09 kapısı) | Kritik | Uygulandı (4c) |
 | Faz 4: Orkestrasyon & TUI | Hafta 4 | Departman & Konsey | Beyin Fırtınası (BRAINSTORM -> BUILD) Konsey Modu | Salt-okunur çoklu ajan tartışması, Karar Defteri (Decision Log) ve doğal konuşma Intent Parser | Yüksek | Uygulandı (4d) |
-| Faz 5: Uzak SSH & Model Router | Hafta 5 | Uzak Yönetim & PTY | Uzak SSH Düğüm Havuzu ve Çoklu Sunucu PTY Yönetimi | SSH tünelleme ile uzak sunucularda eşzamanlı PTY oturumu çalıştırma ve komut senkronizasyonu | Yüksek | Planlandı |
+| Faz 5: Uzak SSH & Model Router | Hafta 5 | Uzak Yönetim & PTY | Uzak SSH Düğüm Havuzu ve Çoklu Sunucu PTY Yönetimi | SSH tünelleme ile uzak sunucularda eşzamanlı PTY oturumu çalıştırma ve komut senkronizasyonu | Yüksek | Tamamlandı (5c; dosya aktarımı ve tek çağrıda çok makine sonraki dilimlerde) |
 | Faz 5: Uzak SSH & Model Router | Hafta 5 | LLM Gateway | Akıllı Model Yönlendirici (Yerel Ollama vs Bulut LLM Routing) | Görev karmaşıklığı ve token maliyetine göre yerel Ollama ile bulut LLM arasında dinamik yönlendirme | Yüksek | Tamamlandı (5a) |
-| Faz 5: Uzak SSH & Model Router | Hafta 5 | LLM Adaptörleri | Anthropic/OpenAI Provider Adaptörleri & Host Key Doğrulama | Çoklu bulut şema adaptörleri ve SSH known_hosts güvenlik doğrulaması | Yüksek | Planlandı |
-| Faz 6: Web & Paketleme | Hafta 6 | API Katmanı | REST/WebSocket Kokpit API Katmanı | Ajan durumu, terminal akışı ve onay mekanizması için iki yönlü WebSocket ve REST uç noktaları | Kritik | Planlandı |
-| Faz 6: Web & Paketleme | Hafta 6 | Web Arayüzü | Web Tabanlı Görsel Kontrol Paneli ve Canlı Terminal (xterm.js) | xterm.js tabanlı gömülü terminal ve ajan çalışma geçmişini gösteren modern web arayüzü | Yüksek | Planlandı |
+| Faz 5: Uzak SSH & Model Router | Hafta 5 | LLM Adaptörleri | Anthropic/OpenAI Provider Adaptörleri & Host Key Doğrulama | Çoklu bulut şema adaptörleri ve SSH known_hosts güvenlik doğrulaması | Yüksek | Tamamlandı (5b, 5c; gerçek Anthropic API'siyle henüz denenmedi) |
+| Faz 6: Web & Paketleme | Hafta 6 | API Katmanı | REST/WebSocket Kokpit API Katmanı | Ajan durumu, terminal akışı ve onay mekanizması için iki yönlü WebSocket ve REST uç noktaları | Kritik | Uygulandı (6a; WebSocket yerine akışlı HTTP) |
+| Faz 6: Web & Paketleme | Hafta 6 | Web Arayüzü | Web Tabanlı Görsel Kontrol Paneli ve Canlı Terminal (xterm.js) | xterm.js tabanlı gömülü terminal ve ajan çalışma geçmişini gösteren modern web arayüzü | Yüksek | Kısmen (6a: sohbet, onay, canlı komut çıktısı; elle yazılan terminal yok) |
 | Faz 6: Web & Paketleme | Hafta 6 | Eklenti Sistemi | Modüler Eklenti SDK ve Yapılandırma Paketleme | Özel araçlar geliştirmek için SDK arayüzü ve tek komutla yapılandırma paketleme altyapısı | Orta | Planlandı |
 | Faz 6: Web & Paketleme | Hafta 6 | Görsel Planlama (DAG) | Referans Damıtma ve Düğüm İçi İzole Sohbet UI | Ekran görüntüsü/GitHub/Web referans özetleme (digest) ve Web kokpitinde Node-Scoped Chat paneli | Yüksek | Planlandı |
 | Faz 6: Web & Paketleme | Hafta 6 | Kalite & Dağıtım | Eval Harness, agentd doctor & Çapraz Derleme | Scripted fake-model regresyon testleri, sistem tanı komutu ve goreleaser paketleme | Yüksek | Planlandı |
 
 ---
+
+### Faz 6 dilimleri (sıra önerisi)
+
+- **6a — web kokpiti:** `agentd serve --web`; görev başlatma, canlı adımlar ve çıktı, onay, iptal, sürdürme (`internal/web`); uygulandı.
+- **6b — `agentd doctor` ve paketleme:** sistem tanısı, macOS/Linux için çapraz derleme, launchd/systemd şablonları.
+- **6c — planlar ve konsey kokpitte:** plan grafiği, görev kartları, görev bazlı sohbet, referans damıtma.
+- **6d — eklenti SDK (`pkg/sdk`):** MCP sunucuları aynı ihtiyacı bugün karşılıyor; gerekip gerekmediği önce tartışılmalı.
 
 ### Faz 4 dilimleri (sıra önerisi)
 

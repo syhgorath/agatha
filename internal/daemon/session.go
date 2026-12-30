@@ -16,12 +16,22 @@ import (
 // ("slow consumer" politikası, docs/architecture/03 §3).
 const subscriberBuffer = 64
 
+// Replay isteyen istemci için tutulan en fazla olay ve çıktı satırı; komut
+// çıktısı hızlı aktığı için kuyruğu da daha uzundur.
+const (
+	maxEvents    = 1000
+	maxTerminal  = 3000
+	replayBuffer = 4096
+)
+
 type subscriber struct {
 	ch     chan Message
+	replay bool
 	closed bool
 }
 
 type pendingApproval struct {
+	id   string
 	reqs []security.ApprovalRequest
 	resp chan []security.Response
 }
@@ -31,6 +41,7 @@ type pendingApproval struct {
 // kurallarını uygular.
 type session struct {
 	id, workspace, model string
+	prompt               string
 	created              time.Time
 	cancel               context.CancelFunc
 	timing               Timing
@@ -41,6 +52,8 @@ type session struct {
 	pending *pendingApproval
 	status  string   // active | paused
 	final   *Message // oturum bittiyse son mesaj
+	events  []Message
+	output  []Message // TypeTerminal
 }
 
 // Timing, onay zaman aşımı kurallarıdır (policy.default.yaml: daemon.*).
@@ -60,10 +73,23 @@ func newSession(id, workspace, model string, cancel context.CancelFunc, t Timing
 
 // subscribe, istemciyi oturuma bağlar ve kaçırdığı durumu (bekleyen onay,
 // duraklatma ya da sonuç) hemen iletir.
-func (s *session) subscribe() *subscriber {
+func (s *session) subscribe(replay bool) *subscriber {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sub := &subscriber{ch: make(chan Message, subscriberBuffer)}
+	size := subscriberBuffer
+	if replay {
+		size = replayBuffer + 1 + len(s.events) + len(s.output)
+	}
+	sub := &subscriber{ch: make(chan Message, size), replay: replay}
+	if replay {
+		sub.ch <- Message{Type: TypeStarted, SessionID: s.id, Prompt: s.prompt, Workspace: s.workspace}
+		for _, m := range s.events {
+			sub.ch <- m
+		}
+		for _, m := range s.output {
+			sub.ch <- m
+		}
+	}
 	if s.final != nil {
 		sub.ch <- *s.final
 		close(sub.ch)
@@ -75,7 +101,7 @@ func (s *session) subscribe() *subscriber {
 		sub.ch <- Message{Type: TypeStatus, SessionID: s.id, Status: s.status}
 	}
 	if s.pending != nil {
-		sub.ch <- Message{Type: TypeApprovalRequest, SessionID: s.id, Requests: s.pending.reqs}
+		sub.ch <- Message{Type: TypeApprovalRequest, SessionID: s.id, ApprovalID: s.pending.id, Requests: s.pending.reqs}
 	}
 	return sub
 }
@@ -101,7 +127,16 @@ func (s *session) broadcast(m Message) {
 
 func (s *session) broadcastLocked(m Message) {
 	m.SessionID = s.id
+	switch m.Type {
+	case TypeEvent:
+		s.events = appendCapped(s.events, m, maxEvents)
+	case TypeTerminal:
+		s.output = appendCapped(s.output, m, maxTerminal)
+	}
 	for sub := range s.subs {
+		if m.Type == TypeTerminal && !sub.replay {
+			continue
+		}
 		select {
 		case sub.ch <- m:
 		default:
@@ -110,6 +145,19 @@ func (s *session) broadcastLocked(m Message) {
 			sub.closed = true
 		}
 	}
+}
+
+// terminal, komut çıktısının bir satırını iletir.
+func (s *session) terminal(source, line string) {
+	s.broadcast(Message{Type: TypeTerminal, Source: source, Line: line})
+}
+
+// appendCapped, m'yi ekler; sınır aşılınca eskileri toplu atar.
+func appendCapped(list []Message, m Message, max int) []Message {
+	if list = append(list, m); len(list) > max+max/4 {
+		list = append([]Message(nil), list[len(list)-max:]...)
+	}
+	return list
 }
 
 // finish, son mesajı kaydeder, istemcilere iletir ve bağlantıları kapatır.
@@ -148,12 +196,16 @@ func (s *session) summary() SessionSummary {
 }
 
 // answer, bekleyen onay isteğine istemcinin yanıtını iletir.
-func (s *session) answer(responses []security.Response) error {
+func (s *session) answer(id string, responses []security.Response) error {
 	s.mu.Lock()
 	p := s.pending
 	if p == nil {
 		s.mu.Unlock()
 		return errors.New("no pending approval (it may have been answered by another client)")
+	}
+	if id != "" && id != p.id {
+		s.mu.Unlock()
+		return errors.New("this approval request is no longer pending")
 	}
 	if len(responses) != len(p.reqs) {
 		s.mu.Unlock()
@@ -173,10 +225,10 @@ func (s *session) answer(responses []security.Response) error {
 //     bir istemci bağlanıp yanıt verirse oturum kaldığı yerden sürer,
 //   - duraklatmadan sonra AbandonAfter dolarsa security.ErrAbandoned döner.
 func (s *session) Approve(ctx context.Context, reqs []security.ApprovalRequest) ([]security.Response, error) {
-	p := &pendingApproval{reqs: reqs, resp: make(chan []security.Response, 1)}
+	p := &pendingApproval{id: newID(), reqs: reqs, resp: make(chan []security.Response, 1)}
 	s.mu.Lock()
 	s.pending = p
-	s.broadcastLocked(Message{Type: TypeApprovalRequest, Requests: reqs})
+	s.broadcastLocked(Message{Type: TypeApprovalRequest, ApprovalID: p.id, Requests: reqs})
 	s.mu.Unlock()
 
 	clear := func() {

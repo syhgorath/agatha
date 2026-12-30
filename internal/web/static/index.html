@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agatha</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Agatha</h1>
+  <span id="state" role="status"></span>
+  <button id="cancel" class="quiet" hidden>Oturumu iptal et</button>
+</header>
+<p id="notice" role="alert" hidden></p>
+<main>
+  <nav aria-label="Oturumlar">
+    <button id="new">Yeni görev</button>
+    <ul id="sessions"></ul>
+  </nav>
+  <section id="work" aria-label="Sohbet">
+    <form id="task">
+      <label for="workspace">Proje klasörü</label>
+      <input id="workspace" required placeholder="~/Developer/proje" autocomplete="off" spellcheck="false">
+      <label for="prompt">Ne yapılsın?</label>
+      <textarea id="prompt" rows="5" required></textarea>
+      <label class="check"><input id="readonly" type="checkbox"> Yalnızca incele, hiçbir şeyi değiştirme</label>
+      <button type="submit">Başlat</button>
+    </form>
+    <div id="log"></div>
+    <div id="approval"></div>
+  </section>
+  <section id="output" aria-label="Komut çıktısı">
+    <h2>Komut çıktısı</h2>
+    <pre id="terminal" tabindex="0"></pre>
+  </section>
+</main>
+</body>
+</html>

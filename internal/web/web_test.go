@@ -1,0 +1,286 @@
+package web
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/syhgorath/agatha/internal/daemon"
+	"github.com/syhgorath/agatha/internal/engine"
+	"github.com/syhgorath/agatha/internal/events"
+	"github.com/syhgorath/agatha/internal/security"
+)
+
+type runner func(ctx context.Context, prompt string) (*engine.Result, error)
+
+func (r runner) Run(ctx context.Context, p string) (*engine.Result, error) { return r(ctx, p) }
+
+// cockpit, iki kez onay isteyip verilen kararları yanıt olarak dönen
+// oturumlar çalıştıran bir daemon ve ona bağlı bir kokpit açar.
+func cockpit(t *testing.T) *Server {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "agw") // Unix soket yolu kısa olmalı
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	build := func(_ context.Context, req daemon.Message, _ string, ap security.Approver, _ *events.Bus, terminal func(source, line string)) (daemon.Runner, string, func(), error) {
+		return runner(func(ctx context.Context, _ string) (*engine.Result, error) {
+			terminal("", "ilk satır")
+			answer := req.Workspace
+			for _, cmd := range []string{"bir", "iki"} {
+				resp, err := ap.Approve(ctx, []security.ApprovalRequest{{Tool: "bash_exec", Summary: cmd}})
+				if err != nil {
+					return nil, err
+				}
+				answer += " " + string(resp[0].Verdict)
+			}
+			return &engine.Result{Answer: answer}, nil
+		}), req.Workspace, func() {}, nil
+	}
+	socket := filepath.Join(dir, "s")
+	d, err := daemon.Listen(daemon.Config{SocketPath: socket, Build: build})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Listen("127.0.0.1:0", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 2)
+	go func() { done <- d.Serve(ctx) }()
+	go func() { done <- s.Serve(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		for range 2 {
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("server did not stop")
+			}
+		}
+	})
+	return s
+}
+
+func do(t *testing.T, s *Server, method, path, body string, change func(*http.Request)) *http.Response {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	r, _ := http.NewRequestWithContext(ctx, method, "http://"+s.ln.Addr().String()+path, strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+s.token)
+	if change != nil {
+		change(r)
+	}
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
+}
+
+// next, akıştan verilen türde bir mesaj gelene kadar okur; atladıklarını da döner.
+func next(t *testing.T, sc *bufio.Scanner, typ string) (daemon.Message, []daemon.Message) {
+	t.Helper()
+	var skipped []daemon.Message
+	for sc.Scan() {
+		var m daemon.Message
+		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
+			t.Fatal(err)
+		}
+		if m.Type == typ {
+			return m, skipped
+		}
+		skipped = append(skipped, m)
+	}
+	t.Fatalf("stream ended before %q: %v (%+v)", typ, sc.Err(), skipped)
+	return daemon.Message{}, nil
+}
+
+func TestOnlyLoopback(t *testing.T) {
+	for _, addr := range []string{"0.0.0.0:0", ":0", "[::]:0", "192.168.1.5:0", "example.com:0"} {
+		if s, err := Listen(addr, "x"); err != ErrNotLoopback {
+			if s != nil {
+				s.ln.Close()
+			}
+			t.Errorf("%s: err = %v", addr, err)
+		}
+	}
+}
+
+func TestEveryAPICallNeedsTheKey(t *testing.T) {
+	s := cockpit(t)
+	other, err := Listen("127.0.0.1:0", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.ln.Close()
+	if len(s.token) != 64 || s.token == other.token {
+		t.Fatalf("keys: %q %q", s.token, other.token)
+	}
+	for _, c := range [][2]string{{"GET", "/api/sessions"}, {"POST", "/api/sessions"}, {"GET", "/api/sessions/x/events"},
+		{"POST", "/api/sessions/x/approve"}, {"POST", "/api/sessions/x/cancel"}, {"POST", "/api/sessions/x/resume"}, {"GET", "/api/yok"}} {
+		for _, h := range []string{"", "Bearer ", "Bearer " + s.token[:63], s.token + "x"} {
+			r := do(t, s, c[0], c[1], `{}`, func(r *http.Request) { r.Header.Set("Authorization", h) })
+			if r.StatusCode != http.StatusUnauthorized {
+				t.Errorf("%v with %q = %d", c, h, r.StatusCode)
+			}
+		}
+	}
+	// Anahtar adresin sorgu bölümünde kabul edilmez: orası geçmişe ve loga düşer.
+	if r := do(t, s, "GET", "/api/sessions?key="+s.token, "", func(r *http.Request) { r.Header.Del("Authorization") }); r.StatusCode != http.StatusUnauthorized {
+		t.Errorf("query key = %d", r.StatusCode)
+	}
+}
+
+// DNS rebinding: saldırgan sitenin alan adı 127.0.0.1'e çözülse de Host
+// başlığı onun adını taşır.
+func TestUnknownHostIsRefused(t *testing.T) {
+	s := cockpit(t)
+	for _, path := range []string{"/", "/api/sessions"} {
+		if r := do(t, s, "GET", path, "", func(r *http.Request) { r.Host = "evil.example:8080" }); r.StatusCode != http.StatusForbidden {
+			t.Errorf("%s = %d", path, r.StatusCode)
+		}
+	}
+}
+
+// Sayfa model ve dosya içeriği gösterir: hiçbir metin HTML olarak
+// yorumlanmamalı, satır içi betik çalışmamalı, dışarıya istek gitmemeli.
+func TestPageIsLockedDown(t *testing.T) {
+	s := cockpit(t)
+	r := do(t, s, "GET", "/", "", func(r *http.Request) { r.Header.Del("Authorization") })
+	page, _ := io.ReadAll(r.Body)
+	if r.StatusCode != 200 || !strings.Contains(string(page), "Agatha") || strings.Contains(string(page), s.token) {
+		t.Fatalf("page = %d\n%s", r.StatusCode, page)
+	}
+	csp := r.Header.Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'none'", "script-src 'self'", "connect-src 'self'", "frame-ancestors 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("CSP lacks %q: %s", want, csp)
+		}
+	}
+	if strings.Contains(csp, "unsafe") || r.Header.Get("X-Content-Type-Options") != "nosniff" || r.Header.Get("Referrer-Policy") != "no-referrer" {
+		t.Errorf("headers = %v", r.Header)
+	}
+	fs.WalkDir(static, "static", func(p string, d fs.DirEntry, _ error) error {
+		if d.IsDir() {
+			return nil
+		}
+		b, _ := static.ReadFile(p)
+		for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "https://", "http://", "<script>", "<style"} {
+			if strings.Contains(string(b), bad) {
+				t.Errorf("%s contains %s", p, bad)
+			}
+		}
+		return nil
+	})
+}
+
+func TestApproveFromTheBrowser(t *testing.T) {
+	s := cockpit(t)
+	r := do(t, s, "POST", "/api/sessions", `{"prompt":"görev","workspace":"/ws"}`, nil)
+	sc := bufio.NewScanner(r.Body)
+	started, _ := next(t, sc, daemon.TypeStarted)
+	if started.Prompt != "" && started.Prompt != "görev" {
+		t.Fatalf("started = %+v", started)
+	}
+	base := "/api/sessions/" + started.SessionID
+	first, _ := next(t, sc, daemon.TypeApprovalRequest)
+
+	send := func(id, verdict string) int {
+		return do(t, s, "POST", base+"/approve", `{"approval_id":"`+id+`","responses":[{"verdict":"`+verdict+`"}]}`, nil).StatusCode
+	}
+	if c := send("", "approve"); c != http.StatusBadRequest {
+		t.Errorf("approval without an id = %d", c)
+	}
+	if c := send(first.ApprovalID, "approve"); c != http.StatusOK {
+		t.Fatalf("approve = %d", c)
+	}
+	second, _ := next(t, sc, daemon.TypeApprovalRequest)
+	// Bayat sekme ilk kartı yeniden onaylarsa ikinci istek onaylanmamalı.
+	if c := send(first.ApprovalID, "approve"); c != http.StatusBadRequest {
+		t.Errorf("stale approval = %d", c)
+	}
+	if c := send(second.ApprovalID, "deny"); c != http.StatusOK {
+		t.Fatalf("deny = %d", c)
+	}
+	res, _ := next(t, sc, daemon.TypeResult)
+	if res.Answer != "/ws approve deny" {
+		t.Fatalf("result = %+v", res)
+	}
+
+	// Biten oturum yeniden açılınca istek, çıktı ve sonuç geri gelir.
+	sc = bufio.NewScanner(do(t, s, "GET", base+"/events", "", nil).Body)
+	started, _ = next(t, sc, daemon.TypeStarted)
+	out, _ := next(t, sc, daemon.TypeTerminal)
+	res, _ = next(t, sc, daemon.TypeResult)
+	if started.Prompt != "görev" || out.Line != "ilk satır" || res.Answer != "/ws approve deny" {
+		t.Fatalf("replay = %+v %+v %+v", started, out, res)
+	}
+}
+
+// Sekme kapanınca oturum sürer; aynı klasörde ikinci oturum açılamaz; iptal
+// edilen oturumun akışı biter.
+func TestClosedTabBusyAndCancel(t *testing.T) {
+	s := cockpit(t)
+	home, _ := os.UserHomeDir()
+	r := do(t, s, "POST", "/api/sessions", `{"prompt":"p","workspace":"~/ws"}`, nil)
+	sc := bufio.NewScanner(r.Body)
+	m, _ := next(t, sc, daemon.TypeApprovalRequest)
+	r.Body.Close()
+
+	if r := do(t, s, "POST", "/api/sessions", `{"prompt":"p","workspace":"`+filepath.Join(home, "ws")+`"}`, nil); r.StatusCode != http.StatusConflict {
+		t.Errorf("busy = %d", r.StatusCode)
+	}
+	sc = bufio.NewScanner(do(t, s, "GET", "/api/sessions/"+m.SessionID+"/events", "", nil).Body)
+	next(t, sc, daemon.TypeApprovalRequest)
+
+	var list daemon.Message
+	json.NewDecoder(do(t, s, "GET", "/api/sessions", "", nil).Body).Decode(&list)
+	if len(list.Sessions) != 1 || !list.Sessions[0].Waiting {
+		t.Errorf("list = %+v", list)
+	}
+	if r := do(t, s, "POST", "/api/sessions/"+m.SessionID+"/cancel", "", nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("cancel = %d", r.StatusCode)
+	}
+	if m, _ := next(t, sc, daemon.TypeError); m.Code != daemon.ErrCodeFailed {
+		t.Fatalf("final = %+v", m)
+	}
+}
+
+func TestErrorsReachThePage(t *testing.T) {
+	s := cockpit(t)
+	for _, c := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{"POST", "/api/sessions", `{"prompt":""}`, http.StatusBadRequest},
+		{"POST", "/api/sessions", `bozuk`, http.StatusBadRequest},
+		{"POST", "/api/sessions", `{"prompt":"` + strings.Repeat("a", maxBody) + `"}`, http.StatusBadRequest},
+		{"GET", "/api/sessions/yok/events", "", http.StatusNotFound},
+		{"POST", "/api/sessions/yok/cancel", "", http.StatusNotFound},
+	} {
+		r := do(t, s, c.method, c.path, c.body, nil)
+		var m daemon.Message
+		if err := json.NewDecoder(r.Body).Decode(&m); r.StatusCode != c.want || err != nil || m.Error == "" {
+			t.Errorf("%s %s = %d %+v %v", c.method, c.path, r.StatusCode, m, err)
+		}
+	}
+	s.socket += "yok"
+	if r := do(t, s, "GET", "/api/sessions", "", nil); r.StatusCode != http.StatusBadGateway {
+		t.Errorf("daemon down = %d", r.StatusCode)
+	}
+}

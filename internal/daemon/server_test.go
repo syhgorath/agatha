@@ -66,9 +66,9 @@ func startDaemon(t *testing.T, timing daemon.Timing) *env {
 	os.WriteFile(filepath.Join(ws, "main.go"), []byte("x := 1\n"), 0o644)
 
 	model := editModel(t)
-	build := func(ctx context.Context, req daemon.Message, id string, ap security.Approver, bus *events.Bus) (daemon.Runner, string, func(), error) {
+	build := func(ctx context.Context, req daemon.Message, id string, ap security.Approver, bus *events.Bus, terminal func(source, line string)) (daemon.Runner, string, func(), error) {
 		sess, err := agent.Build(ctx, agent.Options{SessionID: id, Workspace: req.Workspace, BaseURL: model, Model: "fake",
-			Timeout: 5 * time.Second, Store: st, Approver: ap, Bus: bus, ReadOnly: req.ReadOnly})
+			Timeout: 5 * time.Second, Store: st, Approver: ap, Bus: bus, Terminal: terminal, ReadOnly: req.ReadOnly})
 		if err != nil {
 			return nil, "", nil, err
 		}

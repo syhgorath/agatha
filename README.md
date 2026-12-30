@@ -2,7 +2,7 @@
 
 Go ile yazılan, tek ikili dosya (single binary) olarak dağıtılan, yerel ve bulut modelleri birlikte kullanabilen otonom kodlama ajanı ve orkestrasyon platformu.
 
-> **Durum: Faz 5b.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
+> **Durum: Faz 6a.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
 
 ## Hızlı başlangıç
 
@@ -32,6 +32,14 @@ Arka plan (daemon) kipi: oturumlar terminal kapansa da sürer, onay daha sonra v
 ```
 
 Daemon'da onay 30 dakika içinde verilmezse oturum duraklatılır ama bekler; 24 saat içinde `attach` ile onay verilirse kaldığı yerden sürer, verilmezse terk edilir.
+
+Web kokpiti: aynı daemon'ı tarayıcıdan kullanmak için `serve` komutuna `--web` ekleyin ve terminale yazılan adresin tamamını açın:
+
+```bash
+./bin/agentd serve --web                   # web kokpiti: http://127.0.0.1:8080/#<anahtar>
+```
+
+Sayfada görev başlatılır, ajanın adımları ve komutların canlı çıktısı izlenir, onay kartları yanıtlanır, oturum iptal edilir ya da sürdürülür. Sekme kapanınca oturum sürer. Kokpit yalnızca bu bilgisayardan açılır; başka bir adres (`--web-addr 0.0.0.0:8080` gibi) reddedilir. Adresteki anahtar her başlangıçta değişir ve kokpitin tüm yetkisini taşır: paylaşmayın. Daemon'ın çıktısını bir dosyaya yönlendirirseniz anahtar da o dosyaya yazılır.
 
 Kesilen oturumu sürdürmek için (tek seferlik kipte onay zaman aşımı, Ctrl+C, çökme ya da daemon'un yeniden başlaması):
 
