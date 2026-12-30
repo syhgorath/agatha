@@ -19,7 +19,8 @@ import (
 const maxPreviewLines = 20
 
 // EditFileTool, bir dosyada tam olarak bir kez geçen metin bloğunu yenisiyle
-// değiştirir; old_text boşsa yeni bir dosya oluşturur. Dosyaları değiştirdiği
+// değiştirir; old_text boşsa yeni bir dosya oluşturur, append ile var olan
+// dosyanın sonuna ekler. Dosyaları değiştirdiği
 // için her çağrı kullanıcı onayı gerektirir.
 type EditFileTool struct {
 	Root string
@@ -29,6 +30,7 @@ type editArgs struct {
 	Path    string `json:"path"`
 	OldText string `json:"old_text"`
 	NewText string `json:"new_text"`
+	Append  bool   `json:"append"`
 }
 
 func (t *EditFileTool) Definition() llm.ToolDef {
@@ -36,7 +38,7 @@ func (t *EditFileTool) Definition() llm.ToolDef {
 		Type: "function",
 		Function: llm.FunctionDef{
 			Name: "edit_file",
-			Description: "Replace one block of text in a workspace file, or create a new file. To create a file, set old_text to an empty string and new_text to the whole content. Otherwise old_text must appear exactly once in the file; " +
+			Description: "Replace one block of text in a workspace file, or create a new file. To create a file, set old_text to an empty string and new_text to the whole content. To add text at the end of an existing file, set append to true, old_text to an empty string and new_text to only the new lines. Otherwise old_text must appear exactly once in the file; " +
 				"include enough surrounding lines to make it unique. Write indentation with spaces, as read_file shows it; " +
 				"it is converted to the file's own indentation (tabs or spaces). Every edit needs the user's approval.",
 			Parameters: map[string]any{
@@ -45,6 +47,7 @@ func (t *EditFileTool) Definition() llm.ToolDef {
 					"path":     map[string]any{"type": "string", "description": "File path relative to the workspace root"},
 					"old_text": map[string]any{"type": "string", "description": "Exact existing text to replace (must occur exactly once); empty string to create a new file"},
 					"new_text": map[string]any{"type": "string", "description": "Replacement text, or the whole content of a new file"},
+					"append":   map[string]any{"type": "boolean", "description": "true: add new_text at the end of an existing file; old_text must be empty"},
 				},
 				"required": []string{"path", "old_text", "new_text"},
 			},
@@ -70,6 +73,8 @@ func (t *EditFileTool) Assess(argsJSON string) security.Assessment {
 	kind := "edit_file "
 	if p.create {
 		kind = "edit_file yeni dosya "
+	} else if p.args.Append {
+		kind = "edit_file sonuna ekle "
 	}
 	detail := preview(p.removed, p.added)
 	if errs := syntaxErrors(p.path, p.updated); len(errs) > 0 {
@@ -140,6 +145,10 @@ func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
 		return p, fmt.Errorf("INVALID_ARGS: path is required")
 	case args.OldText == "" && args.NewText == "":
 		return p, fmt.Errorf("INVALID_ARGS: old_text and new_text are both empty")
+	case args.Append && args.OldText != "":
+		return p, fmt.Errorf("INVALID_ARGS: append adds new_text at the end of the file, so old_text must be an empty string and new_text only the new lines. To replace old_text instead, leave append out")
+	case args.Append && strings.TrimSpace(args.NewText) == "":
+		return p, fmt.Errorf("INVALID_ARGS: new_text has nothing to append")
 	case args.OldText == "" && strings.HasSuffix(args.Path, "/"):
 		return p, fmt.Errorf("INVALID_ARGS: %s is a directory path; give the path of the file, missing directories are created with it", args.Path)
 	case args.OldText == args.NewText:
@@ -182,9 +191,12 @@ func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
 	}
 	content := string(data)
 	p.path = path
+	if args.Append && content != "" {
+		return p, p.appendText(content)
+	}
 	if args.OldText == "" {
 		if content != "" {
-			return p, fmt.Errorf("INVALID_ARGS: %s already exists; old_text is required to change it. Read the file and copy the text you want to replace", args.Path)
+			return p, fmt.Errorf("INVALID_ARGS: %s already exists; old_text is required to change it. Read the file and copy the text you want to replace%s", args.Path, appendHint(args))
 		}
 		p.added = reindent(args.NewText, tabStyle(path, nil, nil), false) // boş dosya doldurulur
 		p.updated = p.added
@@ -203,7 +215,7 @@ func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
 		p.updated = content[:at] + p.added + content[at+len(args.OldText):]
 		return p, nil
 	case n > 1:
-		return p, fmt.Errorf("INVALID_ARGS: old_text occurs %d times in %s; include more surrounding lines to make it unique", n, args.Path)
+		return p, ambiguous(args, n)
 	}
 
 	want := textLines(args.OldText)
@@ -238,7 +250,7 @@ func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
 			return p, nil
 		case 0:
 		default:
-			return p, fmt.Errorf("INVALID_ARGS: old_text occurs %d times in %s; include more surrounding lines to make it unique", len(m), args.Path)
+			return p, ambiguous(args, len(m))
 		}
 	}
 	if escapedLines(args.OldText) {
@@ -250,6 +262,58 @@ func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
 		return p, fmt.Errorf("INVALID_ARGS: old_text not found in %s; %s%s", args.Path, msgEscaped, mismatchHint(content, unescaper.Replace(args.OldText)))
 	}
 	return p, fmt.Errorf("INVALID_ARGS: old_text not found in %s; read the file again and copy the exact text%s", args.Path, mismatchHint(content, args.OldText))
+}
+
+// ambiguous, old_text dosyada birden çok yere uyduğunda dönen hatadır.
+func ambiguous(args editArgs, n int) error {
+	return fmt.Errorf("INVALID_ARGS: old_text occurs %d times in %s; include more surrounding lines to make it unique%s", n, args.Path, appendHint(args))
+}
+
+// appendHint, satır ekleyen bir düzenleme yerini bulamadığında append'i
+// önerir. Gerçek denemede qwen3:8b ve qwen3:14b dosyanın sonuna fonksiyon
+// eklemek için old_text'e yalnızca "}" yazdı ve aynı hatayla bütçesini
+// bitirdi; dosyanın son satırları hazır verilince de onları yanlış kopyaladı.
+func appendHint(args editArgs) string {
+	if lineCount(args.NewText) <= lineCount(args.OldText) {
+		return ""
+	}
+	return ". To add text at the end of the file, set append to true, old_text to an empty string and new_text to only the new lines"
+}
+
+// appendText, new_text'i var olan dosyanın sonuna ekler. Bir tanımdan önce boş
+// satır bırakır. Metin dosyada zaten varsa reddeder: old_text olmadığı için
+// yinelenen bir çağrı aynı kodu ikinci kez eklerdi.
+func (p *editPlan) appendText(content string) error {
+	eol := "\n"
+	if strings.Contains(content, "\r\n") {
+		eol = "\r\n"
+	}
+	old := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	text := strings.TrimRight(strings.ReplaceAll(p.args.NewText, "\r\n", "\n"), " \t\n")
+	if strings.EqualFold(filepath.Ext(p.path), ".go") {
+		text = dedent(text) // Go dosyasının sonu hep en dış düzeydir
+	}
+	text = reindent(text, tabStyle(p.path, nil, old), false)
+	add := strings.Split(text, "\n")
+	want := trimBlankLines(add)
+	at := matchIndented(old, want)
+	last := len(trimBlankLines(old))
+	if len(at) > 0 && (len(want) > 1 || strings.TrimSpace(old[last-1]) == strings.TrimSpace(want[0])) {
+		return fmt.Errorf("INVALID_ARGS: %s already contains this text at line %d; nothing was added", p.args.Path, at[0].at+1)
+	}
+	sep := ""
+	if content != "" && !strings.HasSuffix(content, "\n") {
+		sep = eol
+	}
+	blank := len(old) > 1 && strings.TrimSpace(old[len(old)-1]) == "" && strings.TrimSpace(old[len(old)-2]) == ""
+	if !blank && strings.TrimSpace(add[0]) != "" && slices.ContainsFunc(add, func(l string) bool {
+		return l != "" && l[0] != ' ' && l[0] != '\t' && declRe.MatchString(l)
+	}) {
+		add = append([]string{""}, add...)
+	}
+	p.added = strings.Join(add, eol) + eol
+	p.updated = content + sep + p.added
+	return nil
 }
 
 // msgEscaped, satır sonu yerine "\n" karakterleri yazan modele gösterilir.

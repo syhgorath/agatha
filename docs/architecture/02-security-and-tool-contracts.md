@@ -50,7 +50,9 @@ Geri döndürülemez hasar veya veri sızıntısı riski taşıyan kalıplar:
   - `path` (string, zorunlu): Düzenlenecek dosya yolu.
   - `old_text` (string, zorunlu): Dosyada birebir eşleşmesi gereken mevcut kod bloğu; yeni dosya için boş.
   - `new_text` (string, zorunlu): Yerine yazılacak yeni kod bloğu.
+  - `append` (boolean, isteğe bağlı): `new_text`'i dosyanın sonuna ekle.
 - **Kural:** `old_text` dosyada tam olarak 1 kez geçmiyorsa işlem reddedilir ve ajana bağlam satırlarını genişletmesi bildirilir. Metin bulunamadıysa hata, dosyadan ayrıldığı ilk satırı ve oradaki gerçek satırları gösterir (en fazla 30 satır).
+- **Sona ekleme:** `append: true` ve boş `old_text` ile `new_text` var olan dosyanın sonuna eklenir; bir tanımdan önce boş satır bırakılır. Onay kartı `edit_file sonuna ekle <yol>` yazar. Aynı metin dosyada zaten varsa reddedilir, böylece yinelenen çağrı kodu ikinci kez eklemez. Dosya yoksa oluşturulur.
 - **Yeni dosya:** `old_text` boş verilirse `new_text` içeriğiyle yeni bir dosya oluşturulur; eksik klasörler de açılır. Onay kartı `edit_file yeni dosya <yol>` yazar. Var olan, dolu bir dosyanın üzerine yazılmaz. Üst klasörler de root içine hapsedilir; hedefi olmayan sembolik link reddedilir.
 - **Sahte git deposu:** Ajanın kabuğunda `safe.bareRepository=explicit` ayarlıdır (git 2.38+). Yoksa `HEAD` ve `config` dosyaları oluşturularak kurulan bir depoda, onaysız çalışan `git status` config'teki komutu çalıştırırdı.
 - **`.git`:** `.git` içindeki dosyalar düzenlenemez, oluşturulamaz; sonraki git komutlarına kod çalıştırtabilirler.
@@ -88,6 +90,7 @@ Ana ajan (`orchestrator`) karmaşık veya çok adımlı bir alt görev başlatt�
 - Adım sınırı verilmemişse 15'tir; son 5 adımda bir dosya değiştiyse 5'er adım uzar, en çok 45'e kadar (`step_limit` audit olayı). `--max-steps` ile verilen sınır uzatılmaz. Token bütçesi ayrıca geçerlidir.
 - Kökteki `go.mod`'un modül adıyla başlayan bir yol (`uzun/aralik/a.go`), o adda bir klasör yoksa dosya araçlarında workspace yoluna (`aralik/a.go`) çevrilir ve modele bildirilir. Çevirme; rol yetkisi, kilitli sözleşme ve onay kartından önce yapılır.
 - `edit_file`'da `old_text` tutmazsa hata, istenen fonksiyonun dosyadaki gerçek satırlarını gösterir.
+- Satır ekleyen bir düzenlemede `old_text` birden çok yere uyuyorsa ya da var olan dosya için boşsa hata `append` seçeneğini önerir. Ölçümde yerel modeller dosyanın sonuna ekleme yaparken yalnızca `}` gönderip takıldı; dosyanın son satırları hazır verilince de onları yanlış kopyaladı. Yer tahmin edilip düzenleme kendiliğinden yapılmaz.
 - `old_text` yalnızca boş satırlarda ayrılıyorsa ya da satır sonları yerine `\n` karakterleri yazılmışsa düzenleme yine yapılır; metin dosyada tek bir yere uymalıdır ve kart gerçek farkı gösterir. Kaçışlı metinde kaçışsız bir tırnak varsa (oradaki `\n` bir dizginin parçası olabilir) tahmin yürütülmez, modele açıklayıcı hata döner.
 - `edit_file` bir Go dosyasını derlenmeyecek halde bırakırsa hatalı satırlar modele ve onay kartına yazılır; değişiklik yine yapılır.
 - Aynı dosyada araya başarılı bir düzenleme girmeden 4 düzenleme başarısız olursa oturum durur (`ErrNoProgress`); bu kural ana oturumda da geçerlidir.
