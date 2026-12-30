@@ -534,6 +534,11 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 				// Son testler düşerken ya da değişiklik test edilmeden verilen
 				// cevap bir kez sorgulanır; araya giren okumalar bunu silmez.
 				e.verify.asked, e.failNudged = true, true
+				if len(e.verify.failed) > 0 {
+					// Gerçek denemede qwen3:8b hiç düzenleme denemeden bıraktı ve
+					// iş güçlü modele hiç geçmedi; soruyu o yanıtlasın.
+					e.hard = true
+				}
 				e.messages = append(e.messages, llm.Message{Role: llm.RoleUser, Content: e.redact(problem)})
 				e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "unverified_answer", Detail: e.redact(problem)})
 				continue

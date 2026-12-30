@@ -76,25 +76,45 @@ func TestGiveUpPushUsesTheLatestRequest(t *testing.T) {
 	}
 }
 
-// Pes eden küçük modelin işi, testler geçene kadar güçlü modele geçer.
+// Testler düşerken bitirmeye kalkan küçük modelin işi, testler geçene kadar
+// güçlü modele geçer: gerçek denemede qwen3:8b dört koşunun ikisinde hiç
+// düzenleme denemeden bıraktı ve güçlü modele hiç sıra gelmedi.
 func TestGivingUpAsksForTheStrongModel(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("eski\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	test := toolCall("t", "cmd", `"go test ./..."`)
-	p := &signalProvider{scriptedProvider: scriptedProvider{replies: []llm.Message{
-		toolCall("e", "edit_file", `{"path":"a.txt","old_text":"eski","new_text":"yeni"}`), test, final("1"), final("2"), test, final("bitti"),
-	}}}
-	x := &editAndCheck{Executor: tools.NewWorkspaceRegistry(dir), checks: checkTools{results: []error{errExit, nil}}}
-	if _, err := New(p, x, nil, Config{Approver: approveAll{}}).Run(context.Background(), "düzelt"); err != nil {
-		t.Fatal(err)
-	}
-	var got []bool
-	for _, s := range p.got {
-		got = append(got, s.Stuck)
-	}
-	if want := []bool{false, false, false, false, true, false}; !slices.Equal(got, want) {
-		t.Errorf("stuck = %v, want %v", got, want)
+	test, bad := toolCall("t", "cmd", `"go test ./..."`), toolCall("e", "edit_file", `{"path":"a.txt","old_text":"yok","new_text":"yeni"}`)
+	edit := toolCall("e", "edit_file", `{"path":"a.txt","old_text":"eski","new_text":"yeni"}`)
+	for _, c := range []struct {
+		name    string
+		results []error
+		first   []llm.Message // ilk istek
+		next    []llm.Message // varsa ikinci istek
+		want    []bool
+	}{
+		{"no edit tried", []error{errExit, nil}, []llm.Message{test, final("1"), test, final("bitti")}, nil, []bool{false, false, true, false}},
+		{"only untested changes", nil, []llm.Message{edit, final("1"), final("2")}, nil, []bool{false, false, false}},
+		{"asked in an earlier request", []error{errExit}, []llm.Message{test, final("1"), final("2")}, []llm.Message{bad, final("3"), final("4")},
+			[]bool{false, false, true, false, false, true}},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("eski\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		p := &signalProvider{scriptedProvider: scriptedProvider{replies: append(slices.Clone(c.first), c.next...)}}
+		x := &editAndCheck{Executor: tools.NewWorkspaceRegistry(dir), checks: checkTools{results: c.results}}
+		e := New(p, x, nil, Config{Approver: approveAll{}})
+		if _, err := e.Run(context.Background(), "düzelt"); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if c.next != nil {
+			if _, err := e.Continue(context.Background(), "devam"); err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+		}
+		var got []bool
+		for _, s := range p.got {
+			got = append(got, s.Stuck)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: stuck = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
