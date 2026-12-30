@@ -135,6 +135,14 @@ Konsey projeyi yalnızca okur ve hiçbir kararı kendisi kesinleştirmez. Kilitl
 
 Ölçüm (altı ayrı pakette hata düzeltme, tek modelle ikişer, ikisi birlikte dört koşu): `qwen3:14b` tek başına 5 ve 4 paketi, `qwen3:8b` + `--strong-model qwen3:14b` 6, 6, 2 ve 0 paketi düzeltti; `qwen3:8b` tek başına hiçbirini düzeltemedi. Tek dosyalık işte ikisi de başardı, `qwen3:8b` daha hızlıydı. Çok dosyalı işlerde `--model qwen3:14b --timeout 5m` önerilir (yaklaşık 10 GB bellek): bir koşu, varsayılan 2 dakikalık yanıt süresi yetmediği için yarıda kaldı.
 
+Uzak Linux makinelerinde komut çalıştırmak için `~/.agentd/nodes.json` (env `AGENTD_NODES_CONFIG`) dosyasında makineyi tanımla:
+
+```json
+{"nodes": {"web": {"host": "deploy@10.0.1.24", "dir": "/srv/app", "workspaces": ["~/Developer/app"]}}}
+```
+
+Ajan o zaman `remote_exec` aracını görür; **uzak makinedeki her komut onayına gelir**, kart makineyi ve dizini gösterir. Bağlantıyı bilgisayarındaki `ssh` kurar: `~/.ssh/config`, ssh-agent ve anahtarların geçerlidir, parola sorulmaz. Makineye önce bir kez kendin `ssh` ile bağlanıp kimliğini doğrulamalısın; tanınmayan ya da kimliği değişmiş makineye bağlanılmaz. `workspaces` boşsa makine her projede görünür. Dosyalar kopyalanmaz: `edit_file` yalnızca yerel dosyaları değiştirir.
+
 Bir istek 15 model çağrısı yapabilir; dosyalar değişmeye devam ettikçe bu sınır 45'e kadar uzar. `--max-steps` verirsen o sayı kesindir.
 
 Oturum başına token bütçesi `--token-budget` ile verilir (varsayılan 100000, env `AGENTD_TOKEN_BUDGET`, 0: sınırsız). Her çağrıda sağlayıcının bildirdiği ile yerel tahminin büyüğü sayılır; bir sonraki çağrı bütçeyi aşacaksa yapılmaz ve oturum durur (`--resume` ile yeni bütçeyle sürdürülebilir). Bir alt ajan ya da plan görevi en fazla `--subagent-tokens` kadar harcar (varsayılan 30000, en az 3000, env `AGENTD_SUBAGENT_TOKENS`); bu, oturum bütçesini aşamaz, sohbetten başlatılan alt ajan ayrıca kalan bütçenin en fazla %30'unu alır. Sağlayıcı ile tahmin %5'ten fazla ayrışırsa audit'e bir kez `token_usage_drift` yazılır.

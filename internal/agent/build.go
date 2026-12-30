@@ -20,6 +20,7 @@ import (
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/mcp"
 	"github.com/syhgorath/agatha/internal/memory"
+	"github.com/syhgorath/agatha/internal/node"
 	"github.com/syhgorath/agatha/internal/proc"
 	"github.com/syhgorath/agatha/internal/redact"
 	"github.com/syhgorath/agatha/internal/router"
@@ -66,7 +67,10 @@ type Options struct {
 	LogDir string           // kırpılan çıktıların tam halinin yazıldığı dizin; "": yazılmaz
 	// MCP, kullanıcının MCP sunucu yapılandırmasıdır; nil: MCP kapalı. Bu
 	// workspace için tanımlı sunucular başlatılır, araçları kaydedilir.
-	MCP     *mcp.Config
+	MCP *mcp.Config
+	// Nodes, kullanıcının uzak SSH makineleridir; nil: remote_exec yok. Alt
+	// ajanlar ve salt okunur oturumlar uzak makineye erişemez.
+	Nodes   *node.Config
 	Version string // MCP sunucularına bildirilen istemci sürümü
 	// NoSubAgents, spawn_subagent aracını kapatır.
 	NoSubAgents bool
@@ -159,6 +163,11 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 		bash := newShell(root, "", o.Terminal, cfg.Redactor)
 		sess.close = append(sess.close, func() { bash.Close() })
 		registry.Register(bash)
+		if nodes := o.Nodes.ForWorkspace(root); len(nodes) > 0 {
+			remote := newRemote(nodes, o.Terminal, cfg.Redactor)
+			sess.close = append(sess.close, func() { remote.Close() })
+			registry.Register(remote)
+		}
 		if o.Store != nil {
 			registry.Register(&memtool.RememberTool{Store: o.Store, Workspace: root, SessionID: o.SessionID, Redactor: cfg.Redactor})
 		}
@@ -255,18 +264,36 @@ func newRouter(o Options, local llm.Provider, retry llm.RetryPolicy, onRetry fun
 func newShell(root, source string, terminal func(source, line string), r *redact.Redactor) *shell.BashTool {
 	bash := shell.New(root)
 	if terminal != nil {
-		s := &redact.Stream{Redactor: r}
-		bash.Output = func(text string, done bool) {
-			lines := s.Write(text)
-			if done {
-				lines = append(lines, s.Flush()...)
-			}
-			for _, l := range lines {
-				terminal(source, l)
-			}
-		}
+		bash.Output = redactedLines(source, terminal, r)
 	}
 	return bash
+}
+
+// newRemote, remote_exec aracını kurar; canlı çıktı düğümün adıyla iletilir.
+func newRemote(nodes []node.Node, terminal func(source, line string), r *redact.Redactor) *shell.RemoteTool {
+	t := &shell.RemoteTool{Nodes: nodes, Policy: security.NewEngine()}
+	if terminal != nil {
+		out := map[string]func(string, bool){}
+		for _, n := range nodes {
+			out[n.Name] = redactedLines("uzak "+n.Name, terminal, r)
+		}
+		t.Output = func(node, text string, done bool) { out[node](text, done) }
+	}
+	return t
+}
+
+// redactedLines, canlı çıktıyı satır satır ve maskelenmiş olarak iletir.
+func redactedLines(source string, terminal func(source, line string), r *redact.Redactor) func(text string, done bool) {
+	s := &redact.Stream{Redactor: r}
+	return func(text string, done bool) {
+		lines := s.Write(text)
+		if done {
+			lines = append(lines, s.Flush()...)
+		}
+		for _, l := range lines {
+			terminal(source, l)
+		}
+	}
 }
 
 // NewBreaker, varsayılan ayarlı sağlayıcı devre kesicisidir

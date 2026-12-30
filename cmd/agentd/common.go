@@ -18,6 +18,7 @@ import (
 	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/mcp"
+	"github.com/syhgorath/agatha/internal/node"
 	"github.com/syhgorath/agatha/internal/router"
 	"github.com/syhgorath/agatha/internal/store"
 )
@@ -26,6 +27,7 @@ import (
 type commonFlags struct {
 	baseURL, model, apiKeyEnv, reasoning           *string
 	logDir, auditPath, dbPath, logLevel, mcpConfig *string
+	nodesConfig                                    *string
 	timeout                                        *time.Duration
 	llmConcurrency, tokenBudget, contextTokens     *int
 	subAgentTokens                                 *int
@@ -55,6 +57,7 @@ func addCommonFlags(fl *flag.FlagSet) *commonFlags {
 		auditPath:      fl.String("audit-log", dataPath("audit.jsonl"), "JSONL audit log dosyası (boş: kapalı)"),
 		dbPath:         fl.String("db", envOr("AGENTD_DB_PATH", dataPath("agatha.db")), "SQLite veritabanı (boş: kapalı; env AGENTD_DB_PATH)"),
 		logLevel:       fl.String("log-level", envOr("AGENTD_LOG_LEVEL", "info"), "log seviyesi: debug|info|warn|error (env AGENTD_LOG_LEVEL)"),
+		nodesConfig:    fl.String("nodes-config", envOr("AGENTD_NODES_CONFIG", dataPath("nodes.json")), "uzak SSH makineleri (yoksa remote_exec kapalı; env AGENTD_NODES_CONFIG)"),
 		mcpConfig:      fl.String("mcp-config", envOr("AGENTD_MCP_CONFIG", dataPath("mcp.json")), "MCP sunucu yapılandırması (yoksa MCP kapalı; env AGENTD_MCP_CONFIG). Her oturum kendi sunucu süreçlerini açar"),
 	}
 }
@@ -65,6 +68,7 @@ type services struct {
 	audit  *audit.Logger
 	store  *store.Store // nil: --db boş
 	mcp    *mcp.Config
+	nodes  *node.Config
 	apiKey string
 	limit  llm.Semaphore
 	strong *agent.StrongModel // nil: yönlendirme kapalı
@@ -112,6 +116,10 @@ func (c *commonFlags) open(ctx context.Context, out io.Writer) (_ *services, cod
 	}
 	if s.mcp, err = mcp.Load(*c.mcpConfig); err != nil {
 		s.logger.Error("MCP yapılandırması okunamadı", "err", err)
+		return nil, 1
+	}
+	if s.nodes, err = node.Load(*c.nodesConfig); err != nil {
+		s.logger.Error("uzak makine yapılandırması okunamadı", "err", err)
 		return nil, 1
 	}
 	if *c.auditPath != "" {
@@ -166,7 +174,7 @@ func (c *commonFlags) options(s *services) agent.Options {
 	return agent.Options{
 		BaseURL: *c.baseURL, APIKey: s.apiKey, Model: *c.model, Timeout: *c.timeout,
 		ContextTokens: *c.contextTokens, LogDir: *c.logDir, ReasoningEffort: *c.reasoning, TokenBudget: *c.tokenBudget, SubAgentTokens: *c.subAgentTokens, Retry: &retryPolicy,
-		MCP: s.mcp, Version: Version, NoSubAgents: *c.noSubAgents, LLMLimit: s.limit,
+		MCP: s.mcp, Nodes: s.nodes, Version: Version, NoSubAgents: *c.noSubAgents, LLMLimit: s.limit,
 		Store: s.store, Audit: s.audit, Logger: s.logger, Strong: s.strong, Tier: router.Mode(*c.tier), Tag: *c.tag,
 	}
 }

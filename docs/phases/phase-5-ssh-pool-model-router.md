@@ -22,6 +22,15 @@ Bu fazın temel amacı, ajanın çalışma alanını tek bir yerel makineden SSH
 - **Akıllı Yük Yönlendirme:** Gelen isteklerin karmaşıklığı analiz edilerek yerel Ollama modelleri ile bulut tabanlı yüksek akıl yürütme LLM'leri arasında dinamik ve maliyet etkin bir yönlendirme mekanizması kurulur.
 ## 2. Mimari Bileşenler
 
+> **Uygulama notu (Faz 5c — uzak düğümler):** [`internal/node/node.go`](../../internal/node/node.go), [`internal/tools/shell/remote.go`](../../internal/tools/shell/remote.go).
+>
+> - `golang.org/x/crypto/ssh` yerine sistemdeki `ssh` programı kullanılır. Yeni bağımlılık gelmez, agentd özel anahtarı okumaz; `~/.ssh/config` (ProxyJump dahil), ssh-agent ve `known_hosts` olduğu gibi geçerlidir. Uzak bash, yereldekiyle aynı kalıcı kabuk koduyla sürülür.
+> - Düğümler yalnızca kullanıcının `~/.agentd/nodes.json` dosyasından gelir. Parola girişi, agent ve port yönlendirme kapalıdır; `StrictHostKeyChecking=yes` zorunludur. TOFU agentd'de yoktur: kullanıcı makineye ilk kez kendi terminalinden bağlanır.
+> - Uzakta salt okunur komutlar da onay ister. Oturum izni yalnızca aynı düğümde geçerlidir. Alt ajanlar, plan görevleri, konsey ve salt okunur oturumlar uzak makineye erişemez.
+> - Kopan bağlantı sonraki komutta yeniden kurulur. Yarım kalan komut yinelenmez; model, sonucunu denetlemesi için uyarılır. Kendiliğinden 1/3/10 sn'lik yeniden deneme yoktur.
+> - Henüz yok: dosya aktarma, tek çağrıyla birden çok düğümde çalıştırma, oturuma özel `/tmp/agentd-workspaces` dizini (komutlar düğümün `dir` dizininde çalışır).
+> - Testler geçici bir yerel `sshd` ile gerçek ssh üzerinden de koşar; başka bir makineyle denenmedi.
+
 ### Uzak SSH Düğüm Havuzu (`internal/ssh/pool.go`)
 
 - `golang.org/x/crypto/ssh` paketi üzerine kurgulanmış ed25519 anahtar tabanlı yetkilendirme mimarisi.
