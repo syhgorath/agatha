@@ -13,6 +13,18 @@ go build -o bin/agentd ./cmd/agentd
 ./bin/agentd --workspace /path/to/project "Bu repo ne yapıyor?"
 ```
 
+### macOS uygulaması
+
+Aynı kokpiti kendi penceresinde açan `Agatha.app`'i kendi Mac'inizde derleyip `~/Applications`'a kurun (Go ve Xcode komut satırı araçları yeter, hiçbir şey indirilmez):
+
+```bash
+make install-app
+```
+
+Kod değişince aynı komutu yeniden çalıştırın; açık uygulama kapatılıp yenisi açılır. Yalnızca paketi üretmek için `make app` (`dist/` altında uygulama ve zip'i). Pencere kapanınca oturumlar sürer; uygulamadan çıkınca `agentd` de durur, çalışan oturum varsa önce sorulur. Uygulama ayarlarını (`PATH`, `AGENTD_*`, API anahtarları) giriş kabuğunuzdan okur. Terminalde ya da servis olarak çalışan başka bir `agentd` varken açılmaz.
+
+### Sorun giderme
+
 Bir şey çalışmıyorsa önce kurulumu denetleyin. Komut hiçbir şeyi değiştirmez, modele istek göndermez; bulduğu her sorunun altına çözümünü yazar:
 
 ```bash

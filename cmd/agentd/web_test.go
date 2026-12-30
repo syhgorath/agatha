@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -66,5 +68,78 @@ func TestServeWebRefusesTheNetwork(t *testing.T) {
 	}
 	if _, err := os.Stat(socket); err == nil {
 		t.Error("socket left behind")
+	}
+}
+
+// Agatha.app çökerse stdin borusu kapanır; daemon geride kalıp soketi tutmaz.
+func TestServeStopsWhenStdinCloses(t *testing.T) {
+	dir, _ := os.MkdirTemp("/tmp", "agd")
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "s")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	stdin, parent := io.Pipe()
+	served := make(chan int, 1)
+	go func() {
+		served <- run(ctx, []string{"serve", "--until-stdin-closes", "--socket", socket, "--audit-log", "", "--db", filepath.Join(dir, "a.db")},
+			runEnv{stdin: stdin, stdout: io.Discard, stderr: io.Discard})
+	}()
+	for {
+		if _, err := os.Stat(socket); err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("daemon did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case <-served:
+		t.Fatal("stopped while stdin was open")
+	case <-time.After(200 * time.Millisecond):
+	}
+	parent.Close()
+	if code := <-served; code != 0 || ctx.Err() != nil {
+		t.Fatalf("code = %d, ctx = %v", code, ctx.Err())
+	}
+	if _, err := os.Stat(socket); err == nil {
+		t.Error("socket left behind")
+	}
+}
+
+// Pencere çökünce log borusu da kopar; daemon yine de temizliğini bitirir.
+func TestServeCleansUpWhenItsParentDies(t *testing.T) {
+	home, _ := os.MkdirTemp("/tmp", "agd")
+	defer os.RemoveAll(home)
+	cmd := exec.Command(os.Args[0], "serve", "--until-stdin-closes")
+	cmd.Env = append(os.Environ(), "AGENTD_TEST_MAIN=1", "HOME="+home, "AGENTD_SOCKET_PATH="+filepath.Join(home, "s"))
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = w
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	kill := time.AfterFunc(20*time.Second, func() { cmd.Process.Kill() })
+	defer kill.Stop()
+	for sc := bufio.NewScanner(logs); sc.Scan() && !strings.Contains(sc.Text(), "dinliyor"); {
+	}
+	pid := filepath.Join(home, ".agentd", "agentd.pid")
+	if _, err := os.Stat(pid); err != nil {
+		t.Fatal(err)
+	}
+	logs.Close()
+	stdin.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Errorf("exit: %v", err)
+	}
+	if _, err := os.Stat(pid); err == nil {
+		t.Error("pid file left behind")
 	}
 }

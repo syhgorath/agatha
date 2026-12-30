@@ -20,6 +20,9 @@
 > - `make dist`: macOS ve Linux için dört paket ve `SHA256SUMS`. goreleaser kullanılmaz; ek araç gerektirmez. CI her PR'da paketleri derler.
 > - `v*` etiketi push'lanınca [`release.yml`](../../.github/workflows/release.yml) testleri çalıştırır ve **taslak** sürüm açar; yayınlamak elle yapılır.
 > - Paketler imzalı değildir: tarayıcıyla indirilen macOS ikilisini Gatekeeper engeller (`xattr -d com.apple.quarantine agentd`).
+> - `make app` / `make install-app` ([`packaging/macos`](../../packaging/macos)): `Agatha.app`, `serve --web`'i başlatıp kokpiti bir WebKit penceresinde açan küçük bir Swift kabuğudur; kural içermez, Go tarafı CGO'suz ve bağımlılıksız kalır. Sürüm `VERSION` dosyasından gelir.
+> - Uygulama `agentd`'yi `--until-stdin-closes` ile başlatır: uygulama çökse bile `agentd` kapanır ve temizliğini bitirir.
+> - Uygulama yereldir (ad-hoc) imzalıdır ve yalnızca derlendiği işlemci türünde çalışır. Başka bir Mac'e gönderilirse Gatekeeper engeller; dağıtım için Apple Developer imzası ve noter onayı gerekir. Sürüm iş akışı bu yüzden uygulamayı yayınlamaz.
 > - launchd dosyasının biçimi `plutil` ile doğrulandı; servis olarak yüklenip denenmedi. systemd dosyası Linux'ta denenmedi.
 
 > **Uygulama notu (Faz 6c — planlar ve konsey kokpitte):** [`cmd/agentd/desk.go`](../../cmd/agentd/desk.go), [`internal/web/static/board.js`](../../internal/web/static/board.js).
