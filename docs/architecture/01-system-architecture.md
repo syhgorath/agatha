@@ -33,7 +33,7 @@ Sistem 6 bağımsız ancak birbiriyle sıkı tanımlanmış arayüzler (interfac
   - **Arayüzler:** Bölünmüş ekranlı TUI kokpiti (sol panel: ajan akışı ve onaylar, sağ panel: canlı PTY terminali) ve daemon API'sine bağlanan hafif Web arayüzü.
 5. **Katman 5: Uzak SSH Düğüm Orkestrasyonu, Sağlayıcı Adaptörleri & Web Kokpiti:**
   - Çoklu uzak sunucu üzerinde SSH/PTY oturum yönetimi ve tünelleme.
-  - Gerçek zamanlı WebSocket/REST API bağlantılı ve xterm.js destekli tarayıcı/masaüstü kokpiti.
+  - Tarayıcıda ya da macOS uygulamasında (`Agatha.app`) açılan kokpit; WebSocket ve xterm.js yerine akışlı HTTP kullanır (`internal/web`).
   - Ollama, OpenAI-uyumlu API'ler ve Anthropic Messages API gibi farklı bulut/yerel sağlayıcıları soyutlayan `Provider` arayüzü; çağrı bazlı retry/backoff/circuit-breaker, token bütçeleme ve akıllı çoklu model yönlendiricisi (Model Router).
 6. **Katman 6: Görsel Planlama Ağacı (DAG) & Beyin Fırtınası Konseyi:**
   - Kök -> Dal -> Yaprak hiyerarşisi ve `depends_on` çapraz bağımlılıkları ile karmaşık görevlerin yönlü devirsel olmayan grafik (DAG) olarak modellenmesi.
@@ -66,10 +66,12 @@ agatha/
 │   ├── mcp/                 # Model Context Protocol (MCP) istemci yöneticisi
 │   ├── security/            # Komut risk analizi ve izin politikası motoru
 │   ├── audit/               # Yapılandırılmış JSON denetim (audit) kayıt motoru
-│   ├── api/                 # REST & WebSocket kokpit sunucusu
+│   ├── web/                 # Web kokpiti: akışlı HTTP sunucusu ve gömülü sayfa
 │   └── tui/                 # Bölünmüş ekran terminal kokpiti (agentd tui)
 ├── pkg/
-│   └── sdk/                 # Harici eklenti/modül arayüzü
+│   └── sdk/                 # Harici eklenti/modül arayüzü (planlandı, yazılmadı)
+├── packaging/
+│   └── macos/               # Agatha.app: Swift pencere kabuğu, simge ve derleme betiği
 ├── configs/
 │   └── policy.default.yaml  # Varsayılan güvenlik ve model ayarları
 ├── go.mod
@@ -78,7 +80,7 @@ agatha/
 
 ### 3. Kritik Tasarım Kararları
 
-- **Minimal ve Denetlenmiş Bağımlılık:** Çekirdek sistem standart Go kütüphanesi üzerine kurulur; ancak işletim sistemi PTY emülasyonu (`creack/pty`), TUI (`golang.org/x/term`) ve gömülü web terminali (`xterm.js`) gibi düşük seviyeli zorunlu alanlar için lisansı denetlenmiş (MIT, BSD-2/3 veya Apache-2.0) minimal kütüphaneler istisna olarak kullanılacaktır. Saf Go SQLite sürücüsü `modernc.org/sqlite` ve bağımlılıkları BSD-3 / MIT lisanslıdır.
+- **Minimal ve Denetlenmiş Bağımlılık:** Çekirdek sistem standart Go kütüphanesi üzerine kurulur; ancak işletim sistemi PTY emülasyonu (`creack/pty`) ve TUI (`golang.org/x/term`) gibi düşük seviyeli zorunlu alanlar için lisansı denetlenmiş (MIT, BSD-2/3 veya Apache-2.0) minimal kütüphaneler istisna olarak kullanılacaktır. Saf Go SQLite sürücüsü `modernc.org/sqlite` ve bağımlılıkları BSD-3 / MIT lisanslıdır.
 - **İzolasyon:** Paralel çalışan ajanların birbirinin dosya değişikliklerini ezmemesi için her paralel görev otomatik oluşturulan bir `git worktree` dizininde izole edilecektir.
 - **Hibrit Model Yönlendirme (Model Routing):** Basit komutlar ve yerel işlemler için düşük gecikmeli yerel Ollama modelleri kullanılırken, yüksek akıl yürütme gerektiren karmaşık kod analizleri otomatize edilmiş yönlendirici kuralları ile bulut API modellerine (örn. Claude/GPT) aktarılacaktır.
 - **Soyut LLM Sağlayıcı (Provider) ve Adaptör Mimarisi:** Yerel Ollama, OpenAI-uyumlu API'ler ve Anthropic Messages API gibi farklı veri şemalarına sahip bulut sağlayıcıları tek bir soyut `Provider` arayüzü altında toplanacak; çağrı bazlı retry/backoff, circuit-breaker ve dinamik token bütçeleme mekanizmaları ile desteklenecektir.
@@ -86,7 +88,7 @@ agatha/
 - **Modüler Eklenti Sınırları (SDK):** Sistemi genişletmek isteyen geliştiriciler için core mimariyi bozmadan harici araçlar ve entegrasyonlar yazmayı sağlayan modüler `pkg/sdk/` katmanı sunulacaktır.
 - **3 Halkalı Bağlam Dilimleme (Context Slicing):** Büyük kod tabanlarında ve karmaşık DAG yapılarında token bütçesini korumak adına bağlam; yalnızca çekirdek hedef, doğrudan ebeveyn düğümler ve çıktı üreten bağımlılık halkaları üzerinden dinamik olarak dilimlenecek ve süzülecektir.
 - **İki Modlu İş Akışı (BRAINSTORM vs BUILD):** Sistem, fikirlerin tartışıldığı ve kararların Karar Defteri'ne işlendiği serbest fikir aşaması (BRAINSTORM) ile netleşen görevlerin otonom olarak kodlandığı ve test edildiği yürütme aşamasını (BUILD) kesin hatlarla ayıracaktır.
-- **Bottom-Up Derleme ve İnşa Sırası (v1 Baseline:** `arch-v1`**):** Paket bağımlılık yönü `internal/events/types -> internal/events -> internal/store -> internal/redact -> internal/security -> internal/llm -> internal/tools/fs -> internal/pty -> internal/tools/shell -> internal/engine -> cmd/agentd` sırasıyla ilerler ve mimari v1 seti `arch-v1` etiketiyle dondurulmuştur.
+- **Bottom-Up Derleme ve İnşa Sırası (v1 Baseline:** `arch-v1`**):** Paket bağımlılık yönü `internal/events/types -> internal/events -> internal/store -> internal/redact -> internal/security -> internal/llm -> internal/tools/fs -> internal/pty -> internal/tools/shell -> internal/engine -> cmd/agentd` sırasıyla ilerler ve mimarinin bu ilk sürümüne belgelerde `arch-v1` denir. Bu ad bir sürüm ya da paket değildir; aynı adla bir git etiketi henüz oluşturulmadı.
 ### 4. Kapsam Dışı Hedefler (Non-Goals)
 
 Projenin net sınırlarını belirlemek ve odak noktasını korumak adına aşağıdaki alanlar kapsam dışı bırakılmıştır:

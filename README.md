@@ -2,7 +2,7 @@
 
 Go ile yazılan, tek ikili dosya (single binary) olarak dağıtılan, yerel ve bulut modelleri birlikte kullanabilen otonom kodlama ajanı ve orkestrasyon platformu.
 
-> **Durum: Faz 6c-2.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
+> **Durum: Faz 6** (web kokpiti, paketleme ve macOS uygulaması hazır; eklenti SDK'sı yazılmadı). ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
 
 ## Hızlı başlangıç
 
@@ -12,6 +12,18 @@ Go 1.26+ ve OpenAI uyumlu bir uç nokta gerekir (varsayılan: yerel [Ollama](htt
 go build -o bin/agentd ./cmd/agentd
 ./bin/agentd --workspace /path/to/project "Bu repo ne yapıyor?"
 ```
+
+### macOS uygulaması
+
+Aynı kokpiti kendi penceresinde açan `Agatha.app`'i kendi Mac'inizde derleyip `~/Applications`'a kurun (Go ve Xcode komut satırı araçları yeter, hiçbir şey indirilmez):
+
+```bash
+make install-app
+```
+
+Kod değişince aynı komutu yeniden çalıştırın; açık uygulama kapatılıp yenisi açılır. Yalnızca paketi üretmek için `make app` (`dist/` altında uygulama ve zip'i). Pencere kapanınca oturumlar sürer; uygulamadan çıkınca `agentd` de durur, çalışan oturum varsa önce sorulur. Uygulama ayarlarını (`PATH`, `AGENTD_*`, API anahtarları) giriş kabuğunuzdan okur. Terminalde ya da servis olarak çalışan başka bir `agentd` varken açılmaz.
+
+### Sorun giderme
 
 Bir şey çalışmıyorsa önce kurulumu denetleyin. Komut hiçbir şeyi değiştirmez, modele istek göndermez; bulduğu her sorunun altına çözümünü yazar:
 
@@ -204,7 +216,7 @@ go test ./...
 - **Hibrit model yönlendirme:** Basit adımlar yerel Ollama'da, zor adımlar bulut modellerde (Anthropic, OpenAI uyumlu API'ler); ardışık hatalarda buluta yükseltme ve token bütçesi.
 - **Bağlam yönetimi:** Uzun çıktıları kırpma, bağlam %75 dolduğunda otomatik sıkıştırma, MCP sunucularından araç yükleme.
 - **Çoklu ajan:** Alt ajan delegasyonu, paralel görevler için ayrı `git worktree`, uzman departman rolleri, beyin fırtınası (BRAINSTORM) ve inşa (BUILD) modları, DAG tabanlı görev planı.
-- **Arayüzler:** Önce CLI, ardından bölünmüş ekran TUI kokpiti, son olarak xterm.js tabanlı web kokpiti.
+- **Arayüzler:** Önce CLI, bölünmüş ekran TUI kokpiti, web kokpiti ve kokpiti kendi penceresinde açan macOS uygulaması.
 
 Kapsam dışı: çok kiracılı bulut SaaS, tarayıcı otomasyonu / RPA.
 

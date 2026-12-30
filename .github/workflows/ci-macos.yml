@@ -50,3 +50,6 @@ jobs:
 
       - name: build
         run: CGO_ENABLED=0 go build -o /dev/null ./cmd/agentd
+
+      - name: Agatha.app
+        run: make app

@@ -5,10 +5,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 
 	"github.com/syhgorath/agatha/internal/agent"
@@ -38,8 +41,23 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	fl := flag.NewFlagSet("agentd serve", flag.ContinueOnError)
 	fl.SetOutput(env.stderr)
 	socket, webOn, webAddr, common := addServeFlags(fl)
+	// Yalnızca burada: servis dosyasında olsa daemon hemen kapanırdı.
+	untilEOF := fl.Bool("until-stdin-closes", false, "stdin kapanınca dur; daemon'ı başlatan program (ör. Agatha.app) kapanırsa daemon geride kalmaz")
 	if err := fl.Parse(args); err != nil {
 		return 2
+	}
+	if *untilEOF {
+		var stop context.CancelFunc
+		ctx, stop = context.WithCancel(ctx)
+		defer stop()
+		// Başlatan program çökerse log borusu da kopar. SIGPIPE yakalanmazsa
+		// ilk log satırı agentd'yi temizliğini yapmadan öldürür. Ignore
+		// kullanılmaz: çalıştırılan komutlara miras kalırdı.
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+		go func() {
+			_, _ = io.Copy(io.Discard, env.stdin)
+			stop()
+		}()
 	}
 	svc, code := common.open(ctx, env.stderr)
 	if svc == nil {

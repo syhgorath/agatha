@@ -39,7 +39,7 @@
 ### Faz 6 dilimleri (sıra önerisi)
 
 - **6a — web kokpiti:** `agentd serve --web`; görev başlatma, canlı adımlar ve çıktı, onay, iptal, sürdürme (`internal/web`); uygulandı.
-- **6b — `agentd doctor` ve paketleme:** sistem tanısı, macOS/Linux için çapraz derleme, launchd/systemd dosyaları (`agentd doctor`, `agentd service`, `make dist`); uygulandı.
+- **6b — `agentd doctor` ve paketleme:** sistem tanısı, macOS/Linux için çapraz derleme, launchd/systemd dosyaları (`agentd doctor`, `agentd service`, `make dist`), macOS uygulaması (`make install-app`); uygulandı.
 - **6c — planlar ve konsey kokpitte:** plan grafiği, görev kartları, konsey turları ve karar defteri (`cmd/agentd/desk.go`, `internal/web/static/board.js`); uygulandı.
 - **6c-2 — görev bazlı sohbet ve referans damıtma:** tek bir görev üzerine yalıtılmış sohbet; web, GitHub, proje dosyası ve metin kaynaklarının özeti (`internal/reference`, `internal/engine/talk.go`, `internal/planner/talk.go`); uygulandı. Ekran görüntüsü yok: görsel okuyan bir model gerekir.
 - **6d — eklenti SDK (`pkg/sdk`):** MCP sunucuları aynı ihtiyacı bugün karşılıyor; gerekip gerekmediği önce tartışılmalı.

@@ -17,6 +17,9 @@ import (
 // ~/.agentd/agatha.db) kullanıp gerçek ev dizinine yazmasını önler.
 func TestMain(m *testing.M) {
 	mcptest.MaybeRun() // MCP testlerinde bu ikili sahte MCP sunucusu olarak da başlatılır
+	if os.Getenv("AGENTD_TEST_MAIN") != "" {
+		main() // ayrı süreç gerektiren testler gerçek agentd'yi böyle başlatır
+	}
 	home, err := os.MkdirTemp("", "agentd-test-home-*")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
