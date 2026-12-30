@@ -7,6 +7,7 @@ Bu doküman, sistemin dağıtık mimariye geçişini sağlayan Uzak SSH Düğüm
 > - İki katman vardır: varsayılan model (`--model`) ve isteğe bağlı güçlü model (`--strong-model`). Güçlü model verilmezse yönlendirme kapalıdır. İkisi aynı sunucuda ya da güçlü olan başka bir OpenAI uyumlu adreste (`--strong-url`, `--strong-api-key-env`) olabilir. Anthropic'in kendi API'si için adaptör henüz yoktur.
 > - Kural sırası: art arda 2 başarısızlık → etiket (`--tag architecture|security`) → 6.000 token üstü → 2.500 token ve üstünde son 3 turda 3 düzenleme → aksi halde varsayılan model. `plan new`, konsey ve `architect` görevleri `architecture`, `reviewer` görevleri `security` etiketini kendiliğinden alır.
 > - Başarısızlık nedeniyle güçlü modele geçen istek, düşen testler geçene kadar onda kalır. Ölçümde iş iki model arasında gidip geldiği için dağılıyordu.
+> - Testler düşerken pes eden modelin işi de (`gave_up`) testler geçene kadar güçlü modele geçer.
 > - Başarısızlık sayısına belgedekinden fazlası girer: bozuk araç çağrısı, boş ya da uydurma yanıt ve aynı dosyada başarısız düzenleme. Gerçek denemede 8B modelin takıldığı yer sunucu hataları değil bunlardı.
 > - Seçilen sunucu yeniden denemelere rağmen yanıt vermezse (429, 5xx, bağlantı) diğer model denenir. Kalıcı hata (ör. yanlış anahtar) yedeğe geçirmez, kullanıcıya gösterilir. `--model-tier local|strong` kilitler; kilitliyken yedeğe geçilmez.
 > - Uzak güçlü modele giden mesajlar gizli bilgi filtresinden geçer, ama okunan proje dosyaları oraya gider; oturum başında uyarı yazılır. Uzak adres `https` olmalıdır.
