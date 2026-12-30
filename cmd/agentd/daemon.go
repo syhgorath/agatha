@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -51,6 +52,19 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	// sunucu çökükse yeni oturumlar beklemeden hata alır.
 	breaker := agent.NewBreaker()
 	build := func(ctx context.Context, req daemon.Message, id string, ap security.Approver, bus *events.Bus, terminal func(source, line string)) (daemon.Runner, string, func(), error) {
+		if req.Op != "" {
+			root, err := filepath.Abs(req.Workspace)
+			if err != nil {
+				return nil, "", nil, err
+			}
+			j := &job{common: common, svc: svc, root: root, bus: bus, logger: logger.With("session", id), id: id,
+				approver: ap, model: req.Model, breaker: breaker, terminal: terminal}
+			b, err := j.board(ctx, req)
+			if err != nil {
+				return nil, "", nil, err
+			}
+			return b, root, func() {}, nil
+		}
 		m := *common.model
 		if req.Model != "" {
 			m = req.Model
@@ -83,7 +97,7 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 		return sess.Engine, sess.Workspace, sess.Close, nil
 	}
 
-	srv, err := daemon.Listen(daemon.Config{SocketPath: *socket, Build: build, Store: st, Logger: logger})
+	srv, err := daemon.Listen(daemon.Config{SocketPath: *socket, Build: build, Board: boardFunc(svc), Store: st, Logger: logger})
 	if err != nil {
 		logger.Error("daemon başlatılamadı", "socket", *socket, "err", err)
 		return 1

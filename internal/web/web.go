@@ -94,9 +94,23 @@ func (s *Server) handler() http.Handler {
 			Prompt    string `json:"prompt"`
 			Workspace string `json:"workspace"`
 			ReadOnly  bool   `json:"read_only"`
+			Op        string `json:"op"`
+			RecordID  string `json:"record_id"`
 		}
 		if decode(w, r, &b) {
-			s.stream(w, r, daemon.Message{Type: daemon.TypeStart, Prompt: b.Prompt, Workspace: expandHome(b.Workspace), ReadOnly: b.ReadOnly, Replay: true})
+			s.stream(w, r, daemon.Message{Type: daemon.TypeStart, Prompt: b.Prompt, Workspace: expandHome(b.Workspace), ReadOnly: b.ReadOnly, Op: b.Op, RecordID: b.RecordID, Replay: true})
+		}
+	})
+	api.HandleFunc("POST /api/board", func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Workspace string   `json:"workspace"`
+			Op        string   `json:"op"`
+			RecordID  string   `json:"record_id"`
+			Args      []string `json:"args"`
+			Deep      bool     `json:"deep"`
+		}
+		if decode(w, r, &b) {
+			s.once(w, daemon.Message{Type: daemon.TypeBoard, Workspace: expandHome(b.Workspace), Op: b.Op, RecordID: b.RecordID, Args: b.Args, Deep: b.Deep})
 		}
 	})
 	api.HandleFunc("POST /api/sessions/{id}/resume", func(w http.ResponseWriter, r *http.Request) {

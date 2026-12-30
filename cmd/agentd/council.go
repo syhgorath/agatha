@@ -1,21 +1,15 @@
 package main
 
 import (
-	"cmp"
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"github.com/syhgorath/agatha/internal/agent"
 	"github.com/syhgorath/agatha/internal/council"
-	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/events"
-	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/store"
 	"github.com/syhgorath/agatha/internal/tui"
 )
@@ -48,7 +42,7 @@ func runCouncil(ctx context.Context, args []string, env runEnv) int {
 	common := addCommonFlags(fl)
 	workspace := fl.String("workspace", ".", "çalışma dizini (workspace root)")
 	councilID := fl.String("council", "", "konsey kimliği (boş: en yeni konsey)")
-	cmd, rest, code := parseCommand(fl, args, map[string][2]int{"new": {1, 99}, "say": {1, 99}, "show": {}, "list": {}, "decide": {1, 99}, "amend": {2, 99}, "reject": {1, 99}, "lock": {}})
+	cmd, rest, code := parseCommand(fl, args, withCommands(councilArgs, map[string][2]int{"new": {1, 99}, "say": {1, 99}, "show": {}, "list": {}, "lock": {}}))
 	if cmd == "" {
 		return code
 	}
@@ -69,20 +63,15 @@ func runCouncil(ctx context.Context, args []string, env runEnv) int {
 		return code
 	}
 	defer svc.Close()
-	// Kullanıcının yazdıkları da veritabanına ve modele gider.
-	secrets := agent.NewRedactor(svc.apiKey, svc.strong)
-	for i := range rest {
-		rest[i], _ = secrets.Redact(rest[i])
-	}
-	c := &councilRun{common: common, svc: svc, root: root, env: env}
+	redactAll(svc, rest)
+	bus := events.NewBus()
+	subscribeLogs(bus, svc.logger)
+	j := &job{common: common, svc: svc, root: root, bus: bus, logger: svc.logger, id: newSessionID(),
+		step: func(text string) { svc.logger.Info("konsey", "adım", text) }}
 
 	switch cmd {
 	case "new":
-		s := &council.Session{Topic: strings.TrimSpace(strings.Join(rest, " "))}
-		if err := c.round(ctx, s, ""); err != nil {
-			return fail(err)
-		}
-		rec, err := svc.store.CreateCouncil(ctx, root, s)
+		rec, err := j.newCouncil(ctx, strings.Join(rest, " "))
 		if err != nil {
 			return fail(err)
 		}
@@ -115,23 +104,11 @@ func runCouncil(ctx context.Context, args []string, env runEnv) int {
 	s := rec.Session
 	if cmd == "say" {
 		message := strings.Join(rest, " ")
-		switch in := council.ParseIntent(message); in.Kind {
-		case council.Lock:
-			cmd = "lock"
-		case council.Approve:
-			open := s.Open()
-			switch {
-			case len(in.IDs) > 0:
-				cmd, rest = "decide", in.IDs
-			case len(open) == 0:
-				return fail(errors.New("onay bekleyen karar yok"))
-			case in.All || len(open) == 1:
-				cmd, rest = "decide", open
-			default:
-				return fail(fmt.Errorf("hangi kararı onaylıyorsun? Açık olanlar: %s (örnek: agentd council decide %s)", strings.Join(open, ", "), open[0]))
-			}
-		default:
-			if err := c.round(ctx, s, message); err != nil {
+		if cmd, rest, err = councilIntent(s, message); err != nil {
+			return fail(err)
+		}
+		if cmd == "say" {
+			if err := j.talk(ctx, s, message); err != nil {
 				return fail(err)
 			}
 			if err := svc.store.SaveCouncil(ctx, rec); err != nil {
@@ -152,102 +129,18 @@ func runCouncil(ctx context.Context, args []string, env runEnv) int {
 		printLedger(env.stdout, rec)
 		return 0
 	case "lock":
-		return c.lock(ctx, rec)
-	case "decide":
-		err = s.Decide(time.Now(), rest...)
-	case "amend":
-		err = s.Amend(time.Now(), rest[0], strings.Join(rest[1:], " "))
-	case "reject":
-		err = s.Reject(rest[0], strings.Join(rest[1:], " "))
+		plan, err := j.lock(ctx, rec)
+		if err != nil {
+			return fail(err)
+		}
+		printPlan(env.stdout, plan)
+		fmt.Fprintln(env.stderr, "\nKonsey kilitlendi. Hiçbir görev çalıştırılmadı. Planı beğendiysen: agentd plan approve, sonra: agentd plan run")
+		return 0
 	}
-	if err == nil {
-		err = svc.store.SaveCouncil(ctx, rec)
-	}
-	if err != nil {
+	if err := changeCouncil(ctx, svc.store, rec, cmd, rest); err != nil {
 		return fail(err)
 	}
 	printLedger(env.stdout, rec)
-	return 0
-}
-
-type councilRun struct {
-	common *commonFlags
-	svc    *services
-	root   string
-	env    runEnv
-}
-
-// withEngine, tek bir konuşmacı için temiz bağlamlı, salt okunur bir oturum
-// açar. MCP araçları kapalıdır: konsey yalnızca projeyi okur.
-func (c *councilRun) withEngine(ctx context.Context, fn func(*engine.Engine) error) error {
-	bus := events.NewBus()
-	subscribeLogs(bus, c.svc.logger)
-	o := c.common.options(c.svc)
-	o.SessionID, o.Workspace, o.ReadOnly, o.NoSubAgents, o.Bus, o.MCP = newSessionID(), c.root, true, true, bus, nil
-	o.Tag = cmp.Or(o.Tag, llm.TagArchitecture)
-	sess, err := agent.Build(ctx, o)
-	if err != nil {
-		return err
-	}
-	defer sess.Close()
-	return fn(sess.Engine)
-}
-
-// round, bir tur konuşturur: önce araştırmacı, sonra kontrolcü. Biri
-// kullanılabilir bir cevap yazmazsa oturum değişmez.
-func (c *councilRun) round(ctx context.Context, s *council.Session, user string) error {
-	if err := s.CanTalk(); err != nil {
-		return err
-	}
-	var p *council.Proposal
-	var r *council.Review
-	c.svc.logger.Info("konsey", "tur", len(s.Rounds)+1, "konuşan", "araştırmacı")
-	if err := c.withEngine(ctx, func(e *engine.Engine) (err error) {
-		p, err = e.CouncilPropose(ctx, s, user)
-		return err
-	}); err != nil {
-		return fmt.Errorf("araştırmacı turu tamamlayamadı, hiçbir şey kaydedilmedi: %w", err)
-	}
-	c.svc.logger.Info("konsey", "tur", len(s.Rounds)+1, "konuşan", "kontrolcü")
-	if err := c.withEngine(ctx, func(e *engine.Engine) (err error) {
-		r, err = e.CouncilReview(ctx, s, user, p)
-		return err
-	}); err != nil {
-		return fmt.Errorf("kontrolcü turu tamamlayamadı, hiçbir şey kaydedilmedi: %w", err)
-	}
-	return s.AddRound(user, p, r)
-}
-
-// lock, onaylı kararlardan görev planı yazdırır ve konseyi kapatır. Plan
-// onay bekler: görevler ancak "agentd plan approve" ve "run" ile çalışır.
-func (c *councilRun) lock(ctx context.Context, rec *store.CouncilRecord) int {
-	s := rec.Session
-	fail := func(err error) int {
-		fmt.Fprintln(c.env.stderr, err)
-		return 1
-	}
-	if err := s.CanLock(); err != nil {
-		return fail(err)
-	}
-	c.svc.logger.Info("konsey", "adım", "onaylı kararlardan plan yazılıyor")
-	var plan *store.PlanRecord
-	err := c.withEngine(ctx, func(e *engine.Engine) error {
-		p, _, err := e.DraftPlan(ctx, s.Request())
-		if err != nil {
-			return err
-		}
-		p.Request = s.Topic
-		if err := p.ApplyRules(s.Rules()); err != nil {
-			return err
-		}
-		plan, err = c.svc.store.LockCouncil(ctx, rec, p)
-		return err
-	})
-	if err != nil {
-		return fail(fmt.Errorf("plan kilitlenmedi, konsey açık kaldı: %w", err))
-	}
-	printPlan(c.env.stdout, plan)
-	fmt.Fprintln(c.env.stderr, "\nKonsey kilitlendi. Hiçbir görev çalıştırılmadı. Planı beğendiysen: agentd plan approve, sonra: agentd plan run")
 	return 0
 }
 

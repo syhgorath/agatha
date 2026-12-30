@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agatha</title>
 <link rel="stylesheet" href="style.css">
+<script src="board.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -25,9 +26,18 @@
       <input id="workspace" required placeholder="~/Developer/proje" autocomplete="off" spellcheck="false">
       <label for="prompt">Ne yapılsın?</label>
       <textarea id="prompt" rows="5" required></textarea>
-      <label class="check"><input id="readonly" type="checkbox"> Yalnızca incele, hiçbir şeyi değiştirme</label>
+      <fieldset>
+        <legend>Nasıl başlansın?</legend>
+        <label class="check"><input type="radio" name="mode" value="" checked> Hemen yap</label>
+        <label class="check"><input type="radio" name="mode" value="plan_new"> Önce görevlere böl, ben onaylayınca çalışsın (plan)</label>
+        <label class="check"><input type="radio" name="mode" value="council_new"> Önce tartışalım, kararları ben vereyim (konsey)</label>
+      </fieldset>
+      <label class="check" id="readonly-row"><input id="readonly" type="checkbox"> Yalnızca incele, hiçbir şeyi değiştirme</label>
       <button type="submit">Başlat</button>
+      <div id="records"></div>
     </form>
+    <svg id="graph" hidden></svg>
+    <div id="board"></div>
     <div id="log"></div>
     <div id="approval"></div>
   </section>

@@ -40,6 +40,7 @@ const CheckpointRetention = 7 * 24 * time.Hour
 // Options, bir oturumun kurulum ayarlarıdır.
 type Options struct {
 	SessionID string
+	ParentID  string // başka bir oturumun parçasıysa onun kimliği; listede ayrıca görünmez
 	Workspace string // mutlak ya da göreli; çözümlenir
 
 	BaseURL  string
@@ -128,7 +129,7 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 
 	sess := &Session{Workspace: root}
 	cfg := engine.Config{
-		SessionID: o.SessionID, Workspace: root, Provider: "openai-compatible",
+		SessionID: o.SessionID, ParentID: o.ParentID, Workspace: root, Provider: "openai-compatible",
 		MaxSteps: o.MaxSteps, Model: o.Model, Approver: o.Approver, Audit: o.Audit,
 		Redactor: NewRedactor(o.APIKey, o.Strong), Tag: o.Tag,
 		OwnerPID: os.Getpid(), Logger: o.Logger, ReadOnly: o.ReadOnly,

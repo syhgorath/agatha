@@ -16,6 +16,7 @@ const key = sessionStorage.getItem("key") || "";
 let current = null; // izlenen oturum
 let stream = null; // AbortController
 let sessions = [];
+let running = {}; // izlenen oturumun started mesajı
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -85,6 +86,9 @@ function drawSessions() {
 // --- görünüm
 
 function clear() {
+  board = null;
+  $("board").replaceChildren();
+  $("work").append($("approval"));
   $("log").replaceChildren();
   $("approval").replaceChildren();
   $("terminal").replaceChildren();
@@ -116,6 +120,7 @@ function showForm() {
   $("task").hidden = false;
   $("prompt").focus();
   drawSessions();
+  records();
 }
 
 // --- akış
@@ -162,6 +167,8 @@ async function read(r, id, mine) {
 
 const STATE = { THINKING: "Düşünüyor", EXECUTING: "Çalıştırıyor", WAITING_APPROVAL: "Onayını bekliyor", COMPLETED: "Bitti", ERROR: "Hata" };
 
+const OP = { plan_new: "Plan yazılıyor", plan_run: "Plan çalışıyor", council_new: "Konsey konuşuyor", council_say: "Konsey konuşuyor", council_lock: "Plan yazılıyor" };
+
 function show(m) {
   switch (m.type) {
     case "started":
@@ -169,7 +176,10 @@ function show(m) {
       $("task").hidden = true;
       $("cancel").hidden = false;
       current = m.session_id;
-      if (m.prompt) say("user", m.prompt);
+      running = m;
+      $("state").textContent = OP[m.op] || "";
+      if (m.record_id) openRecord(m.workspace, m.op, m.record_id, true);
+      else if (m.prompt) say("user", m.prompt);
       refresh();
       break;
     case "event": event(m.event); break;
@@ -181,16 +191,31 @@ function show(m) {
       break;
     case "result":
       finish("Bitti");
+      if (m.record_id) {
+        settle(m, [["", m.answer], ["warn", m.warning]]);
+        break;
+      }
       say("answer", m.answer || "");
       if (m.warning) say("warn", m.warning);
       break;
     case "error":
       if (m.code === "ERR_SESSION_FAILED") {
         finish("Yarıda kaldı");
-        say("bad", "Oturum bitmeden durdu: " + m.error);
-        resumeButton(m.session_id);
+        const text = /context canceled/.test(m.error) ? "Oturum iptal edildi." : "Oturum bitmeden durdu: " + m.error;
+        if (running.op === "council_say") drafts.set("say", running.prompt); // tur kaydedilmedi, yazdığın kaybolmasın
+        if (m.record_id) {
+          settle(m, [["bad", text]]);
+          break;
+        }
+        say("bad", text);
+        if (!running.op) resumeButton(m.session_id); // plan ve konsey kendi ekranından yeniden başlatılır
       } else notice(m.error);
   }
+}
+
+// settle, plan ya da konsey işlemi bitince kaydın son halini gösterir.
+function settle(m, outcome) {
+  openRecord(running.workspace, m.op, m.record_id, false, outcome).then(() => $("board").scrollIntoView({ block: "start" }));
 }
 
 function finish(text) {
@@ -202,10 +227,13 @@ function finish(text) {
 function event(ev) {
   const p = ev.payload, sub = ev.trace_id !== ev.session_id;
   if (ev.kind === "StateChanged" && !sub) {
-    $("state").textContent = (STATE[p.to] || p.to) + (p.step ? ", adım " + p.step : "");
+    if (!running.op) $("state").textContent = (STATE[p.to] || p.to) + (p.step ? ", adım " + p.step : "");
     if (p.to !== "WAITING_APPROVAL" && p.from === "WAITING_APPROVAL") $("approval").replaceChildren();
   } else if (ev.kind === "ToolCallRequested") {
     say("tool", (sub ? "alt ajan · " : "") + toolLine(p.tool, p.arguments));
+  } else if (ev.kind === "NodeStatusChanged") {
+    if (p.to === "BUILDING" || p.to === "FAILED") say("note", p.node + " " + p.title + ": " + (TASK[p.to] || p.to) + (p.note ? " (" + p.note + ")" : ""));
+    reloadSoon();
   } else if (ev.kind === "ContextCompacted") {
     say("note", "Konuşma uzadığı için eski adımlar özetlendi.");
   }
@@ -343,16 +371,20 @@ $("task").onsubmit = async (ev) => {
   notice("");
   try {
     localStorage.setItem("workspace", $("workspace").value);
-    if (await follow(null, "POST", "sessions", { workspace: $("workspace").value.trim(), prompt: $("prompt").value.trim(), read_only: $("readonly").checked })) $("prompt").value = "";
+    if (await follow(null, "POST", "sessions", { workspace: $("workspace").value.trim(), prompt: $("prompt").value.trim(), read_only: $("readonly").checked, op: mode() || undefined })) $("prompt").value = "";
   } catch (e) {
     notice(e.message);
   } finally {
     if (b) b.disabled = false;
   }
 };
+const mode = () => document.querySelector("[name=mode]:checked").value;
+for (const r of document.querySelectorAll("[name=mode]")) r.onchange = () => { $("readonly-row").hidden = mode() !== ""; };
+$("workspace").onchange = records;
 $("workspace").value = localStorage.getItem("workspace") || "";
 if (key) {
   refresh();
+  records();
   setInterval(() => { if (!document.hidden) refresh(); }, 4000);
 } else {
   notice("Adres eksik: `agentd serve --web` komutunun terminalde yazdığı adresin tamamını aç.");

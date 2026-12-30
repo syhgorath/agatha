@@ -43,10 +43,14 @@ type Runner interface {
 // terminal, komut çıktısının maskelenmiş satırlarını alır.
 type BuildFunc func(ctx context.Context, req Message, sessionID string, approver security.Approver, bus *events.Bus, terminal func(source, line string)) (r Runner, workspace string, closeFn func(), err error)
 
+// BoardFunc, model gerektirmeyen bir plan ya da konsey isteğini yanıtlar.
+type BoardFunc func(ctx context.Context, req Message) (Message, error)
+
 // Config, sunucu ayarlarıdır.
 type Config struct {
 	SocketPath    string
 	Build         BuildFunc
+	Board         BoardFunc    // nil: plan ve konsey kapalı
 	Store         *store.Store // nil: list yalnızca canlı oturumları gösterir
 	Timing        Timing
 	ShutdownGrace time.Duration // kapanışta oturumların bitmesi için beklenen süre
@@ -169,6 +173,12 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		} else {
 			reply(Message{Type: TypeError, Code: ErrCodeNotFound, Error: "no running session " + first.SessionID})
 		}
+	case TypeBoard:
+		m, err := s.board(ctx, first)
+		if err != nil {
+			m = Message{Type: TypeError, Code: ErrCodeBadReq, Error: err.Error()}
+		}
+		reply(m)
 	case TypeApprove:
 		s.approve(first, reply)
 	case TypeStart, TypeResume:
@@ -243,6 +253,38 @@ func (s *Server) approve(m Message, reply func(Message)) {
 	reply(Message{Type: TypeOK})
 }
 
+func (s *Server) board(ctx context.Context, req Message) (Message, error) {
+	if s.cfg.Board == nil || req.Workspace == "" {
+		return Message{}, errors.New("workspace is required and the daemon must support plans")
+	}
+	m, err := s.cfg.Board(ctx, req)
+	m.Type = TypeBoard
+	return m, err
+}
+
+// checkOp, plan ya da konsey işlemi başlatan isteği denetler. Proje kilidini
+// yalnızca plan çalıştırmak ister; ne okuyacağını istemci değil daemon söyler.
+func checkOp(req *Message) error {
+	switch req.Op {
+	case OpPlanNew, OpCouncilNew:
+		req.RecordID = ""
+	case OpPlanRun, OpCouncilSay, OpCouncilLock:
+		if req.RecordID == "" {
+			return errors.New("record_id is required")
+		}
+	default:
+		return fmt.Errorf("unknown op %q", req.Op)
+	}
+	req.ReadOnly = req.Op != OpPlanRun
+	switch req.Op { // metin istemezler; oturumun başlığı olur
+	case OpPlanRun:
+		req.Prompt = "Planı çalıştır"
+	case OpCouncilLock:
+		req.Prompt = "Planı kilitle"
+	}
+	return nil
+}
+
 var errBusy = errors.New("workspace is in use by another session")
 
 func (s *Server) start(ctx context.Context, req Message) (*session, error) {
@@ -256,8 +298,13 @@ func (s *Server) start(ctx context.Context, req Message) (*session, error) {
 		if s.get(req.SessionID) != nil {
 			return nil, fmt.Errorf("session %s is already running in this daemon", req.SessionID)
 		}
-		id = req.SessionID
+		id, req.Op = req.SessionID, ""
 	default:
+		if req.Op != "" {
+			if err := checkOp(&req); err != nil {
+				return nil, err
+			}
+		}
 		if req.Prompt == "" || req.Workspace == "" {
 			return nil, errors.New("prompt and workspace are required")
 		}
@@ -274,7 +321,7 @@ func (s *Server) start(ctx context.Context, req Message) (*session, error) {
 	}
 
 	bus := events.NewBus()
-	for _, k := range []types.Kind{types.KindStateChanged, types.KindToolCallRequested, types.KindContextCompacted} {
+	for _, k := range []types.Kind{types.KindStateChanged, types.KindToolCallRequested, types.KindContextCompacted, types.KindNodeStatusChanged} {
 		bus.Subscribe(k, func(_ context.Context, ev types.Envelope) error {
 			ss.broadcast(Message{Type: TypeEvent, Event: &ev})
 			return nil
@@ -286,7 +333,7 @@ func (s *Server) start(ctx context.Context, req Message) (*session, error) {
 		cancel()
 		return nil, err
 	}
-	ss.workspace, ss.prompt = workspace, req.Prompt
+	ss.workspace, ss.prompt, ss.op, ss.record = workspace, req.Prompt, req.Op, req.RecordID
 	if old := s.finished(id); old != nil { // sürdürülen oturum: önceki kısmın görünümü kaybolmasın
 		ss.prompt = strings.TrimSpace(old.prompt + "\n" + req.Prompt)
 		ss.events, ss.output = slices.Clone(old.events), slices.Clone(old.output)
@@ -319,6 +366,9 @@ func (s *Server) start(ctx context.Context, req Message) (*session, error) {
 			final = Message{Type: TypeError, Code: ErrCodeFailed, Status: store.StatusAbandoned, Error: err.Error()}
 		case err != nil:
 			final = Message{Type: TypeError, Code: ErrCodeFailed, Status: store.StatusFailed, Error: err.Error()}
+		}
+		if r, ok := runner.(interface{ Record() (op, id string) }); ok {
+			final.Op, final.RecordID = r.Record()
 		}
 		// Önce kayıt silinir: son mesajı alan istemci aynı workspace'te hemen
 		// yeni oturum açabilmeli, iptali de "çalışan oturum yok" almalı.
