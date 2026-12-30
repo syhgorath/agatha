@@ -17,6 +17,7 @@ import (
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/store"
+	"github.com/syhgorath/agatha/internal/web"
 )
 
 func defaultSocket() string { return envOr("AGENTD_SOCKET_PATH", dataPath("agentd.sock")) }
@@ -27,6 +28,8 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	fl := flag.NewFlagSet("agentd serve", flag.ContinueOnError)
 	fl.SetOutput(env.stderr)
 	socket := fl.String("socket", defaultSocket(), "Unix domain socket yolu (env AGENTD_SOCKET_PATH)")
+	webOn := fl.Bool("web", envOr("AGENTD_WEB_ENABLED", "") == "true", "web kokpitini de aç; adresi başlarken yazılır (env AGENTD_WEB_ENABLED=true)")
+	webAddr := fl.String("web-addr", envOr("AGENTD_WEB_ADDR", web.DefaultAddr), "web kokpitinin adresi; yalnızca bu bilgisayar (env AGENTD_WEB_ADDR)")
 	common := addCommonFlags(fl)
 	if err := fl.Parse(args); err != nil {
 		return 2
@@ -41,7 +44,7 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	// Tüm oturumlar aynı sağlayıcıyı kullandığı için devre kesici paylaşılır:
 	// sunucu çökükse yeni oturumlar beklemeden hata alır.
 	breaker := agent.NewBreaker()
-	build := func(ctx context.Context, req daemon.Message, id string, ap security.Approver, bus *events.Bus) (daemon.Runner, string, func(), error) {
+	build := func(ctx context.Context, req daemon.Message, id string, ap security.Approver, bus *events.Bus, terminal func(source, line string)) (daemon.Runner, string, func(), error) {
 		m := *common.model
 		if req.Model != "" {
 			m = req.Model
@@ -63,7 +66,7 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 		}
 		o := common.options(svc)
 		o.SessionID, o.Workspace, o.Model, o.MaxSteps, o.ReadOnly = id, req.Workspace, m, req.MaxSteps, req.ReadOnly
-		o.Breaker, o.Approver, o.Bus, o.Logger = breaker, ap, bus, logger.With("session", id)
+		o.Breaker, o.Approver, o.Bus, o.Terminal, o.Logger = breaker, ap, bus, terminal, logger.With("session", id)
 		sess, err := agent.Build(ctx, o)
 		if err != nil {
 			return nil, "", nil, err
@@ -78,6 +81,21 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	if err != nil {
 		logger.Error("daemon başlatılamadı", "socket", *socket, "err", err)
 		return 1
+	}
+	if *webOn {
+		ui, err := web.Listen(*webAddr, *socket)
+		if err != nil {
+			srv.Close()
+			logger.Error("web kokpiti açılamadı", "adres", *webAddr, "err", err)
+			return 1
+		}
+		go func() {
+			if err := ui.Serve(ctx); err != nil {
+				logger.Error("web kokpiti durdu", "err", err)
+			}
+		}()
+		// Adresteki anahtar JSON loglara girmesin diye logger kullanılmaz.
+		fmt.Fprintf(env.stderr, "web kokpiti: %s\n", ui.URL())
 	}
 	pidFile := dataPath("agentd.pid")
 	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
@@ -208,7 +226,7 @@ func follow(ctx context.Context, c *daemon.Client, id string, env runEnv) int {
 				if err != nil {
 					continue // ctx iptali: döngü başında ele alınır
 				}
-				if err := c.Send(daemon.Message{Type: daemon.TypeApprove, SessionID: id, Responses: resp}); err != nil {
+				if err := c.Send(daemon.Message{Type: daemon.TypeApprove, SessionID: id, ApprovalID: m.ApprovalID, Responses: resp}); err != nil {
 					fmt.Fprintln(env.stderr, err)
 					return 1
 				}

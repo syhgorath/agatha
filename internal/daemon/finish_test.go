@@ -32,7 +32,7 @@ func TestFinalMessageFollowsCleanup(t *testing.T) {
 	defer os.RemoveAll(dir)
 	release := make(chan struct{})
 	srv, err := Listen(Config{SocketPath: filepath.Join(dir, "s"),
-		Build: func(context.Context, Message, string, security.Approver, *events.Bus) (Runner, string, func(), error) {
+		Build: func(context.Context, Message, string, security.Approver, *events.Bus, func(source, line string)) (Runner, string, func(), error) {
 			return waitRunner{release}, "/ws", func() {}, nil
 		}})
 	if err != nil {
@@ -44,7 +44,7 @@ func TestFinalMessageFollowsCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sub := ss.subscribe()
+	sub := ss.subscribe(false)
 
 	srv.mu.Lock()
 	close(release)

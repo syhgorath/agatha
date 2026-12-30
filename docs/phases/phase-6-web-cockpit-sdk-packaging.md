@@ -1,5 +1,17 @@
 # Faz 6 — Web Kokpiti, Eklenti SDK ve Tek İkili Paketleme
 
+> **Uygulama notu (Faz 6a — web kokpiti):** [`internal/web/web.go`](../../internal/web/web.go), sayfa [`internal/web/static`](../../internal/web/static).
+>
+> - Kokpit, daemon'ın Unix soketinin sıradan bir istemcisidir. İzin, onay, redaksiyon, workspace kilidi ve audit terminaldekiyle aynı koddan geçer; tarayıcı ham komut çalıştıramaz.
+> - WebSocket ve xterm.js yerine satır başına bir JSON akıtan düz HTTP yanıtı ve sade bir sayfa kullanılır. Bilgi tek yönde akar, yanıtlar ayrı istektir; yeni bağımlılık yoktur. Ajanın komutları renk ve imleç hareketi olmadan satır satır gelir (`agentd tui` ile aynı).
+> - Taslaktaki `CheckOrigin: return true` ve kimliksiz uç noktalar **kullanılmaz**: o haliyle açık olan herhangi bir web sitesi kullanıcının bilgisayarında komut onaylayabilirdi.
+> - Erişim: her başlangıçta üretilen 256 bitlik anahtar `Authorization` başlığında istenir (çerez yok, bu yüzden CSRF de yok). Anahtar adresin `#` bölümünde taşınır, sayfa onu adres çubuğundan siler. `Host` başlığı dinlenen adresle aynı olmalıdır (DNS rebinding). Yalnızca loopback dinlenir; TLS olmadığı için ağa açma seçeneği yoktur, uzaktan kullanım için SSH tüneli gerekir.
+> - Model, dosya ve komut metni sayfada yalnızca metin olarak gösterilir; CSP satır içi betiği ve dış adresleri kapatır.
+> - Onay isteğinin kimliği vardır (`approval_id`). Bayat bir sekme, yanıtlanmış bir kartla sonraki isteği onaylayamaz. Komut düzenlenince "bu oturumda hep izin ver" kapanır.
+> - `Replay` isteyen istemciye oturumun geçmişi (son 1000 olay, 3000 çıktı satırı) gönderilir. Biten son 20 oturum bellekte kalır; daemon yeniden başlayınca yalnızca listede görünürler, yarıda kalanlar sürdürülebilir.
+> - Tarayıcı bir adrese en fazla 6 bağlantı açar: aynı anda 6 sekmede oturum izlenirse sonraki istekler bekler.
+> - Aşağıdaki iskelet tasarım taslağıdır; eklenti SDK'sı ve paketleme henüz yazılmadı.
+
 ## 1. Amaç ve Kapsam
 
 Bu fazın temel amacı, arka planda çalışan sistem daemon'ını modern, yüksek performanslı bir Web/Masaüstü kontrol paneline kavuşturmak, sistemi harici geliştiricilere açacak modüler bir Go eklenti mimarisi (`pkg/sdk`) inşa etmek ve dağıtım süreçlerini tamamen basitleştirmektir.

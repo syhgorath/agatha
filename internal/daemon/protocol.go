@@ -47,6 +47,7 @@ const (
 	TypeError           = "error"
 	TypeSessions        = "sessions"
 	TypeOK              = "ok"
+	TypeTerminal        = "terminal" // yalnızca Replay isteyen istemciye
 )
 
 // Hata kodları.
@@ -69,9 +70,15 @@ type Message struct {
 	ReadOnly  bool   `json:"read_only,omitempty"`
 	MaxSteps  int    `json:"max_steps,omitempty"`
 
-	// onay
-	Requests  []security.ApprovalRequest `json:"requests,omitempty"`
-	Responses []security.Response        `json:"responses,omitempty"`
+	// Replay (start, resume, attach): oturumun geçmişini ve komut çıktısını da
+	// gönder. Biten son oturumlara da böyle bağlanılabilir (web kokpiti).
+	Replay bool `json:"replay,omitempty"`
+
+	// onay. ApprovalID, isteğin kimliğidir; yanıtta verilirse yalnızca o istek
+	// hâlâ bekliyorsa geçerlidir. Bayat bir ekran sonraki isteği onaylayamaz.
+	ApprovalID string                     `json:"approval_id,omitempty"`
+	Requests   []security.ApprovalRequest `json:"requests,omitempty"`
+	Responses  []security.Response        `json:"responses,omitempty"`
 
 	// olay ve sonuç
 	Event  *types.Envelope `json:"event,omitempty"`
@@ -80,8 +87,11 @@ type Message struct {
 	Steps  int             `json:"steps,omitempty"`
 	// Warning, sonucun doğrulanmadığını söyler (ör. son testler düştü).
 	Warning string `json:"warning,omitempty"`
-	Error   string `json:"error,omitempty"`
-	Code    string `json:"code,omitempty"`
+	// Source ve Line: komut çıktısının maskelenmiş bir satırı.
+	Source string `json:"source,omitempty"`
+	Line   string `json:"line,omitempty"`
+	Error  string `json:"error,omitempty"`
+	Code   string `json:"code,omitempty"`
 
 	// list
 	Sessions []SessionSummary `json:"sessions,omitempty"`

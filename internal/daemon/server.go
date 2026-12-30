@@ -12,6 +12,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +27,9 @@ import (
 // maxMessageBytes, tek bir protokol satırının en fazla boyutudur.
 const maxMessageBytes = 1 << 20
 
+// maxRecent, bittikten sonra geçmişi bellekte tutulan oturum sayısıdır.
+const maxRecent = 20
+
 // ErrAlreadyRunning, aynı sokette çalışan bir daemon varsa döner.
 var ErrAlreadyRunning = errors.New("a daemon is already listening on this socket")
 
@@ -35,7 +40,8 @@ type Runner interface {
 
 // BuildFunc, bir start isteğinden oturumu kurar. Dönen kapatma fonksiyonu
 // oturum bitince çağrılır. Dönen workspace mutlak ve çözümlenmiş olmalıdır.
-type BuildFunc func(ctx context.Context, req Message, sessionID string, approver security.Approver, bus *events.Bus) (r Runner, workspace string, closeFn func(), err error)
+// terminal, komut çıktısının maskelenmiş satırlarını alır.
+type BuildFunc func(ctx context.Context, req Message, sessionID string, approver security.Approver, bus *events.Bus, terminal func(source, line string)) (r Runner, workspace string, closeFn func(), err error)
 
 // Config, sunucu ayarlarıdır.
 type Config struct {
@@ -55,6 +61,7 @@ type Server struct {
 	mu         sync.Mutex
 	sessions   map[string]*session
 	workspaces map[string]string // workspace → oturum (yazma kilidi)
+	recent     []*session        // biten son oturumlar, eskiden yeniye
 	wg         sync.WaitGroup
 }
 
@@ -93,6 +100,9 @@ func Listen(cfg Config) (*Server, error) {
 	}
 	return &Server{cfg: cfg, ln: ln, sessions: map[string]*session{}, workspaces: map[string]string{}}, nil
 }
+
+// Close, Serve hiç çağrılmayacaksa soketi bırakır.
+func (s *Server) Close() error { return s.ln.Close() }
 
 // Serve, ctx iptal edilene kadar bağlantı kabul eder. Kapanışta yeni bağlantı
 // alınmaz, çalışan oturumlar iptal edilir ve ShutdownGrace kadar beklenir.
@@ -172,14 +182,17 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 			return
 		}
 		reply(Message{Type: TypeStarted, SessionID: ss.id})
-		s.stream(ss, sc, enc)
+		s.stream(ss, sc, enc, first.Replay)
 	case TypeAttach:
 		ss := s.get(first.SessionID)
+		if ss == nil && first.Replay {
+			ss = s.finished(first.SessionID)
+		}
 		if ss == nil {
 			reply(Message{Type: TypeError, Code: ErrCodeNotFound, Error: "no running session " + first.SessionID})
 			return
 		}
-		s.stream(ss, sc, enc)
+		s.stream(ss, sc, enc, first.Replay)
 	default:
 		reply(Message{Type: TypeError, Code: ErrCodeBadReq, Error: "unknown message type " + first.Type})
 	}
@@ -187,8 +200,8 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 
 // stream, oturumun mesajlarını istemciye iletir ve aynı bağlantıdan gelen
 // onay yanıtlarını oturuma aktarır. İstemci koparsa oturum sürer.
-func (s *Server) stream(ss *session, sc *bufio.Scanner, enc *json.Encoder) {
-	sub := ss.subscribe()
+func (s *Server) stream(ss *session, sc *bufio.Scanner, enc *json.Encoder, replay bool) {
+	sub := ss.subscribe(replay)
 	defer ss.unsubscribe(sub)
 
 	go func() {
@@ -223,7 +236,7 @@ func (s *Server) approve(m Message, reply func(Message)) {
 		reply(Message{Type: TypeError, Code: ErrCodeNotFound, Error: "no running session " + m.SessionID})
 		return
 	}
-	if err := ss.answer(m.Responses); err != nil {
+	if err := ss.answer(m.ApprovalID, m.Responses); err != nil {
 		reply(Message{Type: TypeError, Code: ErrCodeBadReq, Error: err.Error()})
 		return
 	}
@@ -261,19 +274,23 @@ func (s *Server) start(ctx context.Context, req Message) (*session, error) {
 	}
 
 	bus := events.NewBus()
-	for _, k := range []types.Kind{types.KindStateChanged, types.KindToolCallRequested} {
+	for _, k := range []types.Kind{types.KindStateChanged, types.KindToolCallRequested, types.KindContextCompacted} {
 		bus.Subscribe(k, func(_ context.Context, ev types.Envelope) error {
 			ss.broadcast(Message{Type: TypeEvent, Event: &ev})
 			return nil
 		})
 	}
 
-	runner, workspace, closeFn, err := s.cfg.Build(sctx, req, id, ss, bus)
+	runner, workspace, closeFn, err := s.cfg.Build(sctx, req, id, ss, bus, ss.terminal)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	ss.workspace = workspace
+	ss.workspace, ss.prompt = workspace, req.Prompt
+	if old := s.finished(id); old != nil { // sürdürülen oturum: önceki kısmın görünümü kaybolmasın
+		ss.prompt = strings.TrimSpace(old.prompt + "\n" + req.Prompt)
+		ss.events, ss.output = slices.Clone(old.events), slices.Clone(old.output)
+	}
 
 	s.mu.Lock()
 	if other, busy := s.workspaces[workspace]; busy && !req.ReadOnly {
@@ -310,6 +327,7 @@ func (s *Server) start(ctx context.Context, req Message) (*session, error) {
 		if s.workspaces[workspace] == id {
 			delete(s.workspaces, workspace)
 		}
+		s.remember(ss)
 		s.mu.Unlock()
 		ss.finish(final)
 		s.cfg.Logger.Info("oturum bitti", "session", id, "type", final.Type, "status", final.Status)
@@ -322,6 +340,27 @@ func (s *Server) get(id string) *session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.sessions[id]
+}
+
+// remember, biten oturumu saklar; aynı oturumun eski kaydının yerine geçer.
+// Çağıran s.mu'yu tutar.
+func (s *Server) remember(ss *session) {
+	s.recent = slices.DeleteFunc(s.recent, func(o *session) bool { return o.id == ss.id })
+	if s.recent = append(s.recent, ss); len(s.recent) > maxRecent {
+		s.recent = slices.Delete(s.recent, 0, 1)
+	}
+}
+
+// finished, yakın zamanda biten oturumu döner.
+func (s *Server) finished(id string) *session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ss := range s.recent {
+		if ss.id == id {
+			return ss
+		}
+	}
+	return nil
 }
 
 // list, canlı oturumları ve (depo varsa) son kayıtlı oturumları döner.

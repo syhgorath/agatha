@@ -89,7 +89,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 		fmt.Fprintf(stderr, "Kullanım: agentd [bayraklar] \"<istek>\"\n"+
 			"         agentd tui [bayraklar] [\"<istek>\"]   (bölünmüş ekran: sohbet, onaylar ve canlı terminal)\n"+
 			"         agentd --daemon \"<istek>\"     (isteği arka plandaki daemon'a gönder)\n"+
-			"         agentd serve | sessions | attach <oturum> | cancel <oturum>\n"+
+			"         agentd serve [--web] | sessions | attach <oturum> | cancel <oturum>\n"+
 			"         agentd --resume <oturum> [\"ek talimat\"]   (kesilmiş oturumu sürdür)\n"+
 			"         agentd council new \"<konu>\" | say | decide | lock ...   (kod yazmadan önce tartış; ayrıntı: agentd council -h)\n"+
 			"         agentd plan new \"<istek>\" | show | approve | run ...   (isteği görevlere böl; ayrıntı: agentd plan -h)\n"+
