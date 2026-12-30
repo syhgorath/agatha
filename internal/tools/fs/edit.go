@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -135,7 +137,21 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return editPlan{}, fmt.Errorf("INVALID_ARGS: %w", err)
 	}
-	return t.plan(args)
+	if args.Append && strayOldText(args) {
+		args.OldText = ""
+	}
+	p, err := t.plan(args)
+	if err == nil && args.Append && strings.EqualFold(filepath.Ext(args.Path), ".go") && p.repeatedDecl() {
+		return p, fmt.Errorf("INVALID_ARGS: nothing was added, because %s already declares a function or type of new_text. To change it, leave append out and send its lines as old_text", args.Path)
+	}
+	if err == nil && wholeGoFile(p.args) && p.repeatedDecl() {
+		data, err := os.ReadFile(p.path)
+		if err != nil {
+			return p, pathError(p.args.Path, err)
+		}
+		return p, fmt.Errorf("INVALID_ARGS: nothing was changed, because old_text is only a part of the file and the rest would stay below the new text: %s", wholeFileHint(p.args, string(data)))
+	}
+	return p, err
 }
 
 func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
@@ -173,6 +189,9 @@ func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
 		return p, fmt.Errorf("PERMISSION_DENIED: files inside .git cannot be edited: %s", args.Path)
 	}
 	if p.create {
+		if err := missingPackage(args, filepath.Dir(path)); err != nil {
+			return p, err
+		}
 		p.path = path
 		p.added = reindent(args.NewText, tabStyle(path, nil, nil), false)
 		p.updated = p.added
@@ -192,14 +211,14 @@ func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
 	content := string(data)
 	p.path = path
 	if args.Append && content != "" {
-		if wholeGoFile(args) {
-			return p, fmt.Errorf("INVALID_ARGS: nothing was added to %s: %s", args.Path, msgWholeFile)
+		if strings.TrimSpace(content) != "" && wholeGoFile(args) {
+			return p, fmt.Errorf("INVALID_ARGS: nothing was added: %s", wholeFileHint(args, content))
 		}
 		return p, p.appendText(content)
 	}
 	if args.OldText == "" {
-		if content != "" {
-			return p, fmt.Errorf("INVALID_ARGS: %s already exists; old_text is required to change it. Read the file and copy the text you want to replace%s", args.Path, appendHint(args))
+		if strings.TrimSpace(content) != "" {
+			return p, fmt.Errorf("INVALID_ARGS: %s already exists; old_text is required to change it. Read the file and copy the text you want to replace%s", args.Path, appendHint(args, content))
 		}
 		p.added = reindent(args.NewText, tabStyle(path, nil, nil), false) // boş dosya doldurulur
 		p.updated = p.added
@@ -218,7 +237,7 @@ func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
 		p.updated = content[:at] + p.added + content[at+len(args.OldText):]
 		return p, nil
 	case n > 1:
-		return p, ambiguous(args, n)
+		return p, ambiguous(args, content, n)
 	}
 
 	want := textLines(args.OldText)
@@ -253,7 +272,7 @@ func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
 			return p, nil
 		case 0:
 		default:
-			return p, ambiguous(args, len(m))
+			return p, ambiguous(args, content, len(m))
 		}
 	}
 	if escapedLines(args.OldText) {
@@ -268,34 +287,145 @@ func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
 }
 
 // ambiguous, old_text dosyada birden çok yere uyduğunda dönen hatadır.
-func ambiguous(args editArgs, n int) error {
-	return fmt.Errorf("INVALID_ARGS: old_text occurs %d times in %s; include more surrounding lines to make it unique%s", n, args.Path, appendHint(args))
+func ambiguous(args editArgs, content string, n int) error {
+	return fmt.Errorf("INVALID_ARGS: old_text occurs %d times in %s; include more surrounding lines to make it unique%s", n, args.Path, appendHint(args, content))
 }
 
 // appendHint, satır ekleyen bir düzenleme yerini bulamadığında append'i
 // önerir. Gerçek denemede qwen3:8b ve qwen3:14b dosyanın sonuna fonksiyon
 // eklemek için old_text'e yalnızca "}" yazdı ve aynı hatayla bütçesini
 // bitirdi; dosyanın son satırları hazır verilince de onları yanlış kopyaladı.
-func appendHint(args editArgs) string {
+func appendHint(args editArgs, content string) string {
 	if lineCount(args.NewText) <= lineCount(args.OldText) {
 		return ""
 	}
 	if wholeGoFile(args) {
-		return ". " + msgWholeFile
+		return ". " + wholeFileHint(args, content)
 	}
 	return ". To add text at the end of the file, set append to true, old_text to an empty string and new_text to only the new lines"
 }
 
-// msgWholeFile, var olan bir dosyaya bütün bir Go dosyası gönderen modele
-// gösterilir. Gerçek denemede qwen3:8b test dosyasını append ile yeniden
-// gönderdi ve dosyada iki "package" satırı oluştu.
-const msgWholeFile = "new_text has a package line, so it is a whole file, but this file already exists. Send only the lines that change: as old_text the lines that are there now, as new_text their new form"
-
-var packageRe = regexp.MustCompile(`(?m)^[ \t]*package[ \t]+\w+[ \t\r]*$`)
-
-// wholeGoFile, new_text'in bir parça değil bütün bir Go dosyası olduğunu söyler.
+// wholeGoFile, new_text'in bir parça değil bütün bir Go dosyası olduğunu
+// (package satırıyla başladığını) söyler.
 func wholeGoFile(args editArgs) bool {
-	return strings.EqualFold(filepath.Ext(args.Path), ".go") && packageRe.MatchString(args.NewText)
+	if !strings.EqualFold(filepath.Ext(args.Path), ".go") {
+		return false
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), "", args.NewText, parser.PackageClauseOnly)
+	return err == nil && f.Name != nil
+}
+
+// missingPackage, package satırı olmayan yeni bir Go dosyasını reddeder; öyle
+// bir dosya hiç derlenmez. Ölçümde qwen3:8b henüz olmayan test dosyasına
+// append ile yalnızca test fonksiyonunu ekledi ve sonra dosyayı onaramadı.
+func missingPackage(args editArgs, dir string) error {
+	_, err := parser.ParseFile(token.NewFileSet(), "", args.NewText, parser.PackageClauseOnly)
+	if err == nil || !strings.EqualFold(filepath.Ext(args.Path), ".go") {
+		return nil
+	}
+	line := "a package line"
+	if name := packageIn(dir); name != "" {
+		line = fmt.Sprintf("%q, the package of the other files in its directory", "package "+name)
+	}
+	return fmt.Errorf("INVALID_ARGS: %s does not exist yet, so new_text must be the whole file: start it with %s, then the imports it needs", args.Path, line)
+}
+
+// packageIn, dizindeki Go dosyalarının paket adıdır; yoksa boştur. Test
+// dosyaları "x_test" paketinde olabildiği için sona kalır.
+func packageIn(dir string) string {
+	entries, _ := os.ReadDir(dir)
+	name := ""
+	for _, e := range entries {
+		if !e.Type().IsRegular() || filepath.Ext(e.Name()) != ".go" {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, e.Name()), nil, parser.PackageClauseOnly)
+		if err != nil {
+			continue
+		}
+		if !strings.HasSuffix(e.Name(), "_test.go") {
+			return f.Name.Name
+		}
+		name = strings.TrimSuffix(f.Name.Name, "_test")
+	}
+	return name
+}
+
+// wholeFileHint, var olan bir dosyanın tamamını yeniden gönderen modele
+// yalnızca değişen satırları gösterir. Gerçek denemede qwen3:8b dosyayı baştan
+// yazmak için new_text'te bütün dosyayı, old_text'te ilk satırı gönderdi.
+func wholeFileHint(args editArgs, content string) string {
+	lines := strings.Split(strings.TrimRight(strings.ReplaceAll(content, "\r\n", "\n"), " \t\n"), "\n")
+	want := trimBlankLines(textLines(args.NewText))
+	from, end := 0, len(lines)
+	for from < min(end, len(want)) && sameLine(lines[from], want[from]) {
+		from++
+	}
+	for k := len(want); end > from && k > from && sameLine(lines[end-1], want[k-1]); k-- {
+		end--
+	}
+	if from == end && len(lines) == len(want) {
+		return "new_text is a whole file, and " + args.Path + " already has exactly this content"
+	}
+	// Araya eklenen satırlar için bir komşu, yinelenen satırlar için de
+	// old_text'i tek yere uyduracak kadarı gösterilir.
+	for i := range lines {
+		lines[i] = ExpandIndent(lines[i])
+	}
+	text := strings.Join(lines, "\n")
+	for from == end || strings.Count(text, strings.Join(lines[from:end], "\n")) > 1 {
+		if from > 0 {
+			from--
+		} else {
+			end++
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "new_text is a whole file, but %s already exists. Do not send the whole file again; only lines %d-%d of it change", args.Path, from+1, end)
+	if end-from > maxHintLines {
+		b.WriteString(". Change them in smaller parts")
+		return b.String()
+	}
+	b.WriteString(". Send these lines, quoted here with indentation shown as read_file shows it, as old_text, and only their new form as new_text:")
+	writeHintLines(&b, lines, from, end)
+	return b.String()
+}
+
+// topDeclRe, en dış düzeydeki bir Go fonksiyon ya da tip tanımının başıdır.
+var topDeclRe = regexp.MustCompile(`(?m)^(?:func[ \t]+(?:\([^)\n]*\)[ \t]*)?|type[ \t]+)\w+`)
+
+// repeatedDecl, düzenlemeyle gelen bir tanımın dosyanın kalanında da
+// bulunduğunu söyler. init birden çok kez tanımlanabilir.
+func (p editPlan) repeatedDecl() bool {
+	for _, d := range topDeclRe.FindAllString(p.added, -1) {
+		same := func(text string) (n int) {
+			for _, o := range topDeclRe.FindAllString(text, -1) {
+				if o == d {
+					n++
+				}
+			}
+			return n
+		}
+		if d != "func init" && same(p.updated) > same(p.added) {
+			return true
+		}
+	}
+	return false
+}
+
+// strayOldText, append ile gelen old_text'in yalnızca ekleme yerini tarif
+// ettiğini söyler: new_text yeni bir tanımdır ve old_text'ten hiçbir şey
+// içermez. Ölçümde qwen3:8b append'e rağmen old_text'e dosyanın son
+// satırlarını yazdı. Tanım içeren bir old_text değiştirme isteği olabilir.
+func strayOldText(args editArgs) bool {
+	added := textLines(args.NewText)
+	if !slices.ContainsFunc(added, declRe.MatchString) {
+		return false
+	}
+	return !slices.ContainsFunc(textLines(args.OldText), func(l string) bool {
+		l = strings.TrimSpace(l)
+		return declRe.MatchString(l) || len(l) > 2 && slices.ContainsFunc(added, func(a string) bool { return strings.TrimSpace(a) == l })
+	}) && !strings.HasPrefix(strings.TrimSpace(args.NewText), strings.TrimSpace(args.OldText))
 }
 
 // appendText, new_text'i var olan dosyanın sonuna ekler. Bir tanımdan önce boş

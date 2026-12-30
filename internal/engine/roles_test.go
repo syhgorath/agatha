@@ -78,8 +78,8 @@ func TestRolePermissionsAreEnforced(t *testing.T) {
 		return security.All(len(r), security.VerdictApprove), nil
 	})
 	s, tp, err := runPlan(t, ap, nil, p, map[string][]llm.Message{
-		"T1": {sh("touch kacak"), write("main.go", "x"), write("docs/api.md", "sözleşme"), final("- sözleşme yazıldı")},
-		"T2": {toolCall("e", "edit_file", `{"path":"docs/api.md","old_text":"sözleşme","new_text":"başka"}`), write("main.go", "kod"), final("- kod"), final("- test yok")},
+		"T1": {sh("touch kacak"), write("main.go", "package x"), write("docs/api.md", "sözleşme"), final("- sözleşme yazıldı")},
+		"T2": {toolCall("e", "edit_file", `{"path":"docs/api.md","old_text":"sözleşme","new_text":"başka"}`), write("main.go", "package kod"), final("- kod"), final("- test yok")},
 		"T3": {readA, write("main.md", "belge"), final("- belge")},
 	}, nil)
 	if err != nil || planStatuses(p) != "t1=DONE t2=DONE t3=DONE" {
@@ -89,7 +89,7 @@ func TestRolePermissionsAreEnforced(t *testing.T) {
 		b, _ := os.ReadFile(filepath.Join(s.dir, name))
 		return string(b)
 	}
-	if read("docs/api.md") != "sözleşme" || read("main.go") != "kod" || read("kacak") != "" {
+	if read("docs/api.md") != "sözleşme" || read("main.go") != "package kod" || read("kacak") != "" {
 		t.Fatalf("api=%q main=%q kacak=%q", read("docs/api.md"), read("main.go"), read("kacak"))
 	}
 	if asked != 3 { // yalnızca üç değişikliğin uygulanması
@@ -278,7 +278,7 @@ func TestDevOps(t *testing.T) {
 	if slices.Contains(offered, "edit_file") || !slices.Contains(offered, "read_file") {
 		t.Errorf("devops tools = %v", offered)
 	}
-	_, p, _ = run(sh("touch cikti"), write("b.go", "x"), final(planner.Approved+"\n- derlendi"))
+	_, p, _ = run(sh("touch cikti"), write("b.go", "package x"), final(planner.Approved+"\n- derlendi"))
 	if n := p.Node("t1"); n.Status != planner.Done || n.Result[0] != planner.Approved || !strings.Contains(n.Note, "no test was run") {
 		t.Fatalf("%+v", n)
 	}
