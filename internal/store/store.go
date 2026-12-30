@@ -79,6 +79,45 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return s, nil
 }
 
+// Check, veritabanını değiştirmeden denetler: açılıyor mu, bozuk mu, bu
+// sürümün tanımadığı daha yeni bir şeması var mı. Dosya yoksa os.ErrNotExist döner.
+func Check(ctx context.Context, path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return err
+	}
+	// WAL kipinde salt okunur bağlantı bile yanına -wal ve -shm dosyaları açar.
+	// -wal yoksa veritabanını kullanan süreç de yoktur; immutable ile hiçbir
+	// dosya oluşmaz.
+	mode := "mode=ro"
+	if _, err := os.Stat(path + "-wal"); errors.Is(err, fs.ErrNotExist) {
+		mode += "&immutable=1"
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?"+mode+"&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var result string
+	if err := db.QueryRowContext(ctx, `PRAGMA quick_check(1)`).Scan(&result); err != nil {
+		return err
+	}
+	if result != "ok" {
+		return fmt.Errorf("database is corrupt: %s", result)
+	}
+	var version int
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&version); err != nil {
+		return err
+	}
+	names, err := fs.Glob(migrations, "migrations/*.sql")
+	if err != nil {
+		return err
+	}
+	if version > len(names) {
+		return fmt.Errorf("database schema %d is newer than this agentd knows (%d)", version, len(names))
+	}
+	return nil
+}
+
 // Close, bağlantıyı kapatır.
 func (s *Store) Close() error { return s.db.Close() }
 
