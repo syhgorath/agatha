@@ -178,7 +178,7 @@ providers:
     enabled: false
     base_url: "https://api.anthropic.com"
     api_key_env: "ANTHROPIC_API_KEY"
-    default_model: "claude-3-5-sonnet-latest"
+    default_model: "claude-opus-5-6"
     timeout_sec: 90
 
 router:
@@ -316,8 +316,10 @@ plugins:
 | `store.db_path` | `AGENTD_DB_PATH` | `--db` | SQLite veritabanı dosya yolu |
 | `router.default_tier` | `AGENTD_MODEL_TIER` | `--model-tier` | Model katmanı kilidi (`auto\|local\|strong`) |
 | *(güçlü model)* | `AGENTD_STRONG_MODEL` | `--strong-model` | Zor adımların gideceği ikinci model; boş: yönlendirme kapalı |
-| *(güçlü model)* | `AGENTD_STRONG_URL` | `--strong-url` | Güçlü modelin OpenAI uyumlu adresi; boş: `--ollama-url` |
-| *(güçlü model)* | `AGENTD_STRONG_API_KEY_ENV` | `--strong-api-key-env` | O adresin API anahtarını taşıyan ortam değişkeninin adı |
+| *(güçlü model)* | `AGENTD_STRONG_URL` | `--strong-url` | Güçlü modelin adresi; boş: `--ollama-url`, Claude'da `https://api.anthropic.com` |
+| *(güçlü model)* | `AGENTD_STRONG_API_KEY_ENV` | `--strong-api-key-env` | O adresin API anahtarını taşıyan ortam değişkeninin adı; Claude'da boşsa `ANTHROPIC_API_KEY`, sonra `ant auth login` oturumu |
+| *(güçlü model)* | `AGENTD_STRONG_PROVIDER` | `--strong-provider` | Güçlü modelin API'si (`openai\|anthropic`) |
+| *(güçlü model)* | `AGENTD_STRONG_EFFORT` | `--strong-effort` | Claude'un düşünme düzeyi (`low\|medium\|high\|xhigh\|max`); boş: modelin varsayılanı |
 | `providers.ollama.base_url` | `AGENTD_OLLAMA_URL` | `--ollama-url` | Yerel Ollama uç noktası |
 | `providers.ollama.default_model` | `AGENTD_OLLAMA_MODEL` | `--model` | Varsayılan yerel/aktif model adı |
 | `web.bind_addr` | `AGENTD_WEB_ADDR` | `--web-addr` | Web kokpiti dinleme adresi |

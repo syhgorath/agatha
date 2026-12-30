@@ -91,8 +91,8 @@ type TransportError struct {
 func (e *TransportError) Error() string { return e.Op + ": " + e.Err.Error() }
 func (e *TransportError) Unwrap() error { return e.Err }
 
-// parseRetryAfter, Retry-After başlığını (saniye ya da HTTP tarihi) süreye çevirir.
-func parseRetryAfter(v string, now time.Time) time.Duration {
+// ParseRetryAfter, Retry-After başlığını (saniye ya da HTTP tarihi) süreye çevirir.
+func ParseRetryAfter(v string, now time.Time) time.Duration {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return 0
@@ -135,7 +135,7 @@ func (c *Client) Complete(ctx context.Context, messages []Message, tools []ToolD
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 		return nil, &APIError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body)),
-			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())}
+			RetryAfter: ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now())}
 	}
 
 	var out chatResponse

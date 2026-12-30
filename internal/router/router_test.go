@@ -70,6 +70,7 @@ func TestComplete(t *testing.T) {
 		{"local breaker open", Auto, easy, llm.ErrCircuitOpen, nil, "güçlü", [2]int{1, 1}},
 		{"strong down", Auto, hard, nil, down, "yerel", [2]int{1, 1}},
 		{"both down", Auto, easy, down, down, "", [2]int{1, 1}},
+		{"strong refuses", Auto, hard, nil, llm.ErrUnusableReply, "yerel", [2]int{1, 1}},
 		{"wrong key is reported", Auto, hard, nil, &llm.APIError{StatusCode: 401}, "", [2]int{0, 1}},
 		{"locked local", LocalOnly, hard, nil, nil, "yerel", [2]int{1, 0}},
 		{"locked local never leaves", LocalOnly, hard, down, nil, "", [2]int{1, 0}},

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,10 +19,21 @@ import (
 	"github.com/syhgorath/agatha/internal/audit"
 	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/llm/claude"
 	"github.com/syhgorath/agatha/internal/mcp"
 	"github.com/syhgorath/agatha/internal/router"
 	"github.com/syhgorath/agatha/internal/store"
 )
+
+// Güçlü modelin konuştuğu API (--strong-provider).
+const (
+	providerOpenAI    = "openai"
+	providerAnthropic = "anthropic"
+)
+
+// claudeEfforts, --strong-effort değerleridir; eski modeller bir kısmını
+// desteklemez ve API hatayla bildirir.
+var claudeEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 
 // commonFlags, model çalıştıran tüm komutların (agentd, serve, plan) ortak bayraklarıdır.
 type commonFlags struct {
@@ -31,6 +44,7 @@ type commonFlags struct {
 	subAgentTokens                                 *int
 	noSubAgents                                    *bool
 	strongModel, strongURL, strongKeyEnv           *string
+	strongProvider, strongEffort                   *string
 	tier, tag                                      *string
 }
 
@@ -43,8 +57,10 @@ func addCommonFlags(fl *flag.FlagSet) *commonFlags {
 		reasoning:      fl.String("reasoning-effort", envOr("AGENTD_REASONING_EFFORT", ""), "düşünme modellerinde akıl yürütme: none|low|medium|high; boş: sunucu varsayılanı (env AGENTD_REASONING_EFFORT). Ollama'da none düşünmeyi kapatır"),
 		llmConcurrency: fl.Int("llm-concurrency", envInt("AGENTD_LLM_CONCURRENCY", 0), "model sunucusuna aynı anda giden en fazla istek; 0: yerel sunucuda 1, uzakta 10 (Ollama'da artırmak için OLLAMA_NUM_PARALLEL de gerekir; env AGENTD_LLM_CONCURRENCY)"),
 		strongModel:    fl.String("strong-model", envOr("AGENTD_STRONG_MODEL", ""), "zor adımların gideceği ikinci, güçlü model; boş: yönlendirme kapalı (env AGENTD_STRONG_MODEL)"),
-		strongURL:      fl.String("strong-url", envOr("AGENTD_STRONG_URL", ""), "güçlü modelin OpenAI uyumlu uç noktası; boş: --ollama-url. Uzak bir adres verilirse proje içeriği o sunucuya gider (env AGENTD_STRONG_URL)"),
+		strongURL:      fl.String("strong-url", envOr("AGENTD_STRONG_URL", ""), "güçlü modelin adresi; boş: --ollama-url (anthropic ile Anthropic API). Uzak bir adres verilirse proje içeriği o sunucuya gider (env AGENTD_STRONG_URL)"),
 		strongKeyEnv:   fl.String("strong-api-key-env", envOr("AGENTD_STRONG_API_KEY_ENV", ""), "--strong-url için API anahtarının okunacağı ortam değişkeni; boş: anahtar gönderilmez (env AGENTD_STRONG_API_KEY_ENV)"),
+		strongProvider: fl.String("strong-provider", envOr("AGENTD_STRONG_PROVIDER", providerOpenAI), "güçlü modelin API'si: openai (OpenAI uyumlu, Ollama dahil) | anthropic (Claude; anahtar ANTHROPIC_API_KEY'den ya da \"ant auth login\" oturumundan; env AGENTD_STRONG_PROVIDER)"),
+		strongEffort:   fl.String("strong-effort", envOr("AGENTD_STRONG_EFFORT", ""), "Claude'un düşünme düzeyi: low|medium|high|xhigh|max; boş: modelin varsayılanı. Yalnızca --strong-provider anthropic ile (env AGENTD_STRONG_EFFORT)"),
 		tier:           fl.String("model-tier", envOr("AGENTD_MODEL_TIER", string(router.Auto)), "auto: adıma göre seç | local: hep --model | strong: hep --strong-model (env AGENTD_MODEL_TIER)"),
 		tag:            fl.String("tag", "", "görev etiketi: architecture|security; güçlü modeli seçtirir"),
 		noSubAgents:    fl.Bool("no-subagents", false, "alt ajan başlatan spawn_subagent aracını kapat"),
@@ -137,14 +153,26 @@ func (c *commonFlags) strong() (*agent.StrongModel, error) {
 	if err := errors.Join(router.ValidateMode(*c.tier), router.ValidateTag(*c.tag)); err != nil {
 		return nil, err
 	}
+	claudeAPI := *c.strongProvider == providerAnthropic
+	switch {
+	case !claudeAPI && *c.strongProvider != providerOpenAI:
+		return nil, fmt.Errorf("geçersiz strong-provider %q (geçerli: %s|%s)", *c.strongProvider, providerOpenAI, providerAnthropic)
+	case *c.strongEffort != "" && !claudeAPI:
+		return nil, errors.New("--strong-effort yalnızca --strong-provider anthropic ile kullanılır")
+	case *c.strongEffort != "" && !slices.Contains(claudeEfforts, *c.strongEffort):
+		return nil, fmt.Errorf("geçersiz strong-effort %q (geçerli: %s)", *c.strongEffort, strings.Join(claudeEfforts, "|"))
+	}
 	if *c.strongModel == "" {
-		if *c.tier == string(router.StrongOnly) || *c.strongURL != "" {
-			return nil, errors.New("--model-tier strong ve --strong-url için --strong-model gerekir")
+		if *c.tier == string(router.StrongOnly) || *c.strongURL != "" || claudeAPI {
+			return nil, errors.New("--model-tier strong, --strong-url ve --strong-provider anthropic için --strong-model gerekir")
 		}
 		return nil, nil
 	}
 	m := &agent.StrongModel{BaseURL: *c.strongURL, Model: *c.strongModel, Breaker: agent.NewBreaker()}
-	if m.BaseURL == "" || strings.TrimRight(m.BaseURL, "/") == strings.TrimRight(*c.baseURL, "/") {
+	if claudeAPI {
+		m.Anthropic, m.ReasoningEffort = true, *c.strongEffort
+		m.BaseURL = cmp.Or(m.BaseURL, claude.DefaultBaseURL)
+	} else if m.BaseURL == "" || strings.TrimRight(m.BaseURL, "/") == strings.TrimRight(*c.baseURL, "/") {
 		m.BaseURL, m.ReasoningEffort = *c.baseURL, *c.reasoning
 		return m, nil
 	}
@@ -156,6 +184,12 @@ func (c *commonFlags) strong() (*agent.StrongModel, error) {
 	if name := *c.strongKeyEnv; name != "" {
 		if m.APIKey = os.Getenv(name); m.APIKey == "" {
 			return nil, fmt.Errorf("--strong-api-key-env: %s ortam değişkeni boş", name)
+		}
+	} else if claudeAPI {
+		// Anahtar yoksa SDK "ant auth login" oturumuna bakar. O kimlik yalnızca
+		// Anthropic'in kendi adresine gönderilir.
+		if m.APIKey = os.Getenv("ANTHROPIC_API_KEY"); m.APIKey == "" && strings.TrimRight(m.BaseURL, "/") != claude.DefaultBaseURL {
+			return nil, errors.New("--strong-url Anthropic'in kendi adresi değilse anahtar gerekir: --strong-api-key-env")
 		}
 	}
 	return m, nil

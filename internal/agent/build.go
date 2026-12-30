@@ -18,6 +18,7 @@ import (
 	"github.com/syhgorath/agatha/internal/events"
 	gitpkg "github.com/syhgorath/agatha/internal/git"
 	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/llm/claude"
 	"github.com/syhgorath/agatha/internal/mcp"
 	"github.com/syhgorath/agatha/internal/memory"
 	"github.com/syhgorath/agatha/internal/proc"
@@ -85,6 +86,7 @@ type Options struct {
 // Limit oturumlar arasında paylaşılır.
 type StrongModel struct {
 	BaseURL, APIKey, Model, ReasoningEffort string
+	Anthropic                               bool // OpenAI uyumlu değil, Anthropic Messages API'si
 	Breaker                                 *llm.Breaker
 	Limit                                   llm.Semaphore
 }
@@ -230,8 +232,14 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 // newRouter, yerel sağlayıcıyı güçlü modelle birleştirir.
 func newRouter(o Options, local llm.Provider, retry llm.RetryPolicy, onRetry func(int, time.Duration, error), red *redact.Redactor) *router.Router {
 	st := o.Strong
-	client := llm.NewClient(st.BaseURL, st.APIKey, st.Model, o.Timeout)
-	client.ReasoningEffort = st.ReasoningEffort
+	var client llm.Provider
+	if st.Anthropic {
+		client = claude.New(st.BaseURL, st.APIKey, st.Model, st.ReasoningEffort, o.Timeout)
+	} else {
+		c := llm.NewClient(st.BaseURL, st.APIKey, st.Model, o.Timeout)
+		c.ReasoningEffort = st.ReasoningEffort
+		client = c
+	}
 	r := &router.Router{Mode: o.Tier, Local: router.Model{Provider: local, Name: o.Model},
 		Strong: router.Model{Name: st.Model, Provider: &llm.Resilient{Inner: client, Retry: retry, Breaker: st.Breaker, Limit: st.Limit, OnRetry: onRetry}},
 		OnRoute: func(model, reason string, fallback error) {
@@ -328,5 +336,5 @@ func NewRedactor(apiKey string, strong *StrongModel) *redact.Redactor {
 	if strong != nil {
 		extra = strong.APIKey
 	}
-	return redact.New(apiKey, extra, os.Getenv("OPENAI_API_KEY"), os.Getenv("ANTHROPIC_API_KEY"))
+	return redact.New(apiKey, extra, os.Getenv("OPENAI_API_KEY"), os.Getenv("ANTHROPIC_API_KEY"), os.Getenv("ANTHROPIC_AUTH_TOKEN"))
 }

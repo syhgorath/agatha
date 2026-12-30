@@ -2,7 +2,7 @@
 
 Go ile yazılan, tek ikili dosya (single binary) olarak dağıtılan, yerel ve bulut modelleri birlikte kullanabilen otonom kodlama ajanı ve orkestrasyon platformu.
 
-> **Durum: Faz 5a.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
+> **Durum: Faz 5b.** ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
 
 ## Hızlı başlangıç
 
@@ -131,7 +131,16 @@ agentd council say "planı kilitle"   # onaylı kararlardan görev planı yazdı
 
 Konsey projeyi yalnızca okur ve hiçbir kararı kendisi kesinleştirmez. Kilitledikten sonra çıkan plan yine `agentd plan approve` ve `run` bekler; onaylamadan önce görevlerin eksiksiz olduğuna bak.
 
-İkinci, daha güçlü bir model tanımlanabilir: `--strong-model <ad>` (env `AGENTD_STRONG_MODEL`). Sıradan adımlar `--model` ile yürür; model iki kez takılırsa ya da testler düşerken bitirmeye kalkarsa (testler geçene kadar), bağlam 6.000 token'ı aşarsa ya da iş plan, mimari veya denetim ise adım güçlü modele gider. Güçlü model başka bir OpenAI uyumlu sunucudaysa `--strong-url` ve anahtarını taşıyan ortam değişkeninin adı `--strong-api-key-env` ile verilir; bu durumda konuşma ve okunan dosyalar o sunucuya gönderilir. `--model-tier local` geçici olarak yalnızca `--model`'i kullanır. İki yerel model birden belleğe sığmazsa Ollama her geçişte modeli yeniden yükler.
+İkinci, daha güçlü bir model tanımlanabilir: `--strong-model <ad>` (env `AGENTD_STRONG_MODEL`). Sıradan adımlar `--model` ile yürür; model iki kez takılırsa ya da testler düşerken bitirmeye kalkarsa (testler geçene kadar), bağlam 6.000 token'ı aşarsa ya da iş plan, mimari veya denetim ise adım güçlü modele gider. Güçlü model başka bir OpenAI uyumlu sunucudaysa `--strong-url` ve anahtarını taşıyan ortam değişkeninin adı `--strong-api-key-env` ile verilir; bu durumda konuşma ve okunan dosyalar o sunucuya gönderilir. Claude için aşağıya bak. `--model-tier local` geçici olarak yalnızca `--model`'i kullanır. İki yerel model birden belleğe sığmazsa Ollama her geçişte modeli yeniden yükler.
+
+Güçlü model Claude da olabilir:
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+agentd --strong-provider anthropic --strong-model claude-opus-5-6 "..."
+```
+
+Anahtar `ANTHROPIC_API_KEY`'den (ya da `--strong-api-key-env` ile adını verdiğin değişkenden), o yoksa `ant auth login` oturumundan okunur. `--strong-effort low|medium|high|xhigh|max` düşünme düzeyini belirler; verilmezse modelin varsayılanı geçerlidir. Kullanım Anthropic Console hesabına ücretlendirilir ve yönlendirilen her adımda konuşma ile okunan dosyalar (bilinen sır biçimleri maskelenerek) Anthropic'e gider; Claude Opus 5.6 ayrıca 30 günlük veri saklama ister. Claude yanıt vermeyi reddederse ya da yanıtı yarıda kesilirse adımı `--model` yapar. Bu yol sahte bir sunucuyla test edildi, gerçek API ile henüz denenmedi.
 
 Ölçüm (altı ayrı pakette hata düzeltme, tek modelle ikişer, ikisi birlikte dört koşu): `qwen3:14b` tek başına 5 ve 4 paketi, `qwen3:8b` + `--strong-model qwen3:14b` 6, 6, 2 ve 0 paketi düzeltti; `qwen3:8b` tek başına hiçbirini düzeltemedi. Tek dosyalık işte ikisi de başardı, `qwen3:8b` daha hızlıydı. Çok dosyalı işlerde `--model qwen3:14b --timeout 5m` önerilir (yaklaşık 10 GB bellek): bir koşu, varsayılan 2 dakikalık yanıt süresi yetmediği için yarıda kaldı.
 

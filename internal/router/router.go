@@ -82,7 +82,7 @@ type Router struct {
 
 // Complete, çağrıyı seçilen modele yapar. Otomatik kipte seçilen modelin
 // sunucusu geçici bir hata verirse (yeniden denemelerden sonra) diğer model
-// denenir. Kalıcı hatada (ör. yanlış anahtar) ve kilitli kipte denenmez:
+// denenir; model reddeder ya da yanıtı yarıda kesilirse de öyle. Kalıcı hatada (ör. yanlış anahtar) ve kilitli kipte denenmez:
 // kullanıcı yapılandırma hatasını görmelidir.
 func (r *Router) Complete(ctx context.Context, messages []llm.Message, tools []llm.ToolDef) (*llm.Completion, error) {
 	strong, reason := r.Mode == StrongOnly, "locked by the user"
@@ -90,7 +90,7 @@ func (r *Router) Complete(ctx context.Context, messages []llm.Message, tools []l
 		strong, reason = Route(llm.SignalsFrom(ctx))
 	}
 	c, err := r.call(ctx, strong, reason, nil, messages, tools)
-	if err == nil || r.Mode != Auto || ctx.Err() != nil || !(llm.IsRetryable(err) || errors.Is(err, llm.ErrCircuitOpen)) {
+	if err == nil || r.Mode != Auto || ctx.Err() != nil || !canFallBack(err) {
 		return c, err
 	}
 	c, second := r.call(ctx, !strong, "fallback", err, messages, tools)
@@ -98,6 +98,10 @@ func (r *Router) Complete(ctx context.Context, messages []llm.Message, tools []l
 		return nil, fmt.Errorf("both models failed: %w; %w", err, second)
 	}
 	return c, nil
+}
+
+func canFallBack(err error) bool {
+	return llm.IsRetryable(err) || errors.Is(err, llm.ErrCircuitOpen) || errors.Is(err, llm.ErrUnusableReply)
 }
 
 func (r *Router) call(ctx context.Context, strong bool, reason string, fallback error, messages []llm.Message, tools []llm.ToolDef) (*llm.Completion, error) {

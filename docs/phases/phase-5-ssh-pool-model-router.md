@@ -4,15 +4,25 @@ Bu doküman, sistemin dağıtık mimariye geçişini sağlayan Uzak SSH Düğüm
 
 > **Uygulama notu (Faz 5a — model yönlendirici):** [`internal/router/router.go`](../../internal/router/router.go).
 >
-> - İki katman vardır: varsayılan model (`--model`) ve isteğe bağlı güçlü model (`--strong-model`). Güçlü model verilmezse yönlendirme kapalıdır. İkisi aynı sunucuda ya da güçlü olan başka bir OpenAI uyumlu adreste (`--strong-url`, `--strong-api-key-env`) olabilir. Anthropic'in kendi API'si için adaptör henüz yoktur.
+> - İki katman vardır: varsayılan model (`--model`) ve isteğe bağlı güçlü model (`--strong-model`). Güçlü model verilmezse yönlendirme kapalıdır. İkisi aynı sunucuda ya da güçlü olan başka bir OpenAI uyumlu adreste (`--strong-url`, `--strong-api-key-env`) olabilir. Claude için `--strong-provider anthropic` (Faz 5b, aşağıda).
 > - Kural sırası: art arda 2 başarısızlık → etiket (`--tag architecture|security`) → 6.000 token üstü → 2.500 token ve üstünde son 3 turda 3 düzenleme → aksi halde varsayılan model. `plan new`, konsey ve `architect` görevleri `architecture`, `reviewer` görevleri `security` etiketini kendiliğinden alır.
 > - Başarısızlık nedeniyle güçlü modele geçen istek, düşen testler geçene kadar onda kalır. Ölçümde iş iki model arasında gidip geldiği için dağılıyordu.
 > - Testler düşerken bitirmeye kalkan modelin işi de testler geçene kadar güçlü modele geçer. Ölçümde `qwen3:8b` dört koşunun ikisinde hiç düzenleme denemeden bıraktı ve güçlü modele sıra gelmedi.
 > - Başarısızlık sayısına belgedekinden fazlası girer: bozuk araç çağrısı, boş ya da uydurma yanıt ve aynı dosyada başarısız düzenleme. Gerçek denemede 8B modelin takıldığı yer sunucu hataları değil bunlardı.
-> - Seçilen sunucu yeniden denemelere rağmen yanıt vermezse (429, 5xx, bağlantı) diğer model denenir. Kalıcı hata (ör. yanlış anahtar) yedeğe geçirmez, kullanıcıya gösterilir. `--model-tier local|strong` kilitler; kilitliyken yedeğe geçilmez.
+> - Seçilen sunucu yeniden denemelere rağmen yanıt vermezse (429, 5xx, bağlantı) diğer model denenir. Model yanıtı reddeder ya da yanıt yarıda kesilirse de öyle. Kalıcı hata (ör. yanlış anahtar) yedeğe geçirmez, kullanıcıya gösterilir. `--model-tier local|strong` kilitler; kilitliyken yedeğe geçilmez.
 > - Uzak güçlü modele giden mesajlar gizli bilgi filtresinden geçer, ama okunan proje dosyaları oraya gider; oturum başında uyarı yazılır. Uzak adres `https` olmalıdır.
 > - Yanıtlayan model ve nedeni audit kaydında, modele göre token sayısı `token_usage` tablosundadır. Token bütçesi iki model için ortaktır.
 > - Aşağıdaki iskelet tasarım taslağıdır; SSH havuzu henüz yazılmadı.
+
+> **Uygulama notu (Faz 5b — Anthropic adaptörü):** [`internal/llm/claude/claude.go`](../../internal/llm/claude/claude.go).
+>
+> - Resmi Go SDK'sı (`anthropic-sdk-go/v2`) kullanılır; ikili dosyayı yaklaşık 3,6 MB büyütür. SDK'nın kendi yeniden denemesi kapalıdır: yeniden deneme, devre kesici ve yedek model öbür sağlayıcılarla ortaktır.
+> - Yanıt akışla alınır. `--timeout` tüm yanıtı değil, yanıtın başlamasını ve iki parça arasındaki sessizliği sınırlar; zor bir adım dakikalarca sürebilir.
+> - Claude'un düşünme blokları sonraki isteklerde değişmeden geri gönderilir. Bellekte tutulurlar, veritabanına yazılmazlar. Bağlam sıkıştırılınca API eski blokları reddeder; o zaman bloklar bırakılır ve istek bir kez onlarsız gönderilir.
+> - Yerel modelin geçmişi uyarlanır: bozuk araç argümanı bir nesneye sarılır, API'nin kabul etmediği çağrı kimlikleri değiştirilir.
+> - Yarıda kesilen yanıttaki araç çağrısı çalıştırılmaz. Kimlik bilgisi yoksa istek hiç gönderilmez. `ant auth login` oturumu yalnızca Anthropic'in kendi adresine gider.
+> - SDK'nın sunucu taraflı yedek modeli (`fallbacks`) kullanılmaz: reddedilen adımı kullanıcının seçtiği `--model` yapar.
+> - Testler sahte bir sunucuyladır; gerçek API ile henüz denenmedi.
 
 ## 1. Amaç ve Kapsam
 
