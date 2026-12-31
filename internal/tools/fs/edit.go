@@ -153,19 +153,22 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 		}
 		return p, fmt.Errorf("INVALID_ARGS: nothing was changed, because old_text is only a part of the file and the rest would stay below the new text: %s", wholeFileHint(p.args, string(data)))
 	}
-	if err == nil && !p.create && strings.EqualFold(filepath.Ext(args.Path), ".go") {
+	if err == nil && p.create && strings.EqualFold(filepath.Ext(args.Path), ".go") {
+		return p, t.redeclares(p, "")
+	}
+	if err == nil && strings.EqualFold(filepath.Ext(args.Path), ".go") {
 		data, err := os.ReadFile(p.path)
 		if err != nil {
 			return p, pathError(p.args.Path, err)
 		}
 		broken := p.breaksGo(string(data))
 		if broken == nil {
-			return p, nil
+			return p, t.redeclares(p, string(data))
 		}
 		if whole, name := p.wholeDecl(string(data)); name != "" {
 			if q, err := t.plan(whole); err == nil && q.breaksGo(string(data)) == nil {
 				q.note = fmt.Sprintf("NOTE: new_text is the whole of %s, so all of it was replaced, not only old_text.\n", name)
-				return q, nil
+				return q, t.redeclares(q, string(data))
 			}
 		}
 		return p, broken
@@ -198,6 +201,9 @@ func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
 			return p, err
 		}
 	case errors.Is(err, ErrNotFound):
+		if d, ok := t.declaredElsewhere(args); ok {
+			return p, fmt.Errorf("%w. %s is in %s at line %d. %s", err, d.name, d.file, d.line, d.hint())
+		}
 		return p, fmt.Errorf("%w. To create a new file, set old_text to an empty string", err)
 	case err != nil:
 		return p, err
