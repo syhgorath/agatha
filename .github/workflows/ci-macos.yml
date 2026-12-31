@@ -3,14 +3,9 @@ name: CI (macOS)
 # PTY çalışma zamanının birincil hedeflerinden biri macOS. Ayrı iş akışıdır:
 # GitHub'ın macOS makineleri zaman zaman saatlerce atanamıyor ("not acquired
 # by Runner"); bu durumda yalnızca bu kontrol kırmızı olur, asıl CI değil.
-# PR'larda ve push'ta koşmaz: haftada bir (pazartesi 06:00 UTC = 09:00
-# İstanbul) main üzerinde ve elle (Actions → CI (macOS) → Run workflow,
-# istediğin dalı seçerek) koşar. Geliştirme makinesi macOS olduğu için yerel
-# testler de macOS'u kapsar. Not: GitHub, depo 60 gün hareketsiz kalırsa
-# zamanlanmış iş akışlarını kapatır; Actions sayfasından yeniden açılır.
+# Yalnızca elle koşar: Actions → CI (macOS) → Run workflow, istediğin dalı
+# seçerek. Geliştirme makinesi macOS olduğu için yerel testler macOS'u kapsar.
 on:
-  schedule:
-    - cron: "0 6 * * 1"
   workflow_dispatch:
 
 permissions:
