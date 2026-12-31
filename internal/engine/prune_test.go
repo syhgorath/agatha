@@ -32,10 +32,11 @@ func TestPruneStale(t *testing.T) {
 		steps [][]llm.Message
 		want  []int // budanması beklenen adımlar
 	}{
-		{"a fixed file, two steps later", [][]llm.Message{read("a"), edit("a", "ok"), read("b"), run("x", "ok")}, []int{0}},
+		{"a fixed file, one step later", [][]llm.Message{read("a"), edit("a", "ok"), read("b")}, []int{0}},
 		{"the same file written another way", [][]llm.Message{read("./a"), edit("a", "ok"), read("b"), run("x", "ok")}, []int{0}},
-		{"a file just edited is still in work", [][]llm.Message{read("a"), edit("a", "ok"), run("x", "ok")}, nil},
-		{"a failed edit keeps it in work", [][]llm.Message{read("a"), edit("a", "ok"), read("b"), edit("a", "ERROR: x"), run("x", "ok")}, nil},
+		{"a file just edited is still in work", [][]llm.Message{read("a"), edit("a", "ok")}, nil},
+		{"edits in a row need no new read", [][]llm.Message{read("a"), edit("a", "ok"), edit("a", "ok")}, nil},
+		{"a failed edit keeps it in work", [][]llm.Message{read("a"), edit("a", "ok"), edit("a", "ERROR: x")}, nil},
 		{"files not fixed yet stay", [][]llm.Message{read("a"), read("b"), edit("a", "ok"), run("x", "ok"), run("y", "ok")}, []int{0}},
 		{"a failed edit changes nothing", [][]llm.Message{read("a"), edit("a", "ERROR: x"), run("x", "ok"), run("y", "ok")}, nil},
 		{"a denied edit changes nothing", [][]llm.Message{read("a"), edit("a", msgDenied), run("x", "ok"), run("y", "ok")}, nil},
@@ -107,7 +108,7 @@ func TestStaleOutputIsNotSentAgain(t *testing.T) {
 				full++
 			}
 		}
-		if full > 2 {
+		if full > 1 { // düzenlenen dosyanın metni yalnızca bir istek daha taşınır
 			t.Errorf("call %d carries %d whole files", n+1, full)
 		}
 	}
