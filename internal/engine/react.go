@@ -454,6 +454,7 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 
 		defs := e.definitions()
 		e.setState(ctx, types.StateThinking, step)
+		e.prune(step, pruneBatch)
 		e.maybeCompact(ctx, step, defs)
 		est := freshEstimate(e.messages, defs)
 		// Kontrol güvenli taraftan: sağlayıcının son bildirdiği prompt boyutu
@@ -1148,15 +1149,30 @@ func abs(n int) int {
 	return n
 }
 
+// prune, geçersizleşmiş araç çıktılarını en az atLeast bayt kazanılacaksa budar.
+func (e *Engine) prune(step, atLeast int) bool {
+	msgs, saved := pruneStale(e.messages, atLeast)
+	if saved == 0 {
+		return false
+	}
+	e.messages = msgs
+	// Sağlayıcının son saydığı isteğe budanan metin de dahildi. Güvenli
+	// taraftan kaba tahmin (bayt/4) düşülür; sonraki çağrı gerçeği söyler.
+	e.lastPrompt = max(0, e.lastPrompt-saved/4)
+	e.audit(audit.Record{Event: audit.EventCompaction, Step: step, Outcome: "pruned", Detail: fmt.Sprintf("stale tool output, %d bytes removed", saved)})
+	return true
+}
+
 // maybeCompact, bağlam eşiği aşıldıysa eski adımları sıkıştırır.
 func (e *Engine) maybeCompact(ctx context.Context, step int, defs []llm.ToolDef) {
 	if e.compactor == nil {
 		return
 	}
 	est := e.estimate(defs)
-	if est < e.compactor.Threshold() {
+	if est < e.compactor.Threshold() || e.prune(step, 1) && e.estimate(defs) < e.compactor.Threshold() {
 		return
 	}
+	est = e.estimate(defs)
 	msgs, out := e.compactor.Compact(ctx, e.messages)
 	rec := audit.Record{Event: audit.EventCompaction, Step: step, Detail: fmt.Sprintf("estimate=%d threshold=%d", est, e.compactor.Threshold())}
 	if !out.Compacted {
