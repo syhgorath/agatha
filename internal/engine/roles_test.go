@@ -200,7 +200,7 @@ func TestReworkMayChangeNothing(t *testing.T) {
 	p := planOf(roleNode("t1", planner.Backend), roleNode("t2", planner.Reviewer, "t1"))
 	_, tp, err := runPlan(t, approveAll{}, nil, p, map[string][]llm.Message{
 		"T1": {toolCall("e", "edit_file", `{"path":"a.txt","old_text":"eski","new_text":"yeni"}`), final("- v1"), final("- v1"),
-			sh("go test ./yok"), final("- sorun bende değil"), final("- sorun bende değil"), final("- sorun bende değil")},
+			sh("go test ./yok"), final("- sorun bende değil"), final("- sorun bende değil"), final("- sorun bende değil"), final("- sorun bende değil")},
 		"T2": {readA, final(planner.Rejected + "\n- başka bir yer bozuk"), readA, final(planner.Approved)},
 	}, nil)
 	if err != nil || planStatuses(p) != "t1=DONE t2=DONE" || !slices.Equal(p.Node("t1").Files, []string{"a.txt"}) {

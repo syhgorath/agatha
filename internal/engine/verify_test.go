@@ -103,16 +103,21 @@ func TestMentioningTheEnvelopeIsNotFabrication(t *testing.T) {
 }
 
 // Araya giren başarılı okumalar düşen testi unutturmaz; cevap bir kez
-// sorgulanır ve düzelmezse uyarıyla döner.
+// sorgulanır, bir kez işe döndürülür ve düzelmezse uyarıyla döner.
 func TestAnswerWhileTestsFailIsQuestionedThenFlagged(t *testing.T) {
 	res, p, err := runChecked(t, approveAll{}, []error{errExit},
 		toolCall("1", "cmd", "go test ./..."), toolCall("2", "read_file", "a.go"),
-		final("Hepsi düzeldi."), final("Bitmedi."))
+		final("Hepsi düzeldi."), final("Düzeltmedim."), final("Bitmedi."))
 	if err != nil || res.Answer != "Bitmedi." || !strings.Contains(res.Warning, "go test ./...") {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
-	if m := lastMessage(p); m.Role != llm.RoleUser || !strings.HasSuffix(m.Content, msgUnverified) {
+	// Sorgu asıl isteği tekrarlar: gerçek denemede model isteği unuttu.
+	asked, request := p.calls[3], p.calls[0][1].Content
+	if m := asked[len(asked)-1]; m.Role != llm.RoleUser || !strings.HasSuffix(m.Content, msgStillFailing+request) {
 		t.Fatalf("model not questioned: %+v", m)
+	}
+	if m := lastMessage(p); !strings.HasSuffix(m.Content, msgNothingFixed+request) {
+		t.Fatalf("model not pushed: %+v", m)
 	}
 }
 
@@ -130,7 +135,7 @@ func TestVerifiedWorkIsAcceptedWithoutQuestion(t *testing.T) {
 func TestNarrowOrMaskedSuccessDoesNotClearFailure(t *testing.T) {
 	for _, cmd := range []string{"go test ./a", "go test ./... | tail -3"} {
 		res, _, err := runChecked(t, approveAll{}, []error{errExit, nil},
-			toolCall("1", "cmd", "go test ./..."), toolCall("2", "cmd", cmd), final("Bitti."), final("Bitti."))
+			toolCall("1", "cmd", "go test ./..."), toolCall("2", "cmd", cmd), final("Bitti."), final("Bitti."), final("Bitti."))
 		if err != nil || res.Warning == "" {
 			t.Errorf("%s: res=%+v err=%v", cmd, res, err)
 		}
@@ -187,7 +192,7 @@ func TestHistoryOutcome(t *testing.T) {
 // Kullanıcı onayda komutu bir teste çevirirse sonucu o testin sonucudur.
 func TestEditedCommandIsTracked(t *testing.T) {
 	ap := &scriptedApprover{answers: [][]security.Verdict{{security.VerdictEdit}}, edits: [][]string{{"go test ./..."}}}
-	res, _, err := runChecked(t, ap, []error{errExit}, toolCall("1", "cmd", "make"), final("Bitti."), final("Bitti."))
+	res, _, err := runChecked(t, ap, []error{errExit}, toolCall("1", "cmd", "make"), final("Bitti."), final("Bitti."), final("Bitti."))
 	if err != nil || !strings.Contains(res.Warning, "go test ./...") {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}

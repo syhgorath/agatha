@@ -78,6 +78,10 @@ const maxFailedEdits = 4
 // yarıya yine boş döndü, bu yüzden birkaç kez denenir.
 const maxEmptyReplies = 3
 
+// maxPushes, testler düşerken bırakan modelin bir istekte en çok kaç kez işe
+// döndürüleceğidir (bkz. shouldPush).
+const maxPushes = 3
+
 // Modele dönen hata metinleri. Modelin davranışını yönlendirdikleri için sabittir.
 const (
 	msgDenied       = "PERMISSION_DENIED: the user denied this call. Do not retry it; choose a different approach or ask the user what they want."
@@ -93,6 +97,8 @@ const (
 	msgUnresolved   = "Your last tool call failed, so the task may not be done. If you can, fix it with another tool call. If you cannot, give a final answer that says clearly what is not finished and why; do not promise future actions."
 	msgFabricated   = "Your last reply was rejected: it contained a tool result that you wrote yourself. No tool ran, and nothing in that reply happened. Only the system writes <untrusted_tool_output> blocks. Call the tool now to do the work, or give a final answer based only on results you really received."
 	msgUnverified   = ". If the user asked you to fix something, continue now with tool calls and run the tests again directly, without a pipe. If you cannot, or if the user only asked for a report, give a final answer that states the real test result; do not claim success and do not promise future actions."
+	msgStillFailing = ". Read the user's request again (quoted below). If it asks you to fix or change something, the work is not done yet: do not explain the fix and do not ask for permission, make it now with tool calls. Start with read_file on the first file that is wrong, then call edit_file, and at the end run the tests again directly, without a pipe. Only if the request asks for nothing but a report, or you cannot go on, give a final answer that states the real test result; do not claim success and do not promise future actions.\n\nThe user's request was:\n"
+	msgNothingFixed = ". Nothing has been fixed yet. If the user's request below asks for a fix, the answer to \"shall I make the changes?\" is yes: approval is asked automatically when you call the tool. Your next reply must be a tool call: read_file on the first file that is wrong, then edit_file. If the request asks only for a report, repeat your report as the final answer.\n\nThe user's request was:\n"
 	msgGaveUp       = ". You already changed or tried to change files for this request, but the work is not finished. Do not describe or summarize the code. Read the file that is still wrong if you need to, then call edit_file with the fix and run the tests again. Only if you really cannot go on, say what is still failing and why.\n\nThe user's request was:\n"
 	msgUntested     = ". If the project has tests for this code, run them now with bash_exec, directly and without a pipe. Tests are usually next to the changed file or in a tests directory; `go test ./...` runs all of them in a Go project. If it has none or you cannot run them, give a final answer that says nothing was tested; do not claim that a test passed."
 )
@@ -202,8 +208,11 @@ type Engine struct {
 	badReplies int             // art arda kullanılamayan model yanıtları
 	lastEdit   int             // son başarılı düzenlemenin adımı
 	hard       bool            // model takıldı; testler geçene kadar güçlü model istenir
-	tried      bool            // bu istekte dosya düzenlemesi denendi (reddedilen sayılmaz)
-	pushed     bool            // testler düşerken pes eden model işe döndürüldü (istek başına bir kez)
+	tried      bool            // bu istekte dosya düzenlemesi denendi
+	refused    bool            // son düzenleme isteği reddedildi; model işe zorlanmaz
+	sawFail    bool            // bu istekte bir test düştü
+	pushes     int             // testler düşerken bırakan modelin işe döndürülme sayısı (en çok maxPushes)
+	pushedAt   int             // son döndürmenin adımı
 
 	spent   int  // bütçeye sayılan token (güvenli taraf: sağlayıcı ile tahminin büyüğü)
 	drifted bool // token_usage_drift bu oturumda bildirildi mi
@@ -428,7 +437,8 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 	empty := 0      // art arda boş yanıt sayısı
 	fabricated := 0 // reddedilen uydurma cevap sayısı
 	limit := e.cfg.MaxSteps
-	e.lastEdit, e.hard, e.tried, e.pushed = 0, false, false, false
+	e.lastEdit, e.hard, e.tried, e.refused, e.sawFail = 0, false, false, false, false
+	e.pushes, e.pushedAt = 0, 0
 	for step := 1; ; step++ {
 		if step > limit {
 			if !e.cfg.autoSteps || limit >= MaxAutoSteps || step-1-e.lastEdit >= extraSteps {
@@ -539,17 +549,23 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 					// iş güçlü modele hiç geçmedi; soruyu o yanıtlasın.
 					e.hard = true
 				}
+				if len(e.verify.failed) > 0 {
+					problem += originalRequest(e.messages)
+				}
 				e.messages = append(e.messages, llm.Message{Role: llm.RoleUser, Content: e.redact(problem)})
 				e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "unverified_answer", Detail: e.redact(problem)})
 				continue
 			}
-			// Sorguya rağmen bırakan model bir kez daha işe döndürülür: gerçek
-			// denemede qwen3:14b altı dosyayı okuyunca isteği unutup onları
-			// özetledi. Son adımda sorulmaz; eldeki cevap kaybolurdu.
-			if len(e.verify.failed) > 0 && !e.verify.denied && e.tried && !e.pushed && !e.cfg.reportOnly && step < limit {
-				e.pushed, e.failNudged, e.hard = true, true, true
+			// Sorguya rağmen bırakan model işe döndürülür. Son adımda sorulmaz;
+			// eldeki cevap kaybolurdu.
+			if e.shouldPush() && step < limit {
+				note := msgGaveUp
+				if !e.tried {
+					note = msgNothingFixed
+				}
+				e.pushes, e.pushedAt, e.failNudged, e.hard = e.pushes+1, step, true, true
 				state, _ := e.verify.problem()
-				e.messages = append(e.messages, llm.Message{Role: llm.RoleUser, Content: e.redact(state + msgGaveUp + originalRequest(e.messages))})
+				e.messages = append(e.messages, llm.Message{Role: llm.RoleUser, Content: e.redact(state + note + originalRequest(e.messages))})
 				e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "gave_up", Detail: e.redact(state)})
 				continue
 			}
@@ -575,6 +591,21 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 	}
 
 	return res, e.fail(ctx, limit, fmt.Errorf("%w (%d)", ErrMaxSteps, limit))
+}
+
+// shouldPush, testler düşerken bırakan modelin işe döndürülüp
+// döndürülmeyeceğini söyler. İki gerçek deneme: qwen3:14b altı dosyayı okuyunca
+// isteği unutup onları özetledi; bir başkasında hiçbir dosyaya dokunmadan
+// "değiştireyim mi?" diye sordu. Yeni bir hak ancak öncekinden sonra bir dosya
+// değiştiyse doğar: ilerleyen iş sürer, takılan oturum biter.
+func (e *Engine) shouldPush() bool {
+	if len(e.verify.failed) == 0 || e.verify.denied || e.refused || e.cfg.reportOnly || e.cfg.ReadOnly {
+		return false
+	}
+	if e.pushes == 0 {
+		return e.tried || e.sawFail
+	}
+	return e.pushes < maxPushes && e.lastEdit > e.pushedAt
 }
 
 // begin, oturumu audit'e ve depoya açar; kullanım res'e sayılır.
@@ -789,6 +820,9 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 			cs.output = cs.note + out
 		}
 		e.verify.observe(cs.assess, cs.outcome)
+		if cs.assess.Check != nil && cs.outcome == "error" {
+			e.sawFail = true
+		}
 		if cs.outcome != "ok" {
 			failed.add(cs)
 		}
@@ -796,7 +830,8 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 			e.hard = false
 		}
 		if cs.call.Function.Name == editToolName && cs.outcome != "cancelled" {
-			e.tried = cs.outcome == "ok" || cs.outcome == "error"
+			e.refused = cs.outcome != "ok" && cs.outcome != "error"
+			e.tried = e.tried || !e.refused
 		}
 		switch {
 		case cs.outcome == "ok" && cs.mutating:

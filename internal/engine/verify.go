@@ -83,6 +83,8 @@ func (v *verification) question() (model, user string) {
 		return "", user
 	case v.last == "":
 		return model + msgUntested, user
+	case len(v.failed) > 0:
+		return model + msgStillFailing, user // çağıran asıl isteği sona ekler
 	}
 	return model + msgUnverified, user
 }
