@@ -53,7 +53,7 @@ func TestPruneStale(t *testing.T) {
 			msgs = append(msgs, s...)
 		}
 		before := slices.Clone(msgs)
-		got, saved := pruneStale(msgs, pruneBatch)
+		got, saved := pruneStale(msgs, pruneBatch, pruneSettled)
 		var pruned []int
 		for i := range got {
 			if got[i].Content == before[i].Content {
@@ -67,7 +67,7 @@ func TestPruneStale(t *testing.T) {
 		if !slices.Equal(pruned, c.want) || (saved > 0) != (len(c.want) > 0) || msgs[1].Content != before[1].Content {
 			t.Errorf("%s: pruned %v (%d bytes), want %v", c.name, pruned, saved, c.want)
 		}
-		if again, more := pruneStale(got, 1); more != 0 || len(again) != len(got) {
+		if again, more := pruneStale(got, 1, pruneSettled); more != 0 || len(again) != len(got) {
 			t.Errorf("%s: pruned twice, %d more bytes", c.name, more)
 		}
 	}
@@ -76,10 +76,10 @@ func TestPruneStale(t *testing.T) {
 // Az kazanç için geçmiş değiştirilmez; bağlam dolmak üzereyse değiştirilir.
 func TestPruneWaitsForAWorthwhileGain(t *testing.T) {
 	msgs := append(pruneStep("read_file", `{"path":"a"}`, strings.Repeat("x", 900)), pruneStep("read_file", `{"path":"a"}`, "x")...)
-	if _, saved := pruneStale(msgs, pruneBatch); saved != 0 {
+	if _, saved := pruneStale(msgs, pruneBatch, pruneSettled); saved != 0 {
 		t.Errorf("saved %d bytes", saved)
 	}
-	if _, saved := pruneStale(msgs, 1); saved == 0 {
+	if _, saved := pruneStale(msgs, 1, pruneSettled); saved == 0 {
 		t.Error("nothing pruned near the limit")
 	}
 }
@@ -121,7 +121,8 @@ func TestStaleOutputIsNotSentAgain(t *testing.T) {
 func TestPruningComesBeforeSummarizing(t *testing.T) {
 	p := &scriptedProvider{} // özet istenirse hata döner
 	e := New(p, &fakeTools{}, nil, Config{ContextTokens: 8192})
-	e.messages = append(pruneStep("read_file", `{"path":"a"}`, strings.Repeat("x", 1500)), pruneStep("read_file", `{"path":"a"}`, "x")...)
+	// Dosya az önce düzenlendi; sınırda beklenmez.
+	e.messages = append(pruneStep("read_file", `{"path":"a"}`, strings.Repeat("x", 1500)), pruneStep("edit_file", `{"path":"a"}`, "ok")...)
 	before := len(e.messages[1].Content)
 	e.lastPrompt, e.lastLen = e.compactor.Threshold()+100, len(e.messages)
 	e.maybeCompact(context.Background(), 1, nil)

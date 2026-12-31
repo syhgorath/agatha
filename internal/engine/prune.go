@@ -23,9 +23,11 @@ const (
 
 // pruneStale, geçersizleşmiş araç çıktılarını nota indirilmiş yeni bir geçmiş
 // ve kazanılan baytı döner. Kazanç atLeast'ten azsa msgs değişmeden döner.
+// Düzenlenen dosyanın eski metni, dosyaya settled adımdır dokunulmadıysa
+// budanır; bağlam sınırında 0 verilir, çünkü öbür yol geçmişi özetlemektir.
 // Budanan bir komutun hata satırı kalır: sürdürülen oturum testlerin düştüğünü
 // oradan öğrenir (bkz. historyOutcome).
-func pruneStale(msgs []llm.Message, atLeast int) ([]llm.Message, int) {
+func pruneStale(msgs []llm.Message, atLeast, settled int) ([]llm.Message, int) {
 	type output struct {
 		index  int
 		tool   string
@@ -84,7 +86,7 @@ func pruneStale(msgs []llm.Message, atLeast int) ([]llm.Message, int) {
 		if o.file != "" {
 			note = msgStaleRead
 			stale = stale ||
-				edited[o.file] > o.index && turn-touched[o.file] >= pruneSettled
+				edited[o.file] > o.index && turn-touched[o.file] >= settled
 		}
 		if !stale {
 			continue

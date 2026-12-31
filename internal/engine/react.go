@@ -454,7 +454,7 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 
 		defs := e.definitions()
 		e.setState(ctx, types.StateThinking, step)
-		e.prune(step, pruneBatch)
+		e.prune(step, pruneBatch, pruneSettled)
 		e.maybeCompact(ctx, step, defs)
 		est := freshEstimate(e.messages, defs)
 		// Kontrol güvenli taraftan: sağlayıcının son bildirdiği prompt boyutu
@@ -1149,9 +1149,9 @@ func abs(n int) int {
 	return n
 }
 
-// prune, geçersizleşmiş araç çıktılarını en az atLeast bayt kazanılacaksa budar.
-func (e *Engine) prune(step, atLeast int) bool {
-	msgs, saved := pruneStale(e.messages, atLeast)
+// prune, geçersizleşmiş araç çıktılarını budar (bkz. pruneStale).
+func (e *Engine) prune(step, atLeast, settled int) bool {
+	msgs, saved := pruneStale(e.messages, atLeast, settled)
 	if saved == 0 {
 		return false
 	}
@@ -1169,7 +1169,7 @@ func (e *Engine) maybeCompact(ctx context.Context, step int, defs []llm.ToolDef)
 		return
 	}
 	est := e.estimate(defs)
-	if est < e.compactor.Threshold() || e.prune(step, 1) && e.estimate(defs) < e.compactor.Threshold() {
+	if est < e.compactor.Threshold() || e.prune(step, 1, 0) && e.estimate(defs) < e.compactor.Threshold() {
 		return
 	}
 	est = e.estimate(defs)
@@ -1219,10 +1219,7 @@ func (e *Engine) probeContext(ctx context.Context, step int, model string) {
 
 // summarize, sıkıştırma için aynı modelden konuşma özeti ister (araçsız).
 func (e *Engine) summarize(ctx context.Context, msgs []llm.Message) (string, error) {
-	req := []llm.Message{
-		{Role: llm.RoleSystem, Content: memory.SummaryPrompt},
-		{Role: llm.RoleUser, Content: memory.Transcript(msgs, 2000)},
-	}
+	req := memory.SummaryRequest(msgs, 2000)
 	est := freshEstimate(req, nil)
 	if err := e.checkBudget(est); err != nil {
 		return "", err // sıkıştırma özetsiz yönteme (en eski adımları atma) düşer
