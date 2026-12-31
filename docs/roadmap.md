@@ -32,7 +32,7 @@
 | Faz 6: Web & Paketleme | Hafta 6 | Web Arayüzü | Web Tabanlı Görsel Kontrol Paneli ve Canlı Terminal (xterm.js) | xterm.js tabanlı gömülü terminal ve ajan çalışma geçmişini gösteren modern web arayüzü | Yüksek | Kısmen (6a: sohbet, onay, canlı komut çıktısı; elle yazılan terminal yok) |
 | Faz 6: Web & Paketleme | Hafta 6 | Eklenti Sistemi | Modüler Eklenti SDK ve Yapılandırma Paketleme | Özel araçlar geliştirmek için SDK arayüzü ve tek komutla yapılandırma paketleme altyapısı | Orta | Planlandı |
 | Faz 6: Web & Paketleme | Hafta 6 | Görsel Planlama (DAG) | Referans Damıtma ve Düğüm İçi İzole Sohbet UI | Ekran görüntüsü/GitHub/Web referans özetleme (digest) ve Web kokpitinde Node-Scoped Chat paneli | Yüksek | Kısmen (6c-2; ekran görüntüsü yok) |
-| Faz 6: Web & Paketleme | Hafta 6 | Kalite & Dağıtım | Eval Harness, agentd doctor & Çapraz Derleme | Scripted fake-model regresyon testleri, sistem tanı komutu ve goreleaser paketleme | Yüksek | Kısmen (6b: tanı ve paketleme; canlı model eval harness'ı yok) |
+| Faz 6: Web & Paketleme | Hafta 6 | Kalite & Dağıtım | Eval Harness, agentd doctor & Çapraz Derleme | Scripted fake-model regresyon testleri, sistem tanı komutu ve goreleaser paketleme | Yüksek | Uygulandı (6b: tanı ve paketleme; 6e: `agentd bench` ile gerçek modelle ölçüm) |
 
 ---
 
@@ -42,6 +42,7 @@
 - **6b — `agentd doctor` ve paketleme:** sistem tanısı, macOS/Linux için çapraz derleme, launchd/systemd dosyaları (`agentd doctor`, `agentd service`, `make dist`), macOS uygulaması (`make install-app`); uygulandı.
 - **6c — planlar ve konsey kokpitte:** plan grafiği, görev kartları, konsey turları ve karar defteri (`cmd/agentd/desk.go`, `internal/web/static/board.js`); uygulandı.
 - **6c-2 — görev bazlı sohbet ve referans damıtma:** tek bir görev üzerine yalıtılmış sohbet; web, GitHub, proje dosyası ve metin kaynaklarının özeti (`internal/reference`, `internal/engine/talk.go`, `internal/planner/talk.go`); uygulandı. Ekran görüntüsü yok: görsel okuyan bir model gerekir.
+- **6e — gerçek modelle ölçüm:** `agentd bench`; gömülü işler, gizli testlerle puanlama, önceki sürümle karşılaştırma (`internal/bench`); uygulandı. E01–E10'un tümünü kapsamaz: kod düzeltme ve ekleme ölçülür, güvenlik senaryoları CI'da sahte modelle sınanır.
 - **6d — eklenti SDK (`pkg/sdk`):** MCP sunucuları aynı ihtiyacı bugün karşılıyor; gerekip gerekmediği önce tartışılmalı.
 
 ### Faz 4 dilimleri (sıra önerisi)

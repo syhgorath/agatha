@@ -82,6 +82,8 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			return runMCP(ctx, args[1:], env)
 		case "doctor":
 			return runDoctor(ctx, args[1:], env)
+		case "bench":
+			return runBench(ctx, args[1:], env)
 		case "service":
 			return runService(args[1:], env)
 		}
@@ -100,6 +102,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			"         agentd memory [--workspace dizin] list | forget <id> | clear --yes   (proje hafızası)\n"+
 			"         agentd mcp [--workspace dizin] list   (bu workspace'te açılan MCP sunucuları ve araçları)\n"+
 			"         agentd doctor [--workspace dizin]   (kurulumu denetle: model, araçlar, dosyalar)\n"+
+			"         agentd bench [--models a,b,a+b] [--runs n]   (gerçek modelle ölç ve önceki sürümle karşılaştır)\n"+
 			"         agentd service [serve bayrakları]   (oturum açılınca başlatan launchd/systemd dosyasını yazdır)\n"+
 			"         agentd checkpoints [--workspace dizin]\n"+
 			"         agentd rollback [--workspace dizin] [--yes] <ref>\n\nBayraklar:\n")

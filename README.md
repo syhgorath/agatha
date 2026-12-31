@@ -187,6 +187,14 @@ Anahtar `ANTHROPIC_API_KEY`'den (ya da `--strong-api-key-env` ile adını verdi�
 
 Ölçüm (altı ayrı pakette hata düzeltme, tek modelle ikişer, ikisi birlikte dört koşu): `qwen3:14b` tek başına 5 ve 4 paketi, `qwen3:8b` + `--strong-model qwen3:14b` 6, 6, 2 ve 0 paketi düzeltti; `qwen3:8b` tek başına hiçbirini düzeltemedi. Tek dosyalık işte ikisi de başardı, `qwen3:8b` daha hızlıydı. Çok dosyalı işlerde `--model qwen3:14b --timeout 5m` önerilir (yaklaşık 10 GB bellek): bir koşu, varsayılan 2 dakikalık yanıt süresi yetmediği için yarıda kaldı.
 
+Kendi bilgisayarında ölçmek ya da bir değişikliğin işe yarayıp yaramadığını görmek için:
+
+```bash
+agentd bench --models qwen3:8b,qwen3:14b,qwen3:8b+qwen3:14b --runs 3   # a+b: --model a --strong-model b
+```
+
+Üç gömülü iş (tek hata, işlev ekleme, altı pakette hata) geçici dizinlerde yaptırılır ve modelin görmediği testlerle puanlanır; projelerine dokunulmaz. Dosya düzenlemeleri ile proje içindeki `go test/vet/build/run` ve `gofmt` sorulmadan onaylanır, gerisi reddedilir. Modelin yazdığı testler çalıştırıldığı için bu, onayları kendin vermenle aynı güveni gerektirir. Sonuçlar `~/.agentd/bench.jsonl` dosyasına yazılır ve tabloda önceki sürümün sonucu yanında görünür. Aynı sürümde iki ayarı karşılaştırırken `--label ad` ver. Kısa bir deneme için: `agentd bench --tasks tek-hata` (yaklaşık bir dakika). Altı paketlik iş `qwen3:14b` ile bir koşuda 14 dakika sürdü; yukarıdaki komutun tamamı saatler alabilir, Ctrl-C o ana kadarki sonuçları korur. Go ve git gerekir; uzak (ücretli olabilen) bir sunucu yalnızca `--remote` ile kullanılır.
+
 Uzak Linux makinelerinde komut çalıştırmak için `~/.agentd/nodes.json` (env `AGENTD_NODES_CONFIG`) dosyasında makineyi tanımla:
 
 ```json

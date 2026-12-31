@@ -65,6 +65,7 @@ agatha/
 │   │   └── shell/           # bash_exec — internal/pty'ye bağımlı
 │   ├── mcp/                 # Model Context Protocol (MCP) istemci yöneticisi
 │   ├── security/            # Komut risk analizi ve izin politikası motoru
+│   ├── bench/               # Gerçek modelle ölçüm: gömülü işler, puanlama, geçmiş (agentd bench)
 │   ├── audit/               # Yapılandırılmış JSON denetim (audit) kayıt motoru
 │   ├── web/                 # Web kokpiti: akışlı HTTP sunucusu ve gömülü sayfa
 │   └── tui/                 # Bölünmüş ekran terminal kokpiti (agentd tui)
