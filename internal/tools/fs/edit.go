@@ -151,6 +151,13 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 		}
 		return p, fmt.Errorf("INVALID_ARGS: nothing was changed, because old_text is only a part of the file and the rest would stay below the new text: %s", wholeFileHint(p.args, string(data)))
 	}
+	if err == nil && !p.create && strings.EqualFold(filepath.Ext(args.Path), ".go") {
+		data, err := os.ReadFile(p.path)
+		if err != nil {
+			return p, pathError(p.args.Path, err)
+		}
+		return p, p.breaksGo(string(data))
+	}
 	return p, err
 }
 

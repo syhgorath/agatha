@@ -93,7 +93,7 @@ Ana ajan (`orchestrator`) karmaşık veya çok adımlı bir alt görev başlatt�
 - `edit_file`'da `old_text` tutmazsa hata, istenen fonksiyonun dosyadaki gerçek satırlarını gösterir.
 - Satır ekleyen bir düzenlemede `old_text` birden çok yere uyuyorsa ya da var olan dosya için boşsa hata `append` seçeneğini önerir. Ölçümde yerel modeller dosyanın sonuna ekleme yaparken yalnızca `}` gönderip takıldı; dosyanın son satırları hazır verilince de onları yanlış kopyaladı. Yer tahmin edilip düzenleme kendiliğinden yapılmaz.
 - `old_text` yalnızca boş satırlarda ayrılıyorsa ya da satır sonları yerine `\n` karakterleri yazılmışsa düzenleme yine yapılır; metin dosyada tek bir yere uymalıdır ve kart gerçek farkı gösterir. Kaçışlı metinde kaçışsız bir tırnak varsa (oradaki `\n` bir dizginin parçası olabilir) tahmin yürütülmez, modele açıklayıcı hata döner.
-- `edit_file` bir Go dosyasını derlenmeyecek halde bırakırsa hatalı satırlar modele ve onay kartına yazılır; değişiklik yine yapılır.
+- `edit_file` yazımı doğru olan bir Go dosyasını derlenmez hale getiren değişikliği (yazım hatası ya da ikinci kez yapılan bir tanım) onaya sunmadan reddeder. `new_text` bir işlevi baştan yazıyor ama `old_text` onun yalnızca bir parçasıysa hata, `old_text` olarak gönderilecek satırları gösterir. Zaten bozuk bir dosya düzenlenebilir ve yeni bir dosya bozuk da olsa yazılır; hatalı satırlar modele ve onay kartına yazılır. Tip hataları denetlenmez.
 - Aynı dosyada araya başarılı bir düzenleme girmeden 4 düzenleme başarısız olursa oturum durur (`ErrNoProgress`); bu kural ana oturumda da geçerlidir.
 - Yazan alt ajan hiç dosya okumamış ve değiştirmemişse raporu atılır (`status: failed`).
 - Raporlar, bitiş sırasıyla değil çağrı sırasıyla döner ve kaydedilir.

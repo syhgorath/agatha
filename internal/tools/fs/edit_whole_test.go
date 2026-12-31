@@ -35,7 +35,7 @@ func TestEditRefusesAWholeFileInPlaceOfAPart(t *testing.T) {
 		{name: "whole file with a syntax error", old: "package main", new: strings.Replace(whole, "{}", "{", 1), err: "Do not send the whole file again"},
 		{name: "same line with tabs and with spaces", content: "package main\n\nfunc a() {\n    x()\n}\n\nfunc b() {\n\tx()\n}\n", old: "package main",
 			new: "package main\n\nfunc a() {\n    x()\n}\n\nfunc b() {\n    y()\n}\n", err: "only lines 7-8 of it change"},
-		{name: "a part may repeat a declaration", old: "func yardim() {}", new: "func yardim() {}\n\nfunc TestEkle() {}", want: wholeOld + "\nfunc TestEkle() {}\n"},
+		{name: "a part repeats a declaration", old: "func yardim() {}", new: "func yardim() {}\n\nfunc TestEkle() {}", err: "line 13: TestEkle is declared twice"},
 		{name: "a line may be replaced by a new declaration", old: "import \"testing\"", new: "func yeni() {}", want: strings.Replace(wholeOld, "import \"testing\"", "func yeni() {}", 1)},
 		{name: "blank file is filled", content: "\n", old: "", new: "package main\n", want: "package main\n"},
 		{name: "nothing differs", old: "package main", new: "\n" + wholeOld, err: "already has exactly this content"},
@@ -67,7 +67,7 @@ func TestEditRefusesAWholeFileInPlaceOfAPart(t *testing.T) {
 				shown = append(shown, l)
 			}
 			if len(shown) > 0 {
-				if a := tool.Assess(editArgsJSON("a_test.go", strings.Join(shown, "\n"), "yeni")); a.Err != nil {
+				if a := tool.Assess(editArgsJSON("a_test.go", strings.Join(shown, "\n"), "yeni")); a.Err != nil && !strings.Contains(a.Err.Error(), "would not compile") {
 					t.Errorf("%s: the shown lines do not work as old_text: %v", c.name, a.Err)
 				}
 			}
