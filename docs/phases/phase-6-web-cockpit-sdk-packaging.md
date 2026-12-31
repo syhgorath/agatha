@@ -25,6 +25,14 @@
 > - Uygulama yereldir (ad-hoc) imzalıdır ve yalnızca derlendiği işlemci türünde çalışır. Başka bir Mac'e gönderilirse Gatekeeper engeller; dağıtım için Apple Developer imzası ve noter onayı gerekir. Sürüm iş akışı bu yüzden uygulamayı yayınlamaz.
 > - launchd dosyasının biçimi `plutil` ile doğrulandı; servis olarak yüklenip denenmedi. systemd dosyası Linux'ta denenmedi.
 
+> **Uygulama notu (Faz 6e — gerçek modelle ölçüm):** [`cmd/agentd/bench.go`](../../cmd/agentd/bench.go), [`internal/bench`](../../internal/bench).
+>
+> - `agentd bench` işleri gerçek oturum koduyla yaptırır; yalnızca onayı insan yerine dar bir kural verir (`bench.AllowCommand`).
+> - Puanı modelin cevabı değil testler belirler: değiştirilen testler geri konur, gizli testler eklenir. Modelin eklediği testler yalnızca işin parçasıysa sayılır.
+> - Sunucu çökerse ölçüm durur ve sonuç modele yazılmaz. Süre, token bütçesi ve adım sınırı ise modelin sonucudur.
+> - Her koşunun veritabanı, audit logu ve projesi geçici dizindedir; MCP ve SSH kapalıdır. Bitmeyen koşuların dosyaları incelenmek üzere kalır.
+> - CI'da çalışmaz: yerel model gerekir ve sonuç koşudan koşuya değişir.
+
 > **Uygulama notu (Faz 6c — planlar ve konsey kokpitte):** [`cmd/agentd/desk.go`](../../cmd/agentd/desk.go), [`internal/web/static/board.js`](../../internal/web/static/board.js).
 >
 > - Plan ve konsey kuralları tek yerdedir (`desk.go`): `agentd plan`, `agentd council` ve daemon aynı fonksiyonları çağırır, aynı kayıtları kullanır.
