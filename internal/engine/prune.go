@@ -13,7 +13,7 @@ import (
 // yalnızca geçersizler budanır, çünkü küçük model birkaç dosyayı baştan okuyup
 // sırayla düzeltir ve kesilen dosyayı yeniden okurdu.
 const (
-	pruneSettled = 2    // dosya bu kadar araç adımıdır ellenmediyse işi bitmiş sayılır
+	pruneSettled = 1    // düzenlenen dosya bu kadar araç adımıdır ellenmediyse işi bitmiş sayılır
 	pruneItem    = 300  // bir çıktıda kazanılacak en az bayt
 	pruneBatch   = 2000 // geçmişi değiştirmek sunucunun önbelleğini bozar; azı biriktirilir
 
