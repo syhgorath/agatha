@@ -143,6 +143,11 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 		args.OldText = ""
 	}
 	p, err := t.plan(args)
+	if errors.Is(err, errOldText) && strings.EqualFold(filepath.Ext(args.Path), ".go") {
+		if q, qerr := t.replaceGuessed(args, p.path); qerr != nil || q.path != "" {
+			p, err = q, qerr
+		}
+	}
 	if err == nil && args.Append && strings.EqualFold(filepath.Ext(args.Path), ".go") && p.repeatedDecl() {
 		return p, fmt.Errorf("INVALID_ARGS: nothing was added, because %s already declares a function or type of new_text. To change it, leave append out and send its lines as old_text", args.Path)
 	}
@@ -174,6 +179,37 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 		return p, broken
 	}
 	return p, err
+}
+
+// errOldText, old_text'in dosyada bulunmadığını söyler.
+var errOldText = errors.New("INVALID_ARGS: old_text not found")
+
+// replaceGuessed, gövdesi tahmin edilmiş bir tanımı bütünüyle değiştirir
+// (bkz. guessedDecl). Uygulanamıyorsa boş bir plan döner.
+func (t *EditFileTool) replaceGuessed(args editArgs, path string) (editPlan, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return editPlan{}, pathError(args.Path, err)
+	}
+	d, ok := guessedDecl(args, string(data))
+	if !ok {
+		return editPlan{}, nil
+	}
+	lines := strings.Split(string(data), "\n")
+	args.OldText = strings.Join(lines[d.from:d.end], "\n")
+	args.NewText = strings.Trim(args.NewText, "\r\n")
+	p, err := t.plan(args)
+	if args.OldText == args.NewText || err == nil && p.updated == string(data) {
+		return editPlan{}, fmt.Errorf("INVALID_ARGS: nothing was changed, because %s in %s is already exactly like new_text", d.name, args.Path)
+	}
+	if err != nil {
+		return editPlan{}, nil
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "NOTE: old_text was not the real text of %s, but its first line matched, so the whole of %s was replaced. These lines were removed; if new_text lost something that is needed, add it back:", d.name, d.name)
+	writeHintLines(&b, lines, d.from, d.end)
+	p.note = b.String() + "\n"
+	return p, nil
 }
 
 func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
@@ -306,9 +342,9 @@ func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
 				return q, nil
 			}
 		}
-		return p, fmt.Errorf("INVALID_ARGS: old_text not found in %s; %s%s", args.Path, msgEscaped, mismatchHint(content, unescaper.Replace(args.OldText)))
+		return p, fmt.Errorf("%w in %s; %s%s", errOldText, args.Path, msgEscaped, mismatchHint(content, unescaper.Replace(args.OldText)))
 	}
-	return p, fmt.Errorf("INVALID_ARGS: old_text not found in %s; read the file again and copy the exact text%s", args.Path, mismatchHint(content, args.OldText))
+	return p, fmt.Errorf("%w in %s; read the file again and copy the exact text%s", errOldText, args.Path, mismatchHint(content, args.OldText))
 }
 
 // ambiguous, old_text dosyada birden çok yere uyduğunda dönen hatadır.

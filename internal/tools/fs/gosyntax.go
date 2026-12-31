@@ -157,18 +157,17 @@ func (p editPlan) breaksGo(content string) error {
 // döner; değilse ad boştur. Ölçümde qwen3:14b'ye old_text olarak göndereceği
 // satırlar hazır gösterilince de altı denemenin ikisinde eksik kopyaladı.
 func (p editPlan) wholeDecl(content string) (whole editArgs, name string) {
-	decls := goDecls("package p\n" + p.args.NewText)
-	f, err := parser.ParseFile(token.NewFileSet(), "", "package p\n"+p.args.NewText, parser.SkipObjectResolution)
-	if err != nil || len(f.Decls) != 1 || len(decls) != 1 || strings.Contains(content, "\r\n") {
+	decl, _, ok := oneDecl(p.args.NewText)
+	if !ok || strings.Contains(content, "\r\n") {
 		return whole, ""
 	}
 	lines := strings.Split(content, "\n")
 	for _, d := range goDecls(content) {
-		if d.name != decls[0].name || !strings.Contains(strings.Join(lines[d.doc:d.end], "\n"), p.removed) {
+		if d.name != decl.name || !strings.Contains(strings.Join(lines[d.doc:d.end], "\n"), strings.Trim(p.removed, "\n")) {
 			continue
 		}
 		from := d.from
-		if decls[0].doc < decls[0].from {
+		if decl.doc < decl.from {
 			from = d.doc
 		}
 		whole = p.args
@@ -195,4 +194,42 @@ func (p editPlan) repeatHint(content string, decls []goDecl) string {
 		}
 	}
 	return "new_text replaces exactly the lines of old_text and nothing else: check the braces and quotes. If the change needs several places, send one larger block in a single call"
+}
+
+// oneDecl, metin tek bir işlevin ya da tipin tamamıysa onu ve ilk satırını döner.
+func oneDecl(text string) (d goDecl, first string, ok bool) {
+	src := "package p\n" + strings.ReplaceAll(text, "\r\n", "\n")
+	f, err := parser.ParseFile(token.NewFileSet(), "", src, parser.SkipObjectResolution)
+	decls := goDecls(src)
+	if err != nil || len(f.Decls) != 1 || len(decls) != 1 {
+		return d, "", false
+	}
+	return decls[0], strings.TrimSpace(strings.Split(src, "\n")[decls[0].from]), true
+}
+
+// guessedDecl, old_text'i dosyada bulunmayan düzenlemede gövdesi tahmin edilmiş
+// işlevi arar: old_text ve new_text aynı tek tanımın tamamıysa ve old_text'in
+// ilk satırı dosyadakiyle aynıysa dosyadaki tanımın satır aralığını döner.
+// Ölçümde qwen3:14b işlevlerin doğru yeni halini gönderdi ama eski gövdeyi
+// okumadan tahmin etti; aynı koşuda 12 düzenleme düştü ve iş yarıda kaldı.
+//
+// Model gerçek gövdeyi görmediği için uzun tanımlar kabul edilmez; kısa
+// olanın silinen satırları sonuçta modele gösterilir.
+func guessedDecl(args editArgs, content string) (d goDecl, ok bool) {
+	was, first, ok1 := oneDecl(args.OldText)
+	now, _, ok2 := oneDecl(args.NewText)
+	if !ok1 || !ok2 || was.name != now.name || strings.Contains(content, "\r\n") {
+		return d, false
+	}
+	lines := strings.Split(content, "\n")
+	n := 0
+	for _, c := range goDecls(content) {
+		if c.name == was.name && strings.TrimSpace(lines[c.from]) == first {
+			d, n = c, n+1
+			if now.doc < now.from {
+				d.from = c.doc
+			}
+		}
+	}
+	return d, n == 1 && d.end-d.from <= maxHintLines
 }
