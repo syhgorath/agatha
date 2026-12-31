@@ -15,7 +15,7 @@ import (
 
 // Gerçek denemede qwen3:14b, testler düşerken sorgulanınca altı dosyayı okudu,
 // isteği unuttu ve hiçbir şeyi düzeltmeden dosyaları özetleyip bitirdi.
-func TestModelThatGivesUpIsPushedOnce(t *testing.T) {
+func TestModelThatGivesUpIsPushed(t *testing.T) {
 	test, edit, bad, read := toolCall("t", "cmd", "go test ./..."), toolCall("e", "edit_file", "ok"), toolCall("b", "edit_file", "bad"), toolCall("r", "read_file", "a.go")
 	for _, c := range []struct {
 		name    string
@@ -28,7 +28,13 @@ func TestModelThatGivesUpIsPushedOnce(t *testing.T) {
 		{"goes on and finishes", Config{}, []error{errExit, nil}, []llm.Message{test, bad, final("özet"), read, final("özet"), edit, test, final("bitti")}, 1, false},
 		{"gives up again", Config{}, []error{errExit}, []llm.Message{test, edit, final("özet"), final("özet"), final("olmadı")}, 1, true},
 		{"only once per request", Config{}, []error{errExit, errExit}, []llm.Message{test, edit, final("1"), final("2"), test, final("3"), final("4")}, 1, true},
-		{"a report-only request", Config{}, []error{errExit}, []llm.Message{test, final("düşüyor"), final("düşüyor")}, 0, true},
+		// Başka bir denemede 8b ve 14b hiçbir dosyaya dokunmadan bıraktı:
+		// biri düzeltmeyi yazıyla anlattı, öteki "değiştireyim mi?" diye sordu.
+		{"nothing was tried", Config{}, []error{errExit, nil}, []llm.Message{test, final("şöyle düzeltin"), final("değiştireyim mi?"), read, edit, test, final("bitti")}, 1, false},
+		{"a report is repeated once", Config{}, []error{errExit}, []llm.Message{test, final("düşüyor"), final("düşüyor"), final("düşüyor")}, 1, true},
+		{"progress earns another push", Config{}, []error{errExit}, []llm.Message{test, final("1"), final("2"), edit, final("3"), final("4"), final("5")}, 2, true},
+		{"at most three pushes", Config{}, []error{errExit}, []llm.Message{test, final("1"), final("2"), edit, final("3"), final("4"), edit, final("5"), final("6"), edit, final("7"), final("8")}, 3, true},
+		{"a read-only session", Config{ReadOnly: true}, []error{errExit}, []llm.Message{test, final("düşüyor"), final("düşüyor")}, 0, true},
 		{"a session that only reviews", Config{reportOnly: true}, []error{errExit}, []llm.Message{test, edit, final("düşüyor")}, 0, true},
 		{"the user denied the edit", Config{Approver: &scriptedApprover{answers: [][]security.Verdict{{security.VerdictApprove}, {security.VerdictDeny}}}}, []error{errExit}, []llm.Message{test, edit, final("1"), final("2")}, 0, true},
 		{"tests pass but files changed later", Config{}, []error{nil}, []llm.Message{test, edit, final("1"), final("2")}, 0, true},
@@ -45,7 +51,7 @@ func TestModelThatGivesUpIsPushedOnce(t *testing.T) {
 		}
 		pushes := 0
 		for i, m := range p.calls[len(p.calls)-1] {
-			if m.Role == llm.RoleUser && i > 1 && strings.HasSuffix(m.Content, msgGaveUp+"altı paketi düzelt") {
+			if m.Role == llm.RoleUser && i > 1 && (strings.HasSuffix(m.Content, msgGaveUp+"altı paketi düzelt") || strings.HasSuffix(m.Content, msgNothingFixed+"altı paketi düzelt")) {
 				pushes++
 			}
 		}
@@ -91,8 +97,8 @@ func TestGivingUpAsksForTheStrongModel(t *testing.T) {
 	}{
 		{"no edit tried", []error{errExit, nil}, []llm.Message{test, final("1"), test, final("bitti")}, nil, []bool{false, false, true, false}},
 		{"only untested changes", nil, []llm.Message{edit, final("1"), final("2")}, nil, []bool{false, false, false}},
-		{"asked in an earlier request", []error{errExit}, []llm.Message{test, final("1"), final("2")}, []llm.Message{bad, final("3"), final("4")},
-			[]bool{false, false, true, false, false, true}},
+		{"asked in an earlier request", []error{errExit}, []llm.Message{test, final("1"), final("2"), final("2")}, []llm.Message{bad, final("3"), final("4")},
+			[]bool{false, false, true, true, false, false, true}},
 	} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("eski\n"), 0o644); err != nil {

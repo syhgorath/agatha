@@ -23,7 +23,7 @@ func TestUnverifiedAnswerIsFlagged(t *testing.T) {
 			http.NotFound(w, r) // bağlam penceresi sorgusu
 			return
 		}
-		if n.Add(1)%3 == 1 {
+		if n.Add(1)%4 == 1 {
 			w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"bash_exec","arguments":"{\"command\":\"make check\"}"}}]}}]}`))
 			return
 		}
