@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -74,6 +75,9 @@ func (t *ReadFileTool) Execute(_ context.Context, argsJSON string) (string, erro
 	}
 
 	path, err := ResolveInRoot(t.Root, args.Path)
+	if errors.Is(err, ErrNotFound) && !strings.Contains(err.Error(), "; did you mean") {
+		return "", fmt.Errorf("%w%s", err, nearbyFiles(t.Root, args.Path))
+	}
 	if err != nil {
 		return "", err
 	}
