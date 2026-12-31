@@ -8,7 +8,6 @@ import (
 	"go/scanner"
 	"go/token"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -150,48 +149,49 @@ func (p editPlan) breaksGo(content string) error {
 		return nil
 	}
 	return fmt.Errorf("INVALID_ARGS: nothing was changed, because %s is valid Go now and would not compile after this edit:\n%s\n%s",
-		p.args.Path, strings.Join(errs, "\n"), p.wholeDeclHint(content, before))
+		p.args.Path, strings.Join(errs, "\n"), p.repeatHint(content, before))
 }
 
-// wholeDeclHint, new_text'te yeniden yazılan ama old_text'te tamamı olmayan
-// tanımın dosyadaki satırlarını gösterir.
-func (p editPlan) wholeDeclHint(content string, decls []goDecl) string {
+// wholeDecl, new_text tek bir tanımın tamamıysa ve old_text dosyadaki aynı
+// tanımın içindeyse o tanımın tamamını değiştiren düzenlemeyi ve tanımın adını
+// döner; değilse ad boştur. Ölçümde qwen3:14b'ye old_text olarak göndereceği
+// satırlar hazır gösterilince de altı denemenin ikisinde eksik kopyaladı.
+func (p editPlan) wholeDecl(content string) (whole editArgs, name string) {
+	decls := goDecls("package p\n" + p.args.NewText)
+	f, err := parser.ParseFile(token.NewFileSet(), "", "package p\n"+p.args.NewText, parser.SkipObjectResolution)
+	if err != nil || len(f.Decls) != 1 || len(decls) != 1 || strings.Contains(content, "\r\n") {
+		return whole, ""
+	}
+	lines := strings.Split(content, "\n")
+	for _, d := range goDecls(content) {
+		if d.name != decls[0].name || !strings.Contains(strings.Join(lines[d.doc:d.end], "\n"), p.removed) {
+			continue
+		}
+		from := d.from
+		if decls[0].doc < decls[0].from {
+			from = d.doc
+		}
+		whole = p.args
+		whole.OldText = strings.Join(lines[from:d.end], "\n")
+		return whole, d.name
+	}
+	return whole, ""
+}
+
+// repeatHint, new_text'te yeniden yazılan ama old_text'te tamamı olmayan
+// tanımın dosyadaki yerini söyler.
+func (p editPlan) repeatHint(content string, decls []goDecl) string {
 	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
 	removed := strings.ReplaceAll(p.removed, "\r\n", "\n")
-	added := strings.Split(strings.ReplaceAll(p.added, "\r\n", "\n"), "\n")
 	for _, d := range decls {
 		head := topDeclRe.FindString(lines[d.from])
 		if head == "" || strings.Contains(removed, strings.Join(lines[d.from:d.end], "\n")) {
 			continue
 		}
-		for _, l := range added {
-			if topDeclRe.FindString(strings.TrimLeft(l, " \t")) != head {
-				continue
-			}
-			from := d.from
-			if strings.HasPrefix(strings.TrimSpace(p.args.NewText), "//") {
-				from = d.doc
-			}
-			// Aynı new_text ancak işlevin bir parçası yerine yazıldıysa işe yarar.
-			first := slices.IndexFunc(added, func(l string) bool {
-				l = strings.TrimSpace(l)
-				return l != "" && !strings.HasPrefix(l, "//")
-			})
-			if added[first] != l || !strings.Contains(strings.Join(lines[d.doc:d.end], "\n"), removed) {
+		for _, l := range strings.Split(p.added, "\n") {
+			if topDeclRe.FindString(strings.TrimLeft(l, " \t")) == head {
 				return fmt.Sprintf("%s already exists at lines %d-%d. Leave it out of new_text; to change it, send its own lines as old_text", d.name, d.from+1, d.end)
 			}
-			var b strings.Builder
-			fmt.Fprintf(&b, "new_text has the whole of %s, but old_text is only a part of it, so the rest would stay in the file. ", d.name)
-			if d.end-from > maxHintLines {
-				b.WriteString("Send only the lines that change, as old_text and in their new form as new_text")
-				return b.String()
-			}
-			b.WriteString("Send all of these lines, quoted here with indentation shown as read_file shows it, as old_text and keep new_text as it is:")
-			for i := range lines {
-				lines[i] = ExpandIndent(lines[i])
-			}
-			writeHintLines(&b, lines, from, d.end)
-			return b.String()
 		}
 	}
 	return "new_text replaces exactly the lines of old_text and nothing else: check the braces and quotes. If the change needs several places, send one larger block in a single call"

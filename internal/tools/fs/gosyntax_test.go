@@ -4,8 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -76,14 +74,14 @@ func (t *T) Ad() string { return "" }
 func TestEditRefusesToBreakAGoFile(t *testing.T) {
 	const fixed = "func Indirim(fiyat, yuzde int) int {\n\treturn fiyat - fiyat*yuzde/100\n}"
 	const sub = "new_text replaces exactly the lines of old_text"
-	const whole = "Send all of these lines"
+	const leave = "Indirim already exists at lines 9-11. Leave it out"
 	for _, c := range []struct{ name, file, old, new, err string }{
-		{"the whole function for one line (real run)", "a.go", "    return fiyat - yuzde", fixed, whole},
-		{"the whole function for its head", "a.go", "func Indirim(fiyat, yuzde int) int {", fixed, whole},
-		{"with its comment", "a.go", "    return fiyat - yuzde", "// Indirim, yuzde indirim uygular.\n" + fixed, whole},
-		{"a second copy that parses", "a.go", "type T struct{}", "type T struct{}\n\n" + fixed, "Indirim already exists at lines 9-11. Leave it out"},
-		{"the function for an unrelated line", "a.go", "    return x + 1", fixed, "Indirim already exists at lines 9-11. Leave it out"},
-		{"the function after another one", "a.go", "    return fiyat - yuzde", "type U int\n\n" + fixed, "Indirim already exists at lines 9-11. Leave it out"},
+		{"a whole function that is broken itself", "a.go", "    return fiyat - yuzde", strings.TrimSuffix(fixed, "}"), leave},
+		{"a second copy that parses", "a.go", "type T struct{}", "type T struct{}\n\n" + fixed, leave},
+		{"the function for an unrelated line", "a.go", "    return x + 1", fixed, leave},
+		{"the function after another one", "a.go", "    return fiyat - yuzde", "type U int\n\n" + fixed, leave},
+		{"another function for one line", "a.go", "    return fiyat - yuzde", "func Baska(x int) int {\n    return x\n}", sub},
+		{"two functions for one line", "a.go", "    return fiyat - yuzde", fixed + "\n\nfunc Baska() {}", leave},
 		{"a second method", "a.go", "type T struct{}", "type T struct{}\n\nfunc (x T) Ad() string { return \"a\" }", "(T).Ad is declared twice"},
 		{"a second type", "a.go", "type T struct{}", "type T struct{}\n\ntype (\n\tA int\n\tT int\n)", "T is declared twice"},
 		{"a lost brace", "a.go", "    return fiyat - yuzde\n}", "    return fiyat", sub},
@@ -110,22 +108,44 @@ func TestEditRefusesToBreakAGoFile(t *testing.T) {
 		if got, _ := os.ReadFile(file); string(got) != goodGo {
 			t.Errorf("%s: the file changed", c.name)
 		}
-		if c.err != whole {
+	}
+}
+
+// new_text işlevin tamamıysa, old_text onun yalnızca bir parçası olsa da
+// işlevin tamamı değişir. Onay kartı ve sonuç bunu söyler.
+func TestWholeFunctionReplacesItself(t *testing.T) {
+	const fixed = "func Indirim(fiyat, yuzde int) int {\n    return fiyat - fiyat*yuzde/100\n}"
+	long := strings.Repeat("\tx++\n", 100)
+	for _, c := range []struct{ name, file, old, new, want string }{
+		{"one line of it (real run)", goodGo, "    return fiyat - yuzde", fixed, strings.Replace(goodGo, "fiyat - yuzde", "fiyat - fiyat*yuzde/100", 1)},
+		{"its head", goodGo, "func Indirim(fiyat, yuzde int) int {", fixed, strings.Replace(goodGo, "fiyat - yuzde", "fiyat - fiyat*yuzde/100", 1)},
+		{"with its comment", goodGo, "    return fiyat - yuzde", "// Indirim, yeni.\n" + fixed,
+			strings.NewReplacer("fiyat - yuzde", "fiyat - fiyat*yuzde/100", "Indirim, yuzde indirim uygular.", "Indirim, yeni.").Replace(goodGo)},
+		{"a method", goodGo, "return \"\"", "func (t *T) Ad() string { return \"a\" }", strings.Replace(goodGo, `return ""`, `return "a"`, 1)},
+		{"a long one", "package a\n\nfunc F(x int) int {\n" + long + "\treturn 1\n}\n", "\treturn 1", "func F(x int) int {\n\treturn 2\n}", "package a\n\nfunc F(x int) int {\n\treturn 2\n}\n"},
+	} {
+		root := t.TempDir()
+		file := filepath.Join(root, "a.go")
+		write(t, file, c.file)
+		tool, args := &EditFileTool{Root: root}, editArgsJSON("a.go", c.old, c.new)
+		a := tool.Assess(args)
+		out, err := tool.Execute(context.Background(), args)
+		if a.Err != nil || err != nil || !strings.Contains(out, "all of it was replaced") {
+			t.Errorf("%s: assess=%v execute=%q %v", c.name, a.Err, out, err)
 			continue
 		}
-		// İpucuna uyan ikinci deneme işlevi yerinde değiştirir.
-		var shown []string
-		for _, m := range regexp.MustCompile(`(?m)^ *\d+ \| (".*")$`).FindAllStringSubmatch(err.Error(), -1) {
-			l, _ := strconv.Unquote(m[1])
-			shown = append(shown, l)
+		if got, _ := os.ReadFile(file); string(got) != c.want {
+			t.Errorf("%s: %s", c.name, got)
 		}
-		if _, err := tool.Execute(context.Background(), editArgsJSON(c.file, strings.Join(shown, "\n"), c.new)); err != nil {
-			t.Errorf("%s: following the hint: %v", c.name, err)
+		if c.name == "one line of it (real run)" && !strings.Contains(a.Summary, "(+3, -3)") {
+			t.Errorf("the card hides the real change: %s", a.Summary)
 		}
-		want := strings.Replace(goodGo, "fiyat - yuzde", "fiyat - fiyat*yuzde/100", 1)
-		if got, _ := os.ReadFile(file); string(got) != want {
-			t.Errorf("%s: after the hint: %s", c.name, got)
-		}
+	}
+	// Satır sonları \r\n olan dosyada karışık satır sonu bırakmaktansa reddedilir.
+	root := t.TempDir()
+	write(t, filepath.Join(root, "a.go"), strings.ReplaceAll(goodGo, "\n", "\r\n"))
+	if a := (&EditFileTool{Root: root}).Assess(editArgsJSON("a.go", "return fiyat - yuzde", fixed)); a.Err == nil || !strings.Contains(a.Err.Error(), "already exists at lines 9-11") {
+		t.Errorf("CRLF: %v", a.Err)
 	}
 }
 
@@ -141,16 +161,5 @@ func TestBrokenGoFileCanStillBeEdited(t *testing.T) {
 	write(t, filepath.Join(root, "b.go"), "package a\n\nfunc f() {}\n\nfunc f() {}\n\nvar x = 1\n")
 	if _, err := tool.Execute(context.Background(), editArgsJSON("b.go", "var x = 1", "var x = 2")); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// Uzun bir işlevin satırları gösterilmez; model yalnızca değişeni göndermeli.
-func TestLongDeclarationIsNotQuoted(t *testing.T) {
-	root := t.TempDir()
-	body := strings.Repeat("\tx++\n", maxHintLines) + "\treturn 1\n}"
-	write(t, filepath.Join(root, "a.go"), "package a\n\nvar x int\n\nfunc F() int {\n"+body+"\n")
-	a := (&EditFileTool{Root: root}).Assess(editArgsJSON("a.go", "\treturn 1", "func F() int {\n"+body))
-	if a.Err == nil || !strings.Contains(a.Err.Error(), "Send only the lines that change") || strings.Contains(a.Err.Error(), " | ") {
-		t.Fatalf("err = %v", a.Err)
 	}
 }

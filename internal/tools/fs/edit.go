@@ -110,7 +110,7 @@ func (t *EditFileTool) Execute(_ context.Context, argsJSON string) (string, erro
 	if err := writeAtomic(p.path, []byte(p.updated), info.Mode().Perm()); err != nil {
 		return "", pathError(p.args.Path, err)
 	}
-	return fmt.Sprintf("%s güncellendi (+%d, -%d satır).\n", p.args.Path, lineCount(p.added), lineCount(p.removed)) + syntaxNote(p.args.Path, p.updated), nil
+	return fmt.Sprintf("%s güncellendi (+%d, -%d satır).\n", p.args.Path, lineCount(p.added), lineCount(p.removed)) + p.note + syntaxNote(p.args.Path, p.updated), nil
 }
 
 // editPlan, doğrulanmış bir düzenlemedir: removed dosyadan çıkan, added
@@ -121,6 +121,7 @@ type editPlan struct {
 	create         bool // dosya yok, oluşturulacak
 	updated        string
 	removed, added string
+	note           string // düzenleme istenenden farklı uygulandıysa modele söylenir
 }
 
 // prepare, argümanları ayrıştırır, yolu jail'e hapseder ve old_text'in
@@ -132,6 +133,7 @@ type editPlan struct {
 // Tutmayan metin iki durumda daha denenir: yalnızca boş satırlarda ayrılıyorsa
 // ve satır sonları yerine "\n" karakterleri yazılmışsa (bkz. unescapeArgs).
 // İkisinde de dosyada tek bir yere uymalıdır; kart gerçek farkı gösterir.
+// Sağlam bir Go dosyasını bozan düzenleme reddedilir (bkz. breaksGo, wholeDecl).
 func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 	var args editArgs
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
@@ -156,7 +158,17 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 		if err != nil {
 			return p, pathError(p.args.Path, err)
 		}
-		return p, p.breaksGo(string(data))
+		broken := p.breaksGo(string(data))
+		if broken == nil {
+			return p, nil
+		}
+		if whole, name := p.wholeDecl(string(data)); name != "" {
+			if q, err := t.plan(whole); err == nil && q.breaksGo(string(data)) == nil {
+				q.note = fmt.Sprintf("NOTE: new_text is the whole of %s, so all of it was replaced, not only old_text.\n", name)
+				return q, nil
+			}
+		}
+		return p, broken
 	}
 	return p, err
 }
