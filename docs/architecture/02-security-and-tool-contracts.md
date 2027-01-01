@@ -36,7 +36,14 @@ Geri döndürülemez hasar veya veri sızıntısı riski taşıyan kalıplar:
   - `command` (string, zorunlu): Çalıştırılacak shell komutu.
   - `timeout_sec` (integer, varsayılan: `30`, maksimum: `300`): Komut zaman aşımı.
   - `workdir` (string, opsiyonel): Hedef çalışma dizini.
+  - `background` (boolean, opsiyonel): Komut ayrı bir süreç grubunda başlar, 2 saniye sonra iş numarası döner. Yalnızca ana oturumda vardır; izin ve onay kuralları aynıdır. Kabuğun ortam değişkenleri geçmez, sırlar yine ayıklanır. Test sonucu sayılmaz.
 - **Çıktı:** `exit_code`, `stdout` (kırpılmış), `stderr`, `truncated` (boolean), `full_log_path` (kırpıldıysa tam kayıt yolu).
+#### `background_job`
+
+- **Girdi:** `id` (boşsa işler listelenir), `action` (`output` | `stop`), `wait_sec` (en çok 60; yeni çıktı ya da bitiş beklenir).
+- **Çıktı:** Komut, durum ve son 64 KB çıktı.
+- **Onay:** İstemez; yalnızca bu oturumda onayla başlatılmış işlere dokunur. Aynı anda en çok 4 iş çalışır. Oturum kapanınca bütün işler alt süreçleriyle durdurulur (`SIGTERM`, 2 saniye sonra `SIGKILL`).
+
 #### `read_file`
 
 - **Girdi:**

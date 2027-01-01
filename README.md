@@ -229,6 +229,8 @@ Tüm bayraklar için `./bin/agentd -h`. Testler, gerçek model yerine `httptest`
 go test ./...
 ```
 
+**Arka plan işleri.** Geliştirme sunucusu gibi kendiliğinden bitmeyen komutları Agatha arka planda başlatabilir ve çalışmayı sürdürür: sunucuyu açıp ona istek atabilir, çıktısını okuyabilir, durdurabilir. Onay kartında komutun yanında "(arka planda)" yazar; izin kuralları aynıdır. Aynı anda en çok 4 iş çalışır. İşler oturum bitince alt süreçleriyle birlikte kapanır, yani sunucu sana açık kalmaz (kokpitte `agentd tui`'den çıkana kadar sürer). Alt ajanlar ve uzak makineler arka planda iş başlatamaz.
+
 ## Ne yapacak?
 
 - **ReAct döngüsü:** Düşün → araç çağır → gözlemle. Dosya okuma, hedefli düzenleme (`edit_file`), dizin listeleme ve kalıcı PTY oturumunda komut çalıştırma araçları.

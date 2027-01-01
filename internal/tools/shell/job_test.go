@@ -1,0 +1,235 @@
+package shell
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/syhgorath/agatha/internal/security"
+)
+
+func jobTool(t *testing.T) *BashTool {
+	t.Helper()
+	old := jobStart
+	jobStart = 300 * time.Millisecond
+	b := New(t.TempDir())
+	b.Jobs = &Jobs{}
+	t.Cleanup(func() { b.Jobs.Close(); b.Close(); jobStart = old })
+	return b
+}
+
+func read(t *testing.T, js *Jobs, args string) string {
+	t.Helper()
+	out, err := js.Execute(context.Background(), args)
+	if err != nil {
+		t.Fatalf("%s: %v\n%s", args, err, out)
+	}
+	return out
+}
+
+// gone, sürecin kapandığını bekleyerek doğrular.
+func gone(pid int) bool {
+	for range 100 {
+		if syscall.Kill(pid, 0) != nil {
+			return true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return false
+}
+
+var childPID = regexp.MustCompile(`child=(\d+)`)
+
+func child(t *testing.T, out string) int {
+	t.Helper()
+	m := childPID.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no child pid in %q", out)
+	}
+	pid, _ := strconv.Atoi(m[1])
+	return pid
+}
+
+const serverLike = `sleep 60 & echo child=$!; wait`
+
+func TestBackgroundJobRunsWhileOthersWork(t *testing.T) {
+	b := jobTool(t)
+	start := time.Now()
+	out, err := b.Execute(context.Background(), args(`echo hazır; while [ ! -f dur ]; do sleep 0.05; done; echo gördüm; sleep 60`, "background", true))
+	if err != nil || !strings.Contains(out, "job: 1\nstatus: running") || !strings.Contains(out, "hazır") || time.Since(start) > 10*time.Second {
+		t.Fatalf("start = %q %v", out, err)
+	}
+	// İş sürerken sıradan komutlar çalışır.
+	if out, err := b.Execute(context.Background(), args("touch dur")); err != nil {
+		t.Fatalf("foreground = %q %v", out, err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		out = read(t, b.Jobs, `{"id":"1","wait_sec":5}`)
+		if strings.Contains(out, "gördüm") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("output = %q", out)
+		}
+	}
+	if out := read(t, b.Jobs, `{}`); !strings.Contains(out, "job 1: running") {
+		t.Errorf("list = %q", out)
+	}
+	if out := read(t, b.Jobs, `{"id":1,"action":"stop"}`); !strings.Contains(out, "status: stopped") {
+		t.Errorf("stop = %q", out)
+	}
+	if _, err := b.Jobs.Execute(context.Background(), `{"id":7}`); err == nil || !strings.Contains(err.Error(), "job 1: stopped") {
+		t.Errorf("unknown id = %v", err)
+	}
+}
+
+// Hemen düşen komut çalışıyor gibi gösterilmez.
+func TestBackgroundJobThatFailsAtOnce(t *testing.T) {
+	b := jobTool(t)
+	out, err := b.Execute(context.Background(), args("echo kapı dolu; exit 3", "background", true))
+	if err == nil || !strings.Contains(err.Error(), "code 3") || !strings.Contains(out, "kapı dolu") || strings.Contains(out, "status: running") {
+		t.Errorf("out=%q err=%v", out, err)
+	}
+	if out := read(t, b.Jobs, `{"id":1}`); !strings.Contains(out, "exited with code 3") {
+		t.Errorf("status = %q", out)
+	}
+}
+
+// Durdurulan, oturumla kapanan ya da kendi biten iş geride süreç bırakmaz.
+func TestBackgroundJobsLeaveNoProcess(t *testing.T) {
+	b := jobTool(t)
+	for name, c := range map[string]struct {
+		command string
+		end     func()
+	}{
+		"stop":           {serverLike, func() { read(t, b.Jobs, `{"id":1,"action":"stop"}`) }},
+		"ignores TERM":   {`trap "" TERM; ` + serverLike, func() { read(t, b.Jobs, `{"id":1,"action":"stop"}`) }},
+		"leader is done": {`sleep 60 & echo child=$!`, func() {}},
+		"quiet child":    {`(trap "" TERM HUP; exec sleep 60) >/dev/null 2>&1 & echo child=$!; sleep 0.2`, func() {}},
+		"session ends":   {serverLike, func() { b.Jobs.Close() }},
+	} {
+		b.Jobs = &Jobs{}
+		out, err := b.Execute(context.Background(), args(c.command, "background", true))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		pid := child(t, out)
+		c.end()
+		if !gone(pid) {
+			syscall.Kill(pid, syscall.SIGKILL)
+			t.Errorf("%s: child %d is still running", name, pid)
+		}
+	}
+}
+
+func TestBackgroundJobCancelledWhileStarting(t *testing.T) {
+	b := jobTool(t)
+	jobStart = 10 * time.Second
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(200*time.Millisecond, cancel)
+	if _, err := b.Execute(ctx, args(serverLike, "background", true)); err != context.Canceled {
+		t.Fatalf("err = %v", err)
+	}
+	if out := read(t, b.Jobs, `{}`); strings.Contains(out, "running") {
+		t.Errorf("list = %q", out)
+	}
+}
+
+func TestBackgroundJobLimit(t *testing.T) {
+	b := jobTool(t)
+	jobStart = 10 * time.Millisecond
+	for range maxJobs {
+		if _, err := b.Execute(context.Background(), args("sleep 60", "background", true)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.Execute(context.Background(), args("sleep 60", "background", true)); err == nil || !strings.Contains(err.Error(), "TOO_MANY_JOBS") {
+		t.Errorf("err = %v", err)
+	}
+	read(t, b.Jobs, `{"id":2,"action":"stop"}`)
+	if _, err := b.Execute(context.Background(), args("sleep 60", "background", true)); err != nil {
+		t.Errorf("after a stop: %v", err)
+	}
+	b.Jobs.Close()
+	if _, err := b.Execute(context.Background(), args("sleep 60", "background", true)); err == nil {
+		t.Error("a job started after the session was closed")
+	}
+}
+
+// Arka plan, izin kurallarını gevşetmez.
+func TestBackgroundKeepsThePolicy(t *testing.T) {
+	b := jobTool(t)
+	if as := b.Assess(args("go test ./...", "background", true)); as.Decision != security.PolicyRequiresApproval || as.Check != nil || !strings.Contains(as.Summary, "(arka planda)") {
+		t.Errorf("assess = %+v", as)
+	}
+	edited, err := b.Assess(args("npm run dev", "background", true)).Edit("npm run start")
+	if err != nil || !strings.Contains(edited, `"background":true`) {
+		t.Errorf("edited = %s %v", edited, err)
+	}
+	if _, err := b.Execute(context.Background(), args("sudo true", "background", true)); err == nil || !strings.Contains(err.Error(), "PERMISSION_DENIED") {
+		t.Errorf("blocked command: %v", err)
+	}
+	t.Setenv("DENEME_API_KEY", "gizli")
+	if out, err := b.Execute(context.Background(), args(`pwd; echo "anahtar=[$DENEME_API_KEY]"`, "background", true)); err != nil || !strings.Contains(out, "anahtar=[]") || !strings.Contains(out, filepath.Base(b.Root)) {
+		t.Errorf("env = %q %v", out, err)
+	}
+	// Arka planı olmayan araç (alt ajan, uzak makine) bunu ne önerir ne kabul eder.
+	plain := New(b.Root)
+	if as := plain.Assess(args("sleep 1", "background", true)); as.Err == nil {
+		t.Error("background accepted without Jobs")
+	}
+	if p := plain.Definition().Function.Parameters.(map[string]any)["properties"].(map[string]any); p["background"] != nil {
+		t.Error("background offered without Jobs")
+	}
+}
+
+func TestBackgroundOutputIsLiveAndBounded(t *testing.T) {
+	b := jobTool(t)
+	var mu sync.Mutex
+	var live strings.Builder
+	b.Jobs.Output = func(id int) func(string, bool) {
+		return func(text string, done bool) {
+			mu.Lock()
+			defer mu.Unlock()
+			live.WriteString(text)
+		}
+	}
+	script := filepath.Join(b.Root, "x.sh")
+	os.WriteFile(script, []byte("i=0; while [ $i -lt 20000 ]; do echo satır $i; i=$((i+1)); done; printf '\\033[31mson\\033[0m\\n'"), 0o600)
+	jobStart = 20 * time.Second
+	out, err := b.Execute(context.Background(), args("bash x.sh", "background", true))
+	if err != nil || len(out) > 80<<10 || !strings.Contains(out, "satır 19999\nson\n") || strings.Contains(out, "satır 0\n") {
+		t.Fatalf("len=%d err=%v end=%q", len(out), err, out[max(0, len(out)-60):])
+	}
+	<-b.Jobs.list[0].Done()
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if s := live.String(); !strings.Contains(s, "satır 0\n") || !strings.HasSuffix(s, "son\n[bitti]") {
+		t.Errorf("live end = %q", s[max(0, len(s)-60):])
+	}
+}
+
+func TestTimeoutSuggestsBackground(t *testing.T) {
+	b := jobTool(t)
+	out, err := b.Execute(context.Background(), args("sleep 20", "timeout_sec", 1))
+	if err == nil || !strings.Contains(out, "background: true") {
+		t.Errorf("out=%q err=%v", out, err)
+	}
+}
+
+// Girdi bekleyen komut askıda kalmaz.
+func TestBackgroundJobHasNoInput(t *testing.T) {
+	b := jobTool(t)
+	jobStart = 10 * time.Second
+	if out, err := b.Execute(context.Background(), args("cat; echo bitti", "background", true)); err != nil || !strings.Contains(out, "finished immediately") {
+		t.Errorf("out=%q err=%v", out, err)
+	}
+}

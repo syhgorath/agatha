@@ -166,6 +166,15 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 		bash := newShell(root, "", o.Terminal, cfg.Redactor)
 		sess.close = append(sess.close, func() { bash.Close() })
 		registry.Register(bash)
+		// Alt ajanların arka plan işi yoktur: kopyaları iş bitince silinir.
+		bash.Jobs = &shell.Jobs{}
+		if o.Terminal != nil {
+			bash.Jobs.Output = func(id int) func(string, bool) {
+				return redactedLines(fmt.Sprintf("arka plan %d", id), o.Terminal, cfg.Redactor)
+			}
+		}
+		sess.close = append(sess.close, func() { bash.Jobs.Close() })
+		registry.Register(bash.Jobs)
 		if nodes := o.Nodes.ForWorkspace(root); len(nodes) > 0 {
 			remote := newRemote(nodes, o.Terminal, cfg.Redactor)
 			sess.close = append(sess.close, func() { remote.Close() })
