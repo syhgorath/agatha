@@ -220,7 +220,7 @@ func TestPlanSubAgentTokens(t *testing.T) {
 	do("new", "x")
 	do("approve")
 	code, out := do("run", "--subagent-tokens", "3000")
-	if code != 1 || !strings.Contains(out, "budget is 3000") || !strings.Contains(out, "--subagent-tokens 6000 --token-budget 200000") {
+	if code != 1 || !strings.Contains(out, "budget is 3000") || !strings.Contains(out, "--subagent-tokens 6000 --token-budget 400000") {
 		t.Fatalf("code=%d\n%s", code, out)
 	}
 	if code, out := do("run"); code != 0 || strings.Contains(out, "Token sınırına") {

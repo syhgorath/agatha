@@ -201,7 +201,8 @@ router:
     failure_threshold: 3
     cooldown_sec: 60
   token_budget:
-    session_max_tokens: 100000
+    session_max_tokens: 100000          # --token-budget / AGENTD_TOKEN_BUDGET; uzak model varsa
+    session_max_tokens_local: 200000    # yalnızca yerel model varsa
     subagent_max_tokens: 30000          # --subagent-tokens / AGENTD_SUBAGENT_TOKENS
     subagent_parent_ratio: 0.30         # min(30000, parent_remaining * 0.30)
     usage_drift_warn_pct: 5             # provider vs chars/4 fark uyarısı
