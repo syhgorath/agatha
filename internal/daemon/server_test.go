@@ -75,7 +75,8 @@ func startDaemon(t *testing.T, timing daemon.Timing) *env {
 		return sess.Engine, sess.Workspace, sess.Close, nil
 	}
 	e := &env{socket: filepath.Join(dir, "s"), store: st, ws: ws, cancel: cancel, done: make(chan error, 1)}
-	srv, err := daemon.Listen(daemon.Config{SocketPath: e.socket, Build: build, Store: st, Timing: timing, ShutdownGrace: 2 * time.Second})
+	srv, err := daemon.Listen(daemon.Config{SocketPath: e.socket, Build: build, Store: st, Timing: timing, ShutdownGrace: 2 * time.Second,
+		OwnerAlive: func(_ int, started string) bool { return started == "başka süreç" }})
 	if err != nil {
 		t.Fatal(err)
 	}

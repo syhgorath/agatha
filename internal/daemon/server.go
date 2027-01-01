@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -27,6 +28,9 @@ import (
 // maxMessageBytes, tek bir protokol satırının en fazla boyutudur.
 const maxMessageBytes = 1 << 20
 
+// maxListed, listede gösterilen en fazla kayıtlı oturumdur.
+const maxListed = 50
+
 // maxRecent, bittikten sonra geçmişi bellekte tutulan oturum sayısıdır.
 const maxRecent = 20
 
@@ -48,11 +52,17 @@ type BoardFunc func(ctx context.Context, req Message) (Message, error)
 
 // Config, sunucu ayarlarıdır.
 type Config struct {
-	SocketPath    string
-	Build         BuildFunc
-	Board         BoardFunc    // nil: plan ve konsey kapalı
-	Store         *store.Store // nil: list yalnızca canlı oturumları gösterir
-	Timing        Timing
+	SocketPath string
+	Build      BuildFunc
+	Board      BoardFunc    // nil: plan ve konsey kapalı
+	Store      *store.Store // nil: list yalnızca canlı oturumları gösterir
+	Timing     Timing
+	// OwnerAlive, oturumun sahibi başka bir sürecin hâlâ çalışıp çalışmadığını
+	// söyler; onun oturumu arşivlenmez ve silinmez. nil: denetlenmez.
+	OwnerAlive func(pid int, started string) bool
+	// Deleted, silinen oturumların (alt ajanlar dahil) veritabanı dışındaki
+	// dosyalarını temizler; nil olabilir.
+	Deleted       func(ids []string)
 	ShutdownGrace time.Duration // kapanışta oturumların bitmesi için beklenen süre
 	Logger        *slog.Logger
 }
@@ -165,7 +175,9 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 
 	switch first.Type {
 	case TypeList:
-		reply(Message{Type: TypeSessions, Sessions: s.list(ctx)})
+		reply(Message{Type: TypeSessions, Sessions: s.list(ctx, first.Archived)})
+	case TypeHistory, TypeArchive, TypeUnarchive, TypeDelete:
+		reply(s.manage(ctx, first))
 	case TypeCancel:
 		if ss := s.get(first.SessionID); ss != nil {
 			ss.cancel()
@@ -416,8 +428,23 @@ func (s *Server) finished(id string) *session {
 	return nil
 }
 
-// list, canlı oturumları ve (depo varsa) son kayıtlı oturumları döner.
-func (s *Server) list(ctx context.Context) []SessionSummary {
+// list, canlı oturumları ve (depo varsa) son kayıtlı oturumları, archived ise
+// arşivdekileri döner.
+func (s *Server) list(ctx context.Context, archived bool) []SessionSummary {
+	if archived {
+		if s.cfg.Store == nil {
+			return nil
+		}
+		rows, err := s.cfg.Store.ListArchived(ctx, maxListed)
+		if err != nil {
+			s.cfg.Logger.Warn("arşiv okunamadı", "err", err)
+		}
+		var out []SessionSummary
+		for _, r := range rows {
+			out = append(out, s.stored(ctx, r))
+		}
+		return out
+	}
 	s.mu.Lock()
 	live := map[string]SessionSummary{}
 	for id, ss := range s.sessions {
@@ -428,11 +455,11 @@ func (s *Server) list(ctx context.Context) []SessionSummary {
 	var out []SessionSummary
 	seen := map[string]bool{}
 	if s.cfg.Store != nil {
-		if rows, err := s.cfg.Store.ListSessions(ctx, 50); err == nil {
+		if rows, err := s.cfg.Store.ListSessions(ctx, maxListed); err == nil {
 			for _, r := range rows {
-				sum := SessionSummary{ID: r.ID, Status: r.Status, Workspace: r.Workspace, Model: r.Model, CreatedAt: r.CreatedAt}
+				sum := s.stored(ctx, r)
 				if l, ok := live[r.ID]; ok {
-					sum.Live, sum.Waiting, sum.Status = true, l.Waiting, l.Status
+					sum.Live, sum.Waiting, sum.Status, sum.Title = true, l.Waiting, l.Status, cmp.Or(sum.Title, l.Title)
 				}
 				out = append(out, sum)
 				seen[r.ID] = true
@@ -445,6 +472,15 @@ func (s *Server) list(ctx context.Context) []SessionSummary {
 		}
 	}
 	return out
+}
+
+// stored, kayıtlı oturumun liste satırıdır.
+func (s *Server) stored(ctx context.Context, r store.SessionInfo) SessionSummary {
+	first, err := s.cfg.Store.FirstMessage(ctx, r.ID)
+	if err != nil {
+		s.cfg.Logger.Warn("oturumun isteği okunamadı", "session", r.ID, "err", err)
+	}
+	return SessionSummary{ID: r.ID, Title: title(engine.FirstRequest(first)), Status: r.Status, Workspace: r.Workspace, Model: r.Model, CreatedAt: r.CreatedAt}
 }
 
 // broadcastTo, yalnızca tek bir istemciye mesaj gönderir (onay yanıtının sonucu).

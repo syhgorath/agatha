@@ -19,6 +19,7 @@ import (
 	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/events"
 	"github.com/syhgorath/agatha/internal/llm"
+	"github.com/syhgorath/agatha/internal/memory"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/store"
 	"github.com/syhgorath/agatha/internal/web"
@@ -115,7 +116,15 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 		return sess.Engine, sess.Workspace, sess.Close, nil
 	}
 
-	srv, err := daemon.Listen(daemon.Config{SocketPath: *socket, Build: build, Board: boardFunc(svc), Store: st, Logger: logger})
+	srv, err := daemon.Listen(daemon.Config{SocketPath: *socket, Build: build, Board: boardFunc(svc), Store: st, Logger: logger,
+		OwnerAlive: otherOwnerAlive,
+		Deleted: func(ids []string) {
+			for _, id := range ids {
+				if err := memory.RemoveLogs(*common.logDir, id); err != nil {
+					logger.Warn("silinen oturumun logları kaldırılamadı", "session", id, "err", err)
+				}
+			}
+		}})
 	if err != nil {
 		logger.Error("daemon başlatılamadı", "socket", *socket, "err", err)
 		return 1

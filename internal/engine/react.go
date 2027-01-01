@@ -335,7 +335,7 @@ func (e *Engine) Resume(ctx context.Context, history []llm.Message, extra string
 		note += "\n\nThe original request was:\n" + orig
 	}
 	if strings.TrimSpace(extra) != "" {
-		note += "\n\nAdditional instruction from the user:\n" + extra
+		note += extraPrefix + extra
 	}
 	e.restoreVerification(msgs)
 	msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: note})
@@ -381,11 +381,7 @@ func originalRequest(msgs []llm.Message) string {
 		if m.Role != llm.RoleUser {
 			continue
 		}
-		c := m.Content
-		if i := strings.LastIndex(c, "</untrusted_tool_output>"); i >= 0 && (strings.HasPrefix(c, notesPrefix) || strings.HasPrefix(c, memoryPrefix)) {
-			c = c[i+len("</untrusted_tool_output>"):]
-		}
-		return strings.TrimSpace(c)
+		return FirstRequest(m)
 	}
 	return ""
 }

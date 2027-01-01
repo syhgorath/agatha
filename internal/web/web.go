@@ -87,7 +87,22 @@ func (s *Server) handler() http.Handler {
 	}
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/sessions", func(w http.ResponseWriter, r *http.Request) {
-		s.once(w, daemon.Message{Type: daemon.TypeList})
+		s.once(w, daemon.Message{Type: daemon.TypeList, Archived: r.URL.Query().Get("archived") == "1"})
+	})
+	for _, t := range []string{daemon.TypeArchive, daemon.TypeUnarchive} {
+		api.HandleFunc("POST /api/sessions/{id}/"+t, func(w http.ResponseWriter, r *http.Request) {
+			s.once(w, daemon.Message{Type: t, SessionID: r.PathValue("id")})
+		})
+	}
+	// Kimliği boş bir istek yanlışlıkla buraya düşmesin diye ayrı adrestedir.
+	api.HandleFunc("POST /api/archive-finished", func(w http.ResponseWriter, r *http.Request) {
+		s.once(w, daemon.Message{Type: daemon.TypeArchive})
+	})
+	api.HandleFunc("DELETE /api/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
+		s.once(w, daemon.Message{Type: daemon.TypeDelete, SessionID: r.PathValue("id")})
+	})
+	api.HandleFunc("GET /api/sessions/{id}/history", func(w http.ResponseWriter, r *http.Request) {
+		s.once(w, daemon.Message{Type: daemon.TypeHistory, SessionID: r.PathValue("id")})
 	})
 	api.HandleFunc("POST /api/sessions", func(w http.ResponseWriter, r *http.Request) {
 		var b struct {
@@ -196,7 +211,7 @@ func refused(w http.ResponseWriter, m daemon.Message) {
 	switch m.Code {
 	case daemon.ErrCodeNotFound:
 		status = http.StatusNotFound
-	case daemon.ErrCodeBusy:
+	case daemon.ErrCodeBusy, daemon.ErrCodeInUse:
 		status = http.StatusConflict
 	}
 	fail(w, status, m)

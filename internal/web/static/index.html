@@ -13,14 +13,21 @@
   <h1>Agatha</h1>
   <span id="state" role="status"></span>
   <button id="cancel" class="quiet" hidden>Oturumu iptal et</button>
+  <button id="archive" class="quiet" hidden>Arşivle</button>
+  <button id="delete" class="quiet" hidden>Kalıcı sil</button>
 </header>
 <p id="notice" role="alert" hidden></p>
 <main>
   <nav aria-label="Oturumlar">
     <button id="new">Yeni görev</button>
+    <h2 id="archive-title" hidden>Arşiv</h2>
     <ul id="sessions"></ul>
+    <p id="empty" hidden></p>
+    <button id="archive-finished" class="link" hidden>Bitenleri arşivle</button>
+    <button id="show-archive" class="link">Arşivi göster</button>
   </nav>
   <section id="work" aria-label="Sohbet">
+    <div id="confirm"></div>
     <form id="task">
       <label for="workspace">Proje klasörü</label>
       <input id="workspace" required placeholder="~/Developer/proje" autocomplete="off" spellcheck="false">

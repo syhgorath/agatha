@@ -21,13 +21,14 @@
 // "prompt": isteğe bağlı ek talimat} ile sürdürülür; akış start ile aynıdır.
 //
 // İstemci koparsa oturum sürer; "attach" ile yeniden bağlanılır. Tek
-// seferlik istekler: "list", "cancel".
+// seferlik istekler: "list", "cancel", "history", "archive", "unarchive", "delete".
 package daemon
 
 import (
 	"time"
 
 	"github.com/syhgorath/agatha/internal/council"
+	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/events/types"
 	"github.com/syhgorath/agatha/internal/planner"
 	"github.com/syhgorath/agatha/internal/security"
@@ -41,8 +42,13 @@ const (
 	TypeApprove = "approve"
 	TypeList    = "list"
 	TypeCancel  = "cancel"
-	TypeBoard   = "board"  // plan ve konsey kayıtları; yanıtın türü de budur (Faz 6c)
-	TypeResume  = "resume" // kesilmiş oturumu kayıtlı geçmişinden sürdür (Faz 3b)
+	TypeBoard   = "board" // plan ve konsey kayıtları; yanıtın türü de budur (Faz 6c)
+	// Kayıtlı oturumlar. TypeHistory yanıtının türü de budur.
+	TypeHistory   = "history"   // eski oturumun konuşması
+	TypeArchive   = "archive"   // listeden kaldır; session_id boşsa bitenlerin hepsi
+	TypeUnarchive = "unarchive" // listeye geri getir
+	TypeDelete    = "delete"    // bütün kayıtlarıyla kalıcı olarak sil
+	TypeResume    = "resume"    // kesilmiş oturumu kayıtlı geçmişinden sürdür (Faz 3b)
 
 	// Sunucudan istemciye.
 	TypeStarted         = "started"
@@ -79,6 +85,7 @@ const (
 const (
 	ErrCodeBusy     = "ERR_BUSY"      // workspace başka bir oturumda kullanılıyor
 	ErrCodeNotFound = "ERR_NOT_FOUND" // böyle çalışan bir oturum yok
+	ErrCodeInUse    = "ERR_IN_USE"    // oturum çalışıyor; arşivlenemez, silinemez
 	ErrCodeBadReq   = "ERR_BAD_REQUEST"
 	ErrCodeFailed   = "ERR_SESSION_FAILED"
 )
@@ -126,7 +133,12 @@ type Message struct {
 	Code   string `json:"code,omitempty"`
 
 	// list
+	Archived bool             `json:"archived,omitempty"` // istekte: arşivdekileri listele
 	Sessions []SessionSummary `json:"sessions,omitempty"`
+
+	// history. Cut: en eski parçalar mesaja sığmadı.
+	History []engine.Entry `json:"history,omitempty"`
+	Cut     bool           `json:"cut,omitempty"`
 
 	// board
 	Plans    []PlanInfo    `json:"plans,omitempty"`
@@ -136,6 +148,7 @@ type Message struct {
 // SessionSummary, "list" yanıtındaki bir oturumdur.
 type SessionSummary struct {
 	ID        string    `json:"id"`
+	Title     string    `json:"title,omitempty"` // ilk isteğin başı; kayıtlı değilse boş
 	Status    string    `json:"status"`
 	Workspace string    `json:"workspace"`
 	Model     string    `json:"model"`
