@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,11 +20,15 @@ import (
 func TestServeWeb(t *testing.T) {
 	dir, _ := os.MkdirTemp("/tmp", "agd")
 	defer os.RemoveAll(dir)
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":[{"id":"seçenek"}]}`))
+	}))
+	defer model.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan int, 1)
 	var stderr syncBuffer
 	go func() {
-		served <- run(ctx, []string{"serve", "--web", "--web-addr", "127.0.0.1:0", "--socket", filepath.Join(dir, "s"), "--audit-log", "", "--db", filepath.Join(dir, "a.db")},
+		served <- run(ctx, []string{"serve", "--web", "--web-addr", "127.0.0.1:0", "--ollama-url", model.URL, "--model", "öntanımlı", "--socket", filepath.Join(dir, "s"), "--audit-log", "", "--db", filepath.Join(dir, "a.db")},
 			runEnv{stdin: strings.NewReader(""), stdout: io.Discard, stderr: &stderr})
 	}()
 	defer func() {
@@ -41,15 +46,17 @@ func TestServeWeb(t *testing.T) {
 			t.Fatalf("no address:\n%s", stderr.String())
 		}
 	}
-	req, _ := http.NewRequest("GET", m[1]+"api/sessions", nil)
-	req.Header.Set("Authorization", "Bearer "+m[2])
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if b, _ := io.ReadAll(resp.Body); resp.StatusCode != 200 || !strings.Contains(string(b), `"type":"sessions"`) {
-		t.Fatalf("sessions = %d %s", resp.StatusCode, b)
+	for path, want := range map[string]string{"sessions": `"type":"sessions"`, "models": `"model":"öntanımlı","models":["seçenek"]`} {
+		req, _ := http.NewRequest("GET", m[1]+"api/"+path, nil)
+		req.Header.Set("Authorization", "Bearer "+m[2])
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if b, _ := io.ReadAll(resp.Body); resp.StatusCode != 200 || !strings.Contains(string(b), want) {
+			t.Errorf("%s = %d %s", path, resp.StatusCode, b)
+		}
 	}
 }
 

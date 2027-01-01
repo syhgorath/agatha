@@ -107,17 +107,33 @@ func (s *Server) handler() http.Handler {
 	api.HandleFunc("GET /api/sessions/{id}/diff", func(w http.ResponseWriter, r *http.Request) {
 		s.once(w, daemon.Message{Type: daemon.TypeDiff, SessionID: r.PathValue("id")})
 	})
+	api.HandleFunc("GET /api/models", func(w http.ResponseWriter, r *http.Request) {
+		s.once(w, daemon.Message{Type: daemon.TypeModels})
+	})
+	api.HandleFunc("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
+		s.once(w, daemon.Message{Type: daemon.TypeProjects})
+	})
+	// Yol gövdede taşınır: adres, tarayıcı geçmişine ve loglara düşebilir.
+	api.HandleFunc("POST /api/folders", func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Path string `json:"path"`
+		}
+		if decode(w, r, &b) {
+			s.once(w, daemon.Message{Type: daemon.TypeFolders, Workspace: expandHome(b.Path)})
+		}
+	})
 	api.HandleFunc("POST /api/sessions", func(w http.ResponseWriter, r *http.Request) {
 		var b struct {
 			Prompt    string   `json:"prompt"`
 			Workspace string   `json:"workspace"`
+			Model     string   `json:"model"`
 			ReadOnly  bool     `json:"read_only"`
 			Op        string   `json:"op"`
 			RecordID  string   `json:"record_id"`
 			Args      []string `json:"args"`
 		}
 		if decode(w, r, &b) {
-			s.stream(w, r, daemon.Message{Type: daemon.TypeStart, Prompt: b.Prompt, Workspace: expandHome(b.Workspace), ReadOnly: b.ReadOnly, Op: b.Op, RecordID: b.RecordID, Args: b.Args, Replay: true})
+			s.stream(w, r, daemon.Message{Type: daemon.TypeStart, Prompt: b.Prompt, Workspace: expandHome(b.Workspace), Model: b.Model, ReadOnly: b.ReadOnly, Op: b.Op, RecordID: b.RecordID, Args: b.Args, Replay: true})
 		}
 	})
 	api.HandleFunc("POST /api/board", func(w http.ResponseWriter, r *http.Request) {
@@ -184,9 +200,9 @@ func (s *Server) handler() http.Handler {
 	})
 }
 
-// expandHome, "~/proje" yazımını çözer; bunu normalde kabuk yapar.
+// expandHome, "~/proje" ve "~" yazımını çözer; bunu normalde kabuk yapar.
 func expandHome(p string) string {
-	if rest, ok := strings.CutPrefix(p, "~/"); ok {
+	if rest, ok := strings.CutPrefix(p, "~"); ok && (rest == "" || rest[0] == '/') {
 		if home, err := os.UserHomeDir(); err == nil {
 			return filepath.Join(home, rest)
 		}

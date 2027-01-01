@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="style.css">
 <script src="board.js" defer></script>
 <script src="app.js" defer></script>
+<script src="form.js" defer></script>
 </head>
 <body>
 <header>
@@ -31,6 +32,9 @@
     <form id="task">
       <label for="workspace">Proje klasörü</label>
       <input id="workspace" required placeholder="~/Developer/proje" autocomplete="off" spellcheck="false">
+      <div id="projects" class="actions" role="group" aria-label="Son projeler" hidden></div>
+      <button type="button" id="browse" class="link" aria-expanded="false" aria-controls="folders">Klasör seç</button>
+      <div id="folders" role="group" aria-label="Klasör seç" hidden></div>
       <label for="prompt">Ne yapılsın?</label>
       <textarea id="prompt" rows="5" required></textarea>
       <fieldset>
@@ -39,6 +43,9 @@
         <label class="check"><input type="radio" name="mode" value="plan_new"> Önce görevlere böl, ben onaylayınca çalışsın (plan)</label>
         <label class="check"><input type="radio" name="mode" value="council_new"> Önce tartışalım, kararları ben vereyim (konsey)</label>
       </fieldset>
+      <label for="model">Model</label>
+      <select id="model"><option value="">Varsayılan</option></select>
+      <p id="model-note" class="hint" role="status" hidden></p>
       <label class="check" id="readonly-row"><input id="readonly" type="checkbox"> Yalnızca incele, hiçbir şeyi değiştirme</label>
       <button type="submit">Başlat</button>
       <div id="records"></div>

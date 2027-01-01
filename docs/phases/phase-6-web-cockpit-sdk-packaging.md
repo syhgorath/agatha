@@ -33,6 +33,12 @@
 > - Bildirimde "Onayla" düğmesi yoktur; ne onaylandığı pencerede görülmelidir.
 > - Yerel (ad-hoc) imza yeter ve izin yeniden derleyince korunur. macOS geçici klasördeki uygulamaya ise bildirim izni vermez (`UNErrorDomain 1`); denemek için `make install-app` ile kurulmalıdır.
 
+> **Uygulama notu (Faz 6i — yeni görev formu):** [`internal/daemon/form.go`](../../internal/daemon/form.go), [`internal/web/static/form.js`](../../internal/web/static/form.js).
+>
+> - Klasör seçici sayfanın içindedir: tarayıcı sayfaya seçilen klasörün tam yolunu vermez. Daemon yalnızca açılan klasörün alt klasör adlarını döner; alt klasörlerin içine bakmaz, çünkü macOS Belgeler ve Masaüstü için izin sorar.
+> - Son projeler oturum kayıtlarından gelir (arşivdekiler dahil, en fazla 6); artık var olmayan klasörler gösterilmez.
+> - Model seçimi `--model`'in yerine geçer; `--strong-model` ayarı değişmez. Token bütçesi ve bağlam penceresi daemon'ın ayarıdır, modele göre değişmez.
+
 > **Uygulama notu (Faz 6b — tanı ve paketleme):** [`cmd/agentd/doctor.go`](../../cmd/agentd/doctor.go), [`cmd/agentd/service.go`](../../cmd/agentd/service.go), [`Makefile`](../../Makefile).
 >
 > - `agentd doctor` yalnızca okur: dizin ya da veritabanı oluşturmaz, modele istek göndermez, MCP sunucularını ve SSH bağlantılarını başlatmaz. Anthropic'e hiç istek atmaz. Çalışmayı engelleyen sorunda çıkış kodu 1'dir, uyarıda 0.

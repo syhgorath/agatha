@@ -21,7 +21,8 @@
 // "prompt": isteğe bağlı ek talimat} ile sürdürülür; akış start ile aynıdır.
 //
 // İstemci koparsa oturum sürer; "attach" ile yeniden bağlanılır. Tek
-// seferlik istekler: "list", "cancel", "history", "diff", "archive", "unarchive", "delete".
+// seferlik istekler: "list", "cancel", "history", "diff", "archive", "unarchive",
+// "delete", "models", "projects", "folders".
 package daemon
 
 import (
@@ -51,6 +52,10 @@ const (
 	TypeUnarchive = "unarchive" // listeye geri getir
 	TypeDelete    = "delete"    // bütün kayıtlarıyla kalıcı olarak sil
 	TypeResume    = "resume"    // kesilmiş oturumu kayıtlı geçmişinden sürdür (Faz 3b)
+	// Yeni görev formu; yanıtın türü de budur.
+	TypeModels   = "models"   // seçilebilecek modeller; model: varsayılan
+	TypeProjects = "projects" // son kullanılan proje klasörleri
+	TypeFolders  = "folders"  // workspace'in alt klasörleri; boşsa ev dizininin
 
 	// Sunucudan istemciye.
 	TypeStarted         = "started"
@@ -145,6 +150,11 @@ type Message struct {
 	// diff. Cut: bütün dosyalar mesaja sığmadı.
 	Files []git.FileDiff `json:"files,omitempty"`
 	Note  string         `json:"note,omitempty"` // DiffNoRepo | DiffExpired | DiffNow
+
+	// models
+	Models []string `json:"models,omitempty"`
+	// projects: tam yollar; folders: workspace altındaki adlar (Cut: hepsi sığmadı).
+	Folders []string `json:"folders,omitempty"`
 
 	// board
 	Plans    []PlanInfo    `json:"plans,omitempty"`

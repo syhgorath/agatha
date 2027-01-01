@@ -43,6 +43,7 @@
 - **6c — planlar ve konsey kokpitte:** plan grafiği, görev kartları, konsey turları ve karar defteri (`cmd/agentd/desk.go`, `internal/web/static/board.js`); uygulandı.
 - **6c-2 — görev bazlı sohbet ve referans damıtma:** tek bir görev üzerine yalıtılmış sohbet; web, GitHub, proje dosyası ve metin kaynaklarının özeti (`internal/reference`, `internal/engine/talk.go`, `internal/planner/talk.go`); uygulandı. Ekran görüntüsü yok: görsel okuyan bir model gerekir.
 - **6e — gerçek modelle ölçüm:** `agentd bench`; gömülü işler, gizli testlerle puanlama, önceki sürümle karşılaştırma (`internal/bench`); uygulandı. E01–E10'un tümünü kapsamaz: kod düzeltme ve ekleme ölçülür, güvenlik senaryoları CI'da sahte modelle sınanır.
+- **6i — yeni görev formu:** model seçimi, klasör seçici ve son projeler (`internal/daemon/form.go`, `internal/web/static/form.js`); uygulandı.
 - **6d — eklenti SDK (`pkg/sdk`):** sonraya bırakıldı; MCP sunucuları aynı ihtiyacı bugün karşılıyor.
 
 ### Faz 4 dilimleri (sıra önerisi)

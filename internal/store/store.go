@@ -380,6 +380,26 @@ func (s *Store) ListArchived(ctx context.Context, limit int) ([]SessionInfo, err
 	return s.listSessions(ctx, limit, "archived_at IS NOT NULL AND parent_session_id IS NULL")
 }
 
+// Workspaces, ana oturumların çalıştığı klasörleri en son kullanılandan
+// eskiye döner; arşivdekiler dahildir.
+func (s *Store) Workspaces(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT workspace_path FROM sessions WHERE parent_session_id IS NULL
+		GROUP BY workspace_path ORDER BY MAX(created_at) DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // Session, tek bir ana oturumun özetini döner; yoksa ErrNoSession.
 func (s *Store) Session(ctx context.Context, id string) (SessionInfo, error) {
 	list, err := s.listSessions(ctx, 1, "parent_session_id IS NULL AND id = ?", id)

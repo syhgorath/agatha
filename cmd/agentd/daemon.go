@@ -118,6 +118,10 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 
 	srv, err := daemon.Listen(daemon.Config{SocketPath: *socket, Build: build, Board: boardFunc(svc), Store: st, Logger: logger,
 		OwnerAlive: otherOwnerAlive,
+		Models: func(ctx context.Context) ([]string, string, error) {
+			names, err := llm.NewClient(*common.baseURL, svc.apiKey, *common.model, 0).AgentModels(ctx)
+			return names, *common.model, err
+		},
 		Deleted: func(ids []string) {
 			for _, id := range ids {
 				if err := memory.RemoveLogs(*common.logDir, id); err != nil {
