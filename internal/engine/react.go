@@ -221,6 +221,7 @@ type Engine struct {
 	failures map[string]int // başarısız (araç, argüman, hata) üçlüleri; başarılı bir değişiklik sıfırlar
 	// failedEdits, dosya başına son başarılı düzenlemeden beri başarısız düzenlemelerdir.
 	failedEdits map[string]int
+	repeats     repeats      // aynı sonucu veren yinelenmiş başarılı çağrılar
 	stepFailed  bool         // son araç adımında bir değişiklik (edit_file, onaylı komut) hata verdi
 	failNudged  bool         // o hatadan sonraki metin cevabı bir kez sorgulandı
 	verify      verification // test koşularının son durumu
@@ -440,6 +441,7 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 	limit := e.cfg.MaxSteps
 	e.lastEdit, e.hard, e.tried, e.refused, e.sawFail = 0, false, false, false, false
 	e.pushes, e.pushedAt = 0, 0
+	e.repeats = nil
 	for step := 1; ; step++ {
 		if step > limit {
 			if !e.cfg.autoSteps || limit >= MaxAutoSteps || step-1-e.lastEdit >= extraSteps {
@@ -866,6 +868,10 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 					cs.output += "\n" + fmt.Sprintf(msgFailedEdits, n)
 				}
 			}
+		}
+
+		if cs.outcome == "ok" {
+			cs.output += e.repeats.observe(cs)
 		}
 
 		output, n := e.cfg.Redactor.Redact(cs.output)
