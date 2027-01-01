@@ -303,6 +303,28 @@ type Checkpoint struct {
 	CreatedAt                     time.Time
 }
 
+// CheckpointEnd, oturum bitince alınan checkpoint'in nedenidir.
+const CheckpointEnd = "session end"
+
+// SessionCheckpoints, oturumun checkpoint'lerini eskiden yeniye döner.
+func (s *Store) SessionCheckpoints(ctx context.Context, sessionID string) ([]Checkpoint, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, session_id, git_ref, created_at, reason FROM checkpoints
+		WHERE session_id = ? ORDER BY created_at, rowid`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Checkpoint
+	for rows.Next() {
+		var c Checkpoint
+		if err := rows.Scan(&c.ID, &c.SessionID, &c.GitRef, &c.CreatedAt, &c.Reason); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // RecordCheckpoint, checkpoint kaydını yazar.
 func (s *Store) RecordCheckpoint(ctx context.Context, c Checkpoint) error {
 	if c.CreatedAt.IsZero() {

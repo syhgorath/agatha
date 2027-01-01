@@ -65,8 +65,19 @@ label.check { font-weight: 400; }
 .card .HIGH { color: var(--bad); font-weight: 600; }
 .card pre { max-height: 22rem; overflow: auto; font-size: .8rem; margin: 0 0 .6rem; border-block: 1px solid var(--line); padding: .5rem 0; }
 .card textarea { font-family: ui-monospace, Menlo, monospace; font-size: .85rem; margin-bottom: .6rem; }
-.card .add { color: var(--good); }
-.card .del { color: var(--bad); }
+.add { color: var(--good); }
+.del { color: var(--bad); }
+.at { color: var(--dim); }
+#log #changes { white-space: normal; border-top: 1px solid var(--line); padding-top: .8rem; margin-top: 1.2rem; }
+#changes h2 { padding: 0; font-size: 1rem; color: var(--text); }
+#changes .counts { font-family: ui-monospace, Menlo, monospace; font-size: .85rem; font-weight: 400; white-space: nowrap; }
+#changes p { margin: .2rem 0 .6rem; font-size: .85rem; }
+#changes .note, #changes .kind { color: var(--dim); }
+#changes details { border: 1px solid var(--line); border-radius: 5px; background: var(--panel); margin: 0 0 .5rem; }
+#changes summary { cursor: pointer; padding: .45rem .7rem; }
+#changes .path { font-family: ui-monospace, Menlo, monospace; font-size: .85rem; }
+#changes details > p { padding: 0 .7rem; }
+#changes pre { margin: 0; padding: .5rem .7rem; border-top: 1px solid var(--line); overflow-x: auto; white-space: pre; font-size: .8rem; max-height: 30rem; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 fieldset { border: 0; margin: .5rem 0 0; padding: 0; }
 legend { font-weight: 600; padding: 0; }

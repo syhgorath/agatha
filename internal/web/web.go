@@ -104,6 +104,9 @@ func (s *Server) handler() http.Handler {
 	api.HandleFunc("GET /api/sessions/{id}/history", func(w http.ResponseWriter, r *http.Request) {
 		s.once(w, daemon.Message{Type: daemon.TypeHistory, SessionID: r.PathValue("id")})
 	})
+	api.HandleFunc("GET /api/sessions/{id}/diff", func(w http.ResponseWriter, r *http.Request) {
+		s.once(w, daemon.Message{Type: daemon.TypeDiff, SessionID: r.PathValue("id")})
+	})
 	api.HandleFunc("POST /api/sessions", func(w http.ResponseWriter, r *http.Request) {
 		var b struct {
 			Prompt    string   `json:"prompt"`

@@ -370,7 +370,10 @@ func (c *Checkpointer) planChange(ctx context.Context, ch Change) ([]fileStatus,
 }
 
 func (c *Checkpointer) diffText(ctx context.Context, from, to string) (string, error) {
-	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"}
+	// Ön ekler ve yol yazımı kullanıcının git ayarına bağlı kalmasın: fark
+	// SplitDiff ile ayrıştırılır, Türkçe dosya adları da okunur görünür.
+	args := []string{"-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+		"--src-prefix=a/", "--dst-prefix=b/"}
 	if c.pathspec != "." {
 		args = append(args, "--relative="+c.pathspec+"/")
 	}

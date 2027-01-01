@@ -21,7 +21,7 @@
 // "prompt": isteğe bağlı ek talimat} ile sürdürülür; akış start ile aynıdır.
 //
 // İstemci koparsa oturum sürer; "attach" ile yeniden bağlanılır. Tek
-// seferlik istekler: "list", "cancel", "history", "archive", "unarchive", "delete".
+// seferlik istekler: "list", "cancel", "history", "diff", "archive", "unarchive", "delete".
 package daemon
 
 import (
@@ -30,6 +30,7 @@ import (
 	"github.com/syhgorath/agatha/internal/council"
 	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/events/types"
+	"github.com/syhgorath/agatha/internal/git"
 	"github.com/syhgorath/agatha/internal/planner"
 	"github.com/syhgorath/agatha/internal/security"
 )
@@ -45,6 +46,7 @@ const (
 	TypeBoard   = "board" // plan ve konsey kayıtları; yanıtın türü de budur (Faz 6c)
 	// Kayıtlı oturumlar. TypeHistory yanıtının türü de budur.
 	TypeHistory   = "history"   // eski oturumun konuşması
+	TypeDiff      = "diff"      // oturumun değiştirdiği dosyalar; yanıtın türü de budur
 	TypeArchive   = "archive"   // listeden kaldır; session_id boşsa bitenlerin hepsi
 	TypeUnarchive = "unarchive" // listeye geri getir
 	TypeDelete    = "delete"    // bütün kayıtlarıyla kalıcı olarak sil
@@ -139,6 +141,10 @@ type Message struct {
 	// history. Cut: en eski parçalar mesaja sığmadı.
 	History []engine.Entry `json:"history,omitempty"`
 	Cut     bool           `json:"cut,omitempty"`
+
+	// diff. Cut: bütün dosyalar mesaja sığmadı.
+	Files []git.FileDiff `json:"files,omitempty"`
+	Note  string         `json:"note,omitempty"` // DiffNoRepo | DiffExpired | DiffNow
 
 	// board
 	Plans    []PlanInfo    `json:"plans,omitempty"`

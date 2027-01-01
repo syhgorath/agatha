@@ -61,6 +61,8 @@ Sayfada görev başlatılır, ajanın adımları ve komutların canlı çıktıs
 
 Listede her oturum ilk isteğinizle görünür; eski bir oturuma tıklayınca kayıtlı yazışması ve komut çıktıları açılır. Açık oturum sağ üstten arşivlenir (listeden kalkar, "Arşivi göster" ile geri alınır) ya da kalıcı silinir; "Bitenleri arşivle" biten ve bırakılan oturumların hepsini kaldırır. Silme, oturumun alt ajanlarını ve kırpılmamış çıktı loglarını da kaldırır; projedeki dosyalara, planlara, proje hafızasına ve `audit.jsonl`'e dokunmaz. Çalışan oturum arşivlenemez ve silinemez.
 
+Oturum bitince konuşmanın altında değiştirdiği dosyalar, eklenen ve silinen satırlarıyla görünür; eski oturumlarda da açılır. Proje bir git deposu olmalıdır ve eski haller 7 gün saklanır. Oturum sürerken sizin yaptığınız değişiklikler de listede görünür, sonradan yaptıklarınız görünmez.
+
 İşi hemen yaptırmak yerine önce görevlere böldürebilir (plan) ya da tartışabilirsiniz (konsey). Plan sayfası görevlerin sırasını çizer; görevler kartlarından onaylanır, değiştirilir, başka role verilir ve çalıştırılır; her görev üzerine ayrıca konuşulabilir ve göreve kaynak eklenebilir. Konsey sayfasında öneriler onaylanır, değiştirilir ya da reddedilir, sonra plan kilitlenir. Kayıtlar `agentd plan` ve `agentd council` ile aynıdır: terminalde başlayan plan kokpitte, kokpitte başlayan terminalde sürer.
 
 Kokpit yalnızca bu bilgisayardan açılır; başka bir adres (`--web-addr 0.0.0.0:8080` gibi) reddedilir. Adresteki anahtar her başlangıçta değişir ve kokpitin tüm yetkisini taşır: paylaşmayın. Daemon'ın çıktısını bir dosyaya yönlendirirseniz anahtar da o dosyaya yazılır.

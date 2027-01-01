@@ -250,6 +250,7 @@ function show(m) {
       }
       say("answer", m.answer || "");
       if (m.warning) say("warn", m.warning);
+      changes(m.session_id);
       break;
     case "error":
       if (m.code === "ERR_SESSION_FAILED") {
@@ -262,7 +263,10 @@ function show(m) {
           break;
         }
         say("bad", text);
-        if (!running.op) resumeButton(m.session_id); // plan ve konsey kendi ekranından yeniden başlatılır
+        if (!running.op) { // plan ve konsey kendi ekranından yeniden başlatılır
+          resumeButton(m.session_id);
+          changes(m.session_id);
+        }
       } else notice(m.error);
   }
 }
@@ -270,7 +274,10 @@ function show(m) {
 // settle, plan ya da konsey işlemi bitince kaydın son halini gösterir.
 function settle(m, outcome) {
   const task = TASKOP[running.op] && !outcome.some((o) => o[1]) ? "task-" + running.args[0] : "";
-  openRecord(running.workspace, m.op, m.record_id, false, outcome).then(() => ($(task) || $("board")).scrollIntoView({ block: "start" }));
+  openRecord(running.workspace, m.op, m.record_id, false, outcome).then(() => {
+    ($(task) || $("board")).scrollIntoView({ block: "start" });
+    if (running.op === "plan_run") changes(m.session_id);
+  });
 }
 
 function finish(text) {
@@ -335,7 +342,10 @@ async function open(s) {
     } catch (e) {
       if (current === s.id) notice(e.message);
     }
-    if (current === s.id && (s.status === "paused" || s.status === "failed")) resumeButton(s.id);
+    if (current !== s.id) return;
+    if (s.status === "paused" || s.status === "failed") resumeButton(s.id);
+    await changes(s.id);
+    if (current === s.id) $("work").scrollTop = 0;
   }
 }
 
@@ -356,7 +366,67 @@ async function showHistory(id) {
       }
     } else say(e.kind, e.text);
   }
-  $("work").scrollTop = 0;
+}
+
+// --- değişen dosyalar
+
+// colored, farkın eklenen ve silinen satırlarını renklendirir.
+function colored(diff) {
+  const pre = el("pre");
+  for (const line of diff.split("\n")) {
+    pre.append(el("span", line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : line.startsWith("@@") ? "at" : "", line + "\n"));
+  }
+  return pre;
+}
+
+const FILE = { added: "yeni", deleted: "silindi", modified: "" };
+
+// changes, oturumun değiştirdiği dosyaları konuşmanın sonuna ekler.
+async function changes(id) {
+  let m;
+  try {
+    m = await (await api("GET", "sessions/" + id + "/diff")).json();
+  } catch (e) {
+    if (current === id) say("note", "Değişen dosyalar okunamadı: " + e.message);
+    return;
+  }
+  if (current !== id) return;
+  $("changes")?.remove();
+  const edited = [...$("log").querySelectorAll(".tool")].some((t) => t.textContent.includes("edit_file "));
+  if (m.note === "no_repo" && edited) say("note", "Değişen dosyalar gösterilemiyor: proje klasörü bir git deposu değil.");
+  if (m.note === "expired") say("note", "Değişen dosyalar artık gösterilemiyor: eski halleri 7 gün saklanır.");
+  if (!m.files) return;
+  const box = $("work"), follow = nearEnd(box), c = el("section");
+  c.id = "changes";
+  c.setAttribute("aria-label", "Değişen dosyalar");
+  const sum = (k) => m.files.reduce((n, f) => n + f[k], 0);
+  const title = el("h2", "", m.files.length + (m.cut ? "+" : "") + " dosya değişti ");
+  title.append(counts(sum("added"), sum("deleted")));
+  c.append(title);
+  c.append(el("p", "note", m.note === "now"
+    ? "Oturumun bitişteki hali saklanmamış; klasörün şu anki hali ile karşılaştırıldı. Sonradan yaptığın değişiklikler de görünür."
+    : "Oturum sürerken senin yaptığın değişiklikler de görünür."));
+  const small = sum("added") + sum("deleted") <= 60;
+  for (const f of m.files) {
+    const d = el("details"), s = el("summary");
+    d.open = small;
+    s.append(el("span", "path", f.path), " ", counts(f.added, f.deleted));
+    if (FILE[f.status]) s.append(" ", el("span", "kind", FILE[f.status]));
+    d.append(s);
+    if (f.patch) d.append(colored(f.patch));
+    if (f.cut) d.append(el("p", "note", f.patch ? "Fark uzun; yalnızca başı gösteriliyor." : "Fark gösterilemeyecek kadar uzun."));
+    else if (!f.patch) d.append(el("p", "note", f.binary ? "Metin dosyası değil." : "İçerik satırı değişmedi (boş dosya ya da dosya izni)."));
+    c.append(d);
+  }
+  if (m.cut) c.append(el("p", "note", "Çok fazla dosya değişti; yalnızca ilk " + m.files.length + " dosya gösteriliyor."));
+  $("log").append(c);
+  if (follow) c.scrollIntoView({ block: "nearest" });
+}
+
+function counts(added, deleted) {
+  const s = el("span", "counts");
+  s.append(el("span", "add", "+" + added), " ", el("span", "del", "−" + deleted));
+  return s;
 }
 
 // --- onay kartı
@@ -391,11 +461,7 @@ function card(m) {
     c.append(el("p", "summary", q.summary));
     c.append(el("p", "risk " + q.risk, RISK[q.risk] || q.risk));
     if (q.detail) {
-      const pre = el("pre");
-      for (const line of q.detail.split("\n")) {
-        pre.append(el("span", line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "", line + "\n"));
-      }
-      c.append(pre);
+      c.append(colored(q.detail));
     }
     let edit = null;
     if (q.edit_value) {
