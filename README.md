@@ -215,6 +215,14 @@ Ajan o zaman `remote_exec` aracını görür; **uzak makinedeki her komut onayı
 
 Bir istek 15 model çağrısı yapabilir; dosyalar değişmeye devam ettikçe bu sınır 45'e kadar uzar. `--max-steps` verirsen o sayı kesindir.
 
+**Kalıcı hedef.** Uzun bir işin yarıda bırakılmaması için bir komut verebilirsin; oturum o komut geçmeden bitmez:
+
+```bash
+agentd --goal "go test ./..." "düşen testleri düzelt"
+```
+
+Model her "bitti" dediğinde komut çalışır. Geçmezse çıktısı modele gider ve iş sürer. Sınır 120 adım ve token bütçesidir; model üç denemede hiçbir şey değiştirmezse oturum durur. Hedef oturumla birlikte saklanır, `--resume` aynı hedefle sürer. Kokpitte `/hedef go test ./...` ile konur, `/hedef kapat` ile kaldırılır; web'de görev formunda "Hedef komutu" alanı vardır. Komutu sen yazdığın için her seferinde onay sorulmaz; engelli komutlar yine çalışmaz. Komut yalnızca verdiğin şeyi denetler: model testi değiştirerek de geçirebilir, düzenleme kartlarına bakmayı bırakma.
+
 Oturum başına token bütçesi `--token-budget` ile verilir (env `AGENTD_TOKEN_BUDGET`, 0: sınırsız). Vermezsen yalnızca yerel model kullanılırken 200000, uzak bir modele gidebilen oturumda 100000'dir: yerelde token ücretsizdir, bedeli süredir ve bellek kullanımını değiştirmez. Her çağrıda sağlayıcının bildirdiği ile yerel tahminin büyüğü sayılır; bir sonraki çağrı bütçeyi aşacaksa yapılmaz ve oturum durur (`--resume` ile yeni bütçeyle sürdürülebilir). Bir alt ajan ya da plan görevi en fazla `--subagent-tokens` kadar harcar (varsayılan 30000, en az 3000, env `AGENTD_SUBAGENT_TOKENS`); bu, oturum bütçesini aşamaz, sohbetten başlatılan alt ajan ayrıca kalan bütçenin en fazla %30'unu alır. Sağlayıcı ile tahmin %5'ten fazla ayrışırsa audit'e bir kez `token_usage_drift` yazılır.
 
 `--reasoning-effort none|low|medium|high` (env `AGENTD_REASONING_EFFORT`) düşünme modellerinde akıl yürütme düzeyini isteğe yazar; verilmezse alan gönderilmez ve sunucunun varsayılanı geçerlidir. Ollama'da `none` düşünmeyi kapatır. `qwen3:8b` ile tek satırlık bir düzeltmede düşünme açıkken 6/6, kapalıyken 5/5 başarılı oldu ve kapalı kip yaklaşık 8 kat hızlıydı (ort. 0,8 sn'ye karşı 6,4 sn); ama UTF-8 tersine çevirme gibi düşünce isteyen bir düzeltmede açıkken 3/3, kapalıyken 0/3. Varsayılan (sunucunun kendi ayarı) önerilir.

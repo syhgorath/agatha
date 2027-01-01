@@ -212,7 +212,7 @@ function show(m) {
     case "error":
       if (m.code === "ERR_SESSION_FAILED") {
         finish("Yarıda kaldı");
-        const text = /context canceled/.test(m.error) ? "Oturum iptal edildi." : budgetText(m.error) || "Oturum bitmeden durdu: " + m.error;
+        const text = /context canceled/.test(m.error) ? "Oturum iptal edildi." : budgetText(m.error) || goalFailed(m.error) || "Oturum bitmeden durdu: " + m.error;
         if (running.op === "council_say") drafts.set("say", running.prompt); // tur kaydedilmedi, yazdığın kaybolmasın
         if (TASKOP[running.op]) drafts.set(TASKOP[running.op] + running.args[0], running.prompt);
         if (m.record_id) {
@@ -226,6 +226,12 @@ function show(m) {
         }
       } else notice(m.error);
   }
+}
+
+// goalFailed, hedefi tutmadan duran oturumun açıklamasıdır; neden başkaysa boş döner.
+function goalFailed(error) {
+  const m = /goal not met: `(.*)` still fails/s.exec(error);
+  return m ? "Hedef tutmadı: " + m[1] + " hâlâ başarısız ve model artık bir şey değiştirmiyor. Ne yapması gerektiğini yazıp sürdürebilirsin; hedef aynı kalır." : "";
 }
 
 // budgetText, bütçesi dolan oturumun açıklamasıdır; neden başkaysa boş döner.
@@ -512,7 +518,7 @@ $("task").onsubmit = async (ev) => {
   notice("");
   try {
     localStorage.setItem("workspace", $("workspace").value);
-    if (await follow(null, "POST", "sessions", { workspace: $("workspace").value.trim(), prompt: $("prompt").value.trim(), model: $("model").value || undefined, read_only: $("readonly").checked, op: mode() || undefined })) $("prompt").value = "";
+    if (await follow(null, "POST", "sessions", { workspace: $("workspace").value.trim(), prompt: $("prompt").value.trim(), model: $("model").value || undefined, read_only: $("readonly").checked, goal: goalText(), op: mode() || undefined })) $("prompt").value = $("goal").value = "";
   } catch (e) {
     notice(e.message);
   } finally {
@@ -520,7 +526,14 @@ $("task").onsubmit = async (ev) => {
   }
 };
 const mode = () => document.querySelector("[name=mode]:checked").value;
-for (const r of document.querySelectorAll("[name=mode]")) r.onchange = () => { $("readonly-row").hidden = mode() !== ""; };
+// Hedef yalnızca dosya değiştirebilen sıradan oturumda geçerlidir.
+const goalText = () => $("goal-row").hidden ? undefined : $("goal").value.trim() || undefined;
+const modeRows = () => {
+  $("readonly-row").hidden = mode() !== "";
+  $("goal-row").hidden = mode() !== "" || $("readonly").checked;
+};
+for (const r of document.querySelectorAll("[name=mode]")) r.onchange = modeRows;
+$("readonly").onchange = modeRows;
 $("workspace").onchange = records;
 $("workspace").value = localStorage.getItem("workspace") || "";
 if (key) addEventListener("DOMContentLoaded", () => { // form.js de yüklenince

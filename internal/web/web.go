@@ -138,12 +138,13 @@ func (s *Server) handler() http.Handler {
 			Workspace string   `json:"workspace"`
 			Model     string   `json:"model"`
 			ReadOnly  bool     `json:"read_only"`
+			Goal      string   `json:"goal"`
 			Op        string   `json:"op"`
 			RecordID  string   `json:"record_id"`
 			Args      []string `json:"args"`
 		}
 		if decode(w, r, &b) {
-			s.stream(w, r, daemon.Message{Type: daemon.TypeStart, Prompt: b.Prompt, Workspace: expandHome(b.Workspace), Model: b.Model, ReadOnly: b.ReadOnly, Op: b.Op, RecordID: b.RecordID, Args: b.Args, Replay: true})
+			s.stream(w, r, daemon.Message{Type: daemon.TypeStart, Prompt: b.Prompt, Workspace: expandHome(b.Workspace), Model: b.Model, ReadOnly: b.ReadOnly, Goal: b.Goal, Op: b.Op, RecordID: b.RecordID, Args: b.Args, Replay: true})
 		}
 	})
 	api.HandleFunc("POST /api/board", func(w http.ResponseWriter, r *http.Request) {

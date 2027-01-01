@@ -118,6 +118,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	workspace := fl.String("workspace", ".", "ajanın erişebileceği çalışma dizini (workspace root)")
 	maxSteps := fl.Int("max-steps", 0, "en fazla model çağrısı; 0: 15, dosyalar değişmeye devam ettikçe 45 adıma kadar uzar")
 	readOnly := fl.Bool("read-only", false, "yalnızca okuma araçları (edit_file ve bash_exec kapalı)")
+	goal := fl.String("goal", "", "kalıcı hedef: oturum bu komut geçmeden bitmez, ör. \"go test ./...\" (onay sorulmadan çalışır)")
 	showVersion := fl.Bool("version", false, "sürümü yazdır ve çık")
 	useDaemon := fl.Bool("daemon", false, "isteği çalışan daemon'a gönder (agentd serve)")
 	socket := fl.String("socket", defaultSocket(), "daemon soketi (env AGENTD_SOCKET_PATH)")
@@ -141,7 +142,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	}
 
 	if *useDaemon && *resumeID != "" {
-		return runSubmit(ctx, *socket, daemon.Message{Type: daemon.TypeResume, SessionID: *resumeID, Prompt: prompt}, env)
+		return runSubmit(ctx, *socket, daemon.Message{Type: daemon.TypeResume, SessionID: *resumeID, Prompt: prompt, Goal: *goal}, env)
 	}
 	if *useDaemon {
 		root, err := filepath.Abs(*workspace)
@@ -154,7 +155,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			m = *common.model
 		}
 		return runSubmit(ctx, *socket, daemon.Message{Prompt: prompt, Workspace: root, Model: m,
-			ReadOnly: *readOnly, MaxSteps: *maxSteps}, env)
+			ReadOnly: *readOnly, MaxSteps: *maxSteps, Goal: *goal}, env)
 	}
 
 	logOut := &heldWriter{w: stderr}
@@ -165,7 +166,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	defer svc.Close()
 	logger, sessionID := svc.logger, newSessionID()
 
-	resume, code := common.loadResume(ctx, svc, fl, *resumeID, workspace, readOnly)
+	resume, code := common.loadResume(ctx, svc, fl, *resumeID, workspace, readOnly, goal)
 	if code != 0 {
 		return code
 	}
@@ -187,7 +188,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 
 	o := common.options(svc)
 	o.SessionID, o.Workspace, o.MaxSteps, o.ReadOnly = sessionID, *workspace, *maxSteps, *readOnly
-	o.Approver, o.Bus = approver, bus
+	o.Approver, o.Bus, o.Goal = approver, bus, *goal
 	sess, err := agent.Build(ctx, o)
 	if err != nil {
 		logger.Error(err.Error())
@@ -212,6 +213,11 @@ func run(ctx context.Context, args []string, env runEnv) int {
 	case errors.Is(err, engine.ErrTokenBudget):
 		logger.Error("token bütçesi aşıldı", "err", err, "steps", res.Steps,
 			"sürdürmek için", "agentd --resume "+sessionID+" (gerekirse --token-budget ile)")
+		return 1
+	case errors.Is(err, engine.ErrGoalNotMet):
+		fmt.Fprintln(stdout, res.Answer)
+		logger.Error("hedef tutmadı", "err", err, "steps", res.Steps,
+			"sürdürmek için", "agentd --resume "+sessionID)
 		return 1
 	case err != nil:
 		logger.Error("oturum başarısız", "err", err, "steps", res.Steps)

@@ -265,10 +265,10 @@ func parseCommand(fl *flag.FlagSet, args []string, want map[string][2]int) (cmd 
 	return cmd, rest, 0
 }
 
-// loadResume, --resume verildiyse oturumu yükler; workspace, model ve salt
-// okunur kip kayıtlı oturumdan gelir. id boşsa nil döner. Oturum
+// loadResume, --resume verildiyse oturumu yükler; workspace, model, hedef ve
+// salt okunur kip kayıtlı oturumdan gelir. id boşsa nil döner. Oturum
 // sürdürülemiyorsa nedenini loglar ve sıfırdan farklı çıkış kodu döner.
-func (c *commonFlags) loadResume(ctx context.Context, svc *services, fl *flag.FlagSet, id string, workspace *string, readOnly *bool) (*store.ResumeInfo, int) {
+func (c *commonFlags) loadResume(ctx context.Context, svc *services, fl *flag.FlagSet, id string, workspace *string, readOnly *bool, goal *string) (*store.ResumeInfo, int) {
 	if id == "" {
 		return nil, 0
 	}
@@ -289,6 +289,9 @@ func (c *commonFlags) loadResume(ctx context.Context, svc *services, fl *flag.Fl
 	}
 	*workspace = ri.Workspace
 	*readOnly = *readOnly || ri.ReadOnly
+	if !flagSet(fl, "goal") {
+		*goal = ri.Goal
+	}
 	if !flagSet(fl, "model") {
 		*c.model = ri.Model
 	}

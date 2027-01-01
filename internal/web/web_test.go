@@ -37,7 +37,7 @@ func cockpit(t *testing.T) *Server {
 	build := func(_ context.Context, req daemon.Message, _ string, ap security.Approver, _ *events.Bus, terminal func(source, line string)) (daemon.Runner, string, func(), error) {
 		return runner(func(ctx context.Context, _ string) (*engine.Result, error) {
 			terminal("", "ilk satır")
-			answer := req.Workspace + req.Model
+			answer := req.Workspace + req.Model + req.Goal
 			for _, cmd := range []string{"bir", "iki"} {
 				resp, err := ap.Approve(ctx, []security.ApprovalRequest{{Tool: "bash_exec", Summary: cmd}})
 				if err != nil {
@@ -365,7 +365,7 @@ func TestFormReachesTheDaemon(t *testing.T) {
 		t.Errorf("~iş = %d", r.StatusCode)
 	}
 
-	sc := bufio.NewScanner(do(t, s, "POST", "/api/sessions", `{"prompt":"p","workspace":"/ws","model":"a"}`, nil).Body)
+	sc := bufio.NewScanner(do(t, s, "POST", "/api/sessions", `{"prompt":"p","workspace":"/ws","model":"a","goal":"+h"}`, nil).Body)
 	for range 2 {
 		q, _ := next(t, sc, daemon.TypeApprovalRequest)
 		for query, want := range map[string]int{"ws": 1, "olmayan": 0} {
@@ -378,7 +378,7 @@ func TestFormReachesTheDaemon(t *testing.T) {
 		}
 		do(t, s, "POST", "/api/sessions/"+q.SessionID+"/approve", `{"approval_id":"`+q.ApprovalID+`","responses":[{"verdict":"deny"}]}`, nil)
 	}
-	if res, _ := next(t, sc, daemon.TypeResult); res.Answer != "/wsa deny deny" {
+	if res, _ := next(t, sc, daemon.TypeResult); res.Answer != "/wsa+h deny deny" {
 		t.Errorf("result = %+v", res)
 	}
 }
