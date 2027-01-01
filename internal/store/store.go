@@ -299,6 +299,34 @@ func (s *Store) RecordTokenUsage(ctx context.Context, u TokenUsage) error {
 	return err
 }
 
+// ModelUsage, bir modelin harcadığı toplam tokendır (istek + cevap).
+type ModelUsage struct {
+	Model  string `json:"model"`
+	Tokens int    `json:"tokens"`
+}
+
+// Usage, oturumun ve alt ajanlarının harcamasını model başına, çok harcayan
+// önce olacak biçimde döner.
+func (s *Store) Usage(ctx context.Context, id string) ([]ModelUsage, error) {
+	rows, err := s.db.QueryContext(ctx, `WITH RECURSIVE family(id) AS (
+			SELECT ? UNION SELECT s.id FROM sessions s JOIN family f ON s.parent_session_id = f.id)
+		SELECT model, SUM(prompt_tokens + completion_tokens) AS total FROM token_usage
+		WHERE session_id IN (SELECT id FROM family) GROUP BY model ORDER BY total DESC, model`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ModelUsage
+	for rows.Next() {
+		var u ModelUsage
+		if err := rows.Scan(&u.Model, &u.Tokens); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 // Checkpoint, bir git checkpoint referansının kaydıdır.
 type Checkpoint struct {
 	ID, SessionID, GitRef, Reason string

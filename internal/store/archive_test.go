@@ -99,3 +99,21 @@ func TestDeleteTakesTheWholeFamily(t *testing.T) {
 		t.Errorf("first message of a deleted session = %+v, %v", m, err)
 	}
 }
+
+func TestUsageIncludesSubAgentsPerModel(t *testing.T) {
+	ctx := context.Background()
+	s := archiveStore(t, Session{ID: "a"}, Session{ID: "alt", ParentID: "a"}, Session{ID: "torun", ParentID: "alt"}, Session{ID: "baska"})
+	for i, u := range []TokenUsage{{SessionID: "a", Model: "küçük", PromptTokens: 10, CompletionTokens: 1}, {SessionID: "alt", Model: "büyük", PromptTokens: 100},
+		{SessionID: "torun", Model: "küçük", PromptTokens: 20}, {SessionID: "baska", Model: "küçük", PromptTokens: 9999}} {
+		u.ID = string(rune('0' + i))
+		if err := s.RecordTokenUsage(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u, err := s.Usage(ctx, "a"); err != nil || len(u) != 2 || u[0] != (ModelUsage{"büyük", 100}) || u[1] != (ModelUsage{"küçük", 31}) {
+		t.Errorf("usage = %+v, %v", u, err)
+	}
+	if u, err := s.Usage(ctx, "yok"); err != nil || len(u) != 0 {
+		t.Errorf("unknown session = %+v, %v", u, err)
+	}
+}

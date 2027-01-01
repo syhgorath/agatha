@@ -63,6 +63,8 @@ Yeni görev formunda proje klasörünü yazabilir, son kullandığınız projele
 
 Listede her oturum ilk isteğinizle görünür; eski bir oturuma tıklayınca kayıtlı yazışması ve komut çıktıları açılır. Açık oturum sağ üstten arşivlenir (listeden kalkar, "Arşivi göster" ile geri alınır) ya da kalıcı silinir; "Bitenleri arşivle" biten ve bırakılan oturumların hepsini kaldırır. Silme, oturumun alt ajanlarını ve kırpılmamış çıktı loglarını da kaldırır; projedeki dosyalara, planlara, proje hafızasına ve `audit.jsonl`'e dokunmaz. Çalışan oturum arşivlenemez ve silinemez.
 
+Oturum ekranının üstünde cevap veren model ve token bütçesinin ne kadarının harcandığı görünür; alt ajanların harcaması dahildir. Bütçenin %80'i dolunca gösterge renk değiştirir. Bütçesi dolan oturumu sürdürürseniz yeni bir bütçeyle kaldığı yerden devam eder. Eski oturumlarda yalnızca kayıtlı toplam gösterilir.
+
 Oturum bitince konuşmanın altında değiştirdiği dosyalar, eklenen ve silinen satırlarıyla görünür; eski oturumlarda da açılır. Proje bir git deposu olmalıdır ve eski haller 7 gün saklanır. Oturum sürerken sizin yaptığınız değişiklikler de listede görünür, sonradan yaptıklarınız görünmez.
 
 İşi hemen yaptırmak yerine önce görevlere böldürebilir (plan) ya da tartışabilirsiniz (konsey). Plan sayfası görevlerin sırasını çizer; görevler kartlarından onaylanır, değiştirilir, başka role verilir ve çalıştırılır; her görev üzerine ayrıca konuşulabilir ve göreve kaynak eklenebilir. Konsey sayfasında öneriler onaylanır, değiştirilir ya da reddedilir, sonra plan kilitlenir. Kayıtlar `agentd plan` ve `agentd council` ile aynıdır: terminalde başlayan plan kokpitte, kokpitte başlayan terminalde sürer.

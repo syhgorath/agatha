@@ -57,9 +57,13 @@ func (s *Server) manage(ctx context.Context, req Message) Message {
 		if err != nil {
 			return refuse(err)
 		}
+		usage, err := st.Usage(ctx, info.ID)
+		if err != nil {
+			return refuse(err)
+		}
 		entries := engine.Transcript(msgs)
 		kept := newest(entries, maxHistoryBytes)
-		return Message{Type: TypeHistory, SessionID: info.ID, Workspace: info.Workspace, Status: info.Status, History: kept, Cut: len(kept) < len(entries)}
+		return Message{Type: TypeHistory, SessionID: info.ID, Workspace: info.Workspace, Status: info.Status, History: kept, Cut: len(kept) < len(entries), Usage: usage}
 	case TypeDiff:
 		m, err := s.diff(ctx, info)
 		if err != nil {

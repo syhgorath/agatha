@@ -15,6 +15,7 @@ const (
 	KindOutputChunkRef    Kind = "OutputChunkRef"
 	KindContextCompacted  Kind = "ContextCompacted"
 	KindNodeStatusChanged Kind = "NodeStatusChanged"
+	KindTokensUsed        Kind = "TokensUsed"
 )
 
 // Envelope, veri yolunda taşınan versiyonlu olay zarfıdır.
@@ -76,6 +77,15 @@ type ContextCompacted struct {
 	AfterTokens  int    `json:"after_tokens"`
 	Messages     int    `json:"messages"` // özetlenen/atılan mesaj sayısı
 	Step         int    `json:"step"`
+}
+
+// TokensUsed (v1): oturum başladı ya da bir model çağrısı bütçeden harcadı.
+type TokensUsed struct {
+	Model  string `json:"model"`            // çağrıyı yanıtlayan model
+	Spent  int    `json:"spent"`            // bu çalıştırmada bütçeye sayılan toplam
+	Budget int    `json:"budget,omitempty"` // 0: sınırsız
+	// Absorbed, harcaması bu toplama yeni eklenen alt ajan oturumudur.
+	Absorbed string `json:"absorbed,omitempty"`
 }
 
 // NodeStatusChanged (v1): bir plan görevinin durumu değişti.
