@@ -224,7 +224,7 @@ func (t *SpawnTool) Execute(ctx context.Context, argsJSON string) (string, error
 	}
 	child := New(t.parent.provider, rec, t.parent.bus, cfg)
 	res, err := child.Run(ctx, args.Task)
-	t.parent.absorb(child, res)
+	t.parent.absorb(ctx, child, res)
 	if err == nil && len(rec.files) == 0 {
 		// Gerçek denemede qwen3:8b yalnızca klasörleri listeleyip var olmayan
 		// fonksiyonları raporladı; dosya okunmadan verilen rapor tahmindir.
@@ -306,7 +306,7 @@ func (t *SpawnTool) runWriter(ctx context.Context, cfg Config, args spawnArgs) (
 	child = New(t.parent.provider, rec, t.parent.bus, cfg)
 	child.verify.denied = !role.shell // komutu olmayan rolden test istenmez
 	res, err := child.Run(ctx, task)
-	t.parent.absorb(child, res)
+	t.parent.absorb(ctx, child, res)
 	if errors.Is(err, security.ErrApprovalTimeout) || errors.Is(err, security.ErrAbandoned) {
 		return "", err // ana oturum da duraklar
 	}
@@ -540,10 +540,11 @@ func (e *Engine) runSubAgents(ctx context.Context, states []*callState) error {
 
 // absorb, alt ajanın harcamasını ana oturuma sayar; yoksa ana oturum
 // bütçesini alt ajanlar üzerinden aşabilirdi.
-func (e *Engine) absorb(child *Engine, res *Result) {
+func (e *Engine) absorb(ctx context.Context, child *Engine, res *Result) {
 	e.subMu.Lock()
 	defer e.subMu.Unlock()
 	e.spent += child.spent
+	e.tokensUsed(context.WithoutCancel(ctx), "", child.cfg.SessionID) // kilit altında: toplam geri gitmesin
 	if e.usage != nil && res != nil {
 		*e.usage = e.usage.Add(res.Usage)
 	}

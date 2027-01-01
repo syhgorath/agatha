@@ -81,7 +81,7 @@ function drawSessions() {
     b.append(el("strong", "", s.title || project));
     const when = new Date(s.created_at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     b.append(s.waiting_approval ? el("small", "waiting", "onayını bekliyor") : el("small", "", (STATUS[s.status] || s.status) + ", " + when));
-    if (s.title) b.append(el("small", "", project));
+    b.append(el("small", "", [s.title && project, s.model].filter(Boolean).join(" · ")));
     b.onclick = () => open(s);
     const li = el("li");
     li.append(b);
@@ -146,6 +146,7 @@ function clear() {
   $("terminal").replaceChildren();
   $("state").textContent = "";
   $("cancel").hidden = true;
+  clearUsage();
   notice("");
 }
 
@@ -257,7 +258,7 @@ function show(m) {
     case "error":
       if (m.code === "ERR_SESSION_FAILED") {
         finish("Yarıda kaldı");
-        const text = /context canceled/.test(m.error) ? "Oturum iptal edildi." : "Oturum bitmeden durdu: " + m.error;
+        const text = /context canceled/.test(m.error) ? "Oturum iptal edildi." : budgetText(m.error) || "Oturum bitmeden durdu: " + m.error;
         if (running.op === "council_say") drafts.set("say", running.prompt); // tur kaydedilmedi, yazdığın kaybolmasın
         if (TASKOP[running.op]) drafts.set(TASKOP[running.op] + running.args[0], running.prompt);
         if (m.record_id) {
@@ -271,6 +272,15 @@ function show(m) {
         }
       } else notice(m.error);
   }
+}
+
+// budgetText, bütçesi dolan oturumun açıklamasıdır; neden başkaysa boş döner.
+function budgetText(error) {
+  if (!error.includes("token budget exceeded")) return "";
+  let text = "Token bütçesi doldu; iş yarım kaldı.";
+  if (!running.op) text += " Sürdürürsen yeni bir bütçeyle kaldığı yerden devam eder.";
+  if (/last \d+ edits of/.test(error)) text += " Model aynı dosyada ilerleyemiyordu: işi küçültmek ya da başka bir model seçmek daha iyi sonuç verebilir.";
+  return text;
 }
 
 // settle, plan ya da konsey işlemi bitince kaydın son halini gösterir.
@@ -298,6 +308,8 @@ function event(ev) {
   } else if (ev.kind === "NodeStatusChanged") {
     if (p.to === "BUILDING" || p.to === "FAILED") say("note", p.node + " " + p.title + ": " + (TASK[p.to] || p.to) + (p.note ? " (" + p.note + ")" : ""));
     reloadSoon();
+  } else if (ev.kind === "TokensUsed") {
+    countTokens(ev);
   } else if (ev.kind === "ContextCompacted") {
     say("note", "Konuşma uzadığı için eski adımlar özetlendi.");
   }
@@ -340,7 +352,7 @@ async function open(s) {
     $("state").textContent = STATUS[s.status] || s.status;
     say("note", s.workspace);
     try {
-      await showHistory(s.id);
+      await showHistory(s);
     } catch (e) {
       if (current === s.id) notice(e.message);
     }
@@ -360,9 +372,10 @@ async function openById(id) {
 }
 
 // showHistory, bellekten düşmüş oturumun diskteki konuşmasını gösterir.
-async function showHistory(id) {
+async function showHistory({ id, model }) {
   const m = await (await api("GET", "sessions/" + id + "/history")).json();
   if (current !== id) return;
+  showStoredUsage(m.usage, model);
   if (!m.history) return say("note", "Bu oturumun yazışması kaydedilmemiş.");
   if (m.cut) say("note", "Yazışma çok uzun; yalnızca son bölümü gösteriliyor.");
   for (const e of m.history) {

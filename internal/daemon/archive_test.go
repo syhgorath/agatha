@@ -8,6 +8,7 @@ import (
 
 	"github.com/syhgorath/agatha/internal/daemon"
 	"github.com/syhgorath/agatha/internal/engine"
+	"github.com/syhgorath/agatha/internal/events/types"
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/store"
 )
@@ -52,6 +53,22 @@ func TestManageAFinishedSession(t *testing.T) {
 	}
 	if strings.Join(kinds, " ") != "user tool answer" || h.Cut || h.History[2].Text != "bitti" {
 		t.Errorf("history = %+v", h)
+	}
+
+	if len(h.Usage) != 1 || h.Usage[0].Model != "fake" || h.Usage[0].Tokens == 0 {
+		t.Errorf("usage = %+v", h.Usage)
+	}
+	// Harcama, sonradan bağlanan kokpite de gelir.
+	replay := dial(t, e)
+	replay.Send(daemon.Message{Type: daemon.TypeAttach, SessionID: id, Replay: true})
+	for spent := 0.0; spent == 0; {
+		m, err := replay.Recv()
+		if err != nil {
+			t.Fatalf("no usage event: %v", err)
+		}
+		if m.Event != nil && m.Event.Kind == types.KindTokensUsed {
+			spent = m.Event.Payload.(map[string]any)["spent"].(float64)
+		}
 	}
 
 	ask(t, e, daemon.Message{Type: daemon.TypeArchive, SessionID: id})

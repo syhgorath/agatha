@@ -255,6 +255,7 @@ Sistem içerisindeki tüm durum değişiklikleri, geriye dönük uyumluluk sağl
 - `OutputChunkRef` (v1): Akış halindeki PTY/Model çıktı referansı.
 - `ContextCompacted` (v1): Jeton sınırı sebebiyle bağlam sıkıştırma olayı.
 - `NodeStatusChanged` (v1): DAG düğüm durum güncellemeleri.
+- `TokensUsed` (v1): oturumun modeli, bütçeye sayılan token ve bütçe; her model çağrısından sonra.
 ### Yapılandırma Öncelik Sırası (Config Precedence)
 
 Yapılandırma parametreleri yüklenirken aşağıdaki sıra uygulanır (yukarıdan aşağıya doğru öncelik artar):

@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -469,7 +470,7 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 		res.Usage = res.Usage.Add(completion.Usage)
 		e.lastPrompt, e.lastLen = completion.Usage.PromptTokens, sent
 		e.auditLLM(step, completion, time.Since(start))
-		e.charge(step, completion, est)
+		e.charge(ctx, step, completion, est)
 		e.probeContext(ctx, step, completion.Model)
 
 		msg := completion.Message
@@ -620,6 +621,7 @@ func (e *Engine) begin(ctx context.Context, res *Result, setup func(context.Cont
 		return e.fail(ctx, 0, fmt.Errorf("store: %w", err))
 	}
 	e.saveMessages(ctx)
+	e.tokensUsed(ctx, "", "")
 	return nil
 }
 
@@ -1143,19 +1145,28 @@ func (e *Engine) checkBudget(promptTokens int) error {
 // charge, bir model çağrısının tokenlarını bütçeye sayar. Güvenli taraf kuralı
 // (docs/architecture/02): sağlayıcının bildirdiği ile yerel tahminin büyüğü
 // sayılır; fark %5'i aşarsa oturumda bir kez token_usage_drift bildirilir.
-func (e *Engine) charge(step int, c *llm.Completion, est int) {
+func (e *Engine) charge(ctx context.Context, step int, c *llm.Completion, est int) {
 	provider := c.Usage.PromptTokens
 	completion := c.Usage.CompletionTokens
 	if completion == 0 {
 		completion = memory.EstimateTokens([]llm.Message{c.Message})
 	}
 	e.spent += max(provider, est) + completion
+	e.tokensUsed(ctx, c.Model, "")
 	if provider > 0 && !e.drifted && abs(provider-est)*100 > driftWarnPct*provider {
 		e.drifted = true
 		e.audit(audit.Record{Event: audit.EventTokenDrift, Step: step, PromptTokens: provider, Outcome: "warning",
 			Detail: fmt.Sprintf("provider=%d estimate=%d; budget counts the larger", provider, est)})
 	}
 }
+
+// tokensUsed, harcamanın son halini yayınlar. model boşsa oturumun modelidir.
+func (e *Engine) tokensUsed(ctx context.Context, model, absorbed string) {
+	e.publish(ctx, types.KindTokensUsed, types.TokensUsed{Model: cmp.Or(model, e.cfg.Model), Spent: e.spent, Budget: e.cfg.TokenBudget, Absorbed: absorbed})
+}
+
+// modelOf, yanıtı veren modeldir; sağlayıcı bildirmediyse oturumun modeli.
+func (e *Engine) modelOf(c *llm.Completion) string { return cmp.Or(c.Model, e.cfg.Model) }
 
 func abs(n int) int {
 	if n < 0 {
@@ -1243,7 +1254,8 @@ func (e *Engine) summarize(ctx context.Context, msgs []llm.Message) (string, err
 	if err != nil {
 		return "", err
 	}
-	e.charge(0, c, est)
+	e.charge(ctx, 0, c, est)
+	e.recordUsage(0, e.modelOf(c), c.Usage.PromptTokens, c.Usage.CompletionTokens)
 	if e.usage != nil {
 		*e.usage = e.usage.Add(c.Usage)
 	}
@@ -1296,22 +1308,11 @@ func WrapUntrusted(tool, content string) string {
 }
 
 func (e *Engine) auditLLM(step int, c *llm.Completion, d time.Duration) {
-	model := e.cfg.Model
-	if c.Model != "" {
-		model = c.Model
-	}
+	model := e.modelOf(c)
 	rec := audit.Record{Event: audit.EventLLMCall, Step: step, Model: model, Detail: c.Route,
 		DurationMS: d.Milliseconds(), TokenCountSource: "provider",
 		PromptTokens: c.Usage.PromptTokens, CompletionTokens: c.Usage.CompletionTokens}
-	defer func() {
-		if e.cfg.Store == nil {
-			return
-		}
-		if err := e.cfg.Store.RecordTokenUsage(context.Background(), store.TokenUsage{ID: newID(), SessionID: e.cfg.SessionID,
-			Model: model, Provider: e.cfg.Provider, PromptTokens: rec.PromptTokens, CompletionTokens: rec.CompletionTokens}); err != nil {
-			e.audit(audit.Record{Event: audit.EventDBWriteFailed, Step: step, Error: err.Error()})
-		}
-	}()
+	defer func() { e.recordUsage(step, model, rec.PromptTokens, rec.CompletionTokens) }()
 	if c.Usage.TotalTokens == 0 && c.Usage.PromptTokens == 0 {
 		// Sağlayıcı usage döndürmedi: chars/4 tahmini (docs/architecture/02 §7).
 		chars := 0
@@ -1322,6 +1323,17 @@ func (e *Engine) auditLLM(step int, c *llm.Completion, d time.Duration) {
 		rec.TokenCountSource = "estimate"
 	}
 	e.audit(rec)
+}
+
+// recordUsage, tek bir model çağrısının kullanımını depoya yazar.
+func (e *Engine) recordUsage(step int, model string, prompt, completion int) {
+	if e.cfg.Store == nil {
+		return
+	}
+	if err := e.cfg.Store.RecordTokenUsage(context.Background(), store.TokenUsage{ID: newID(), SessionID: e.cfg.SessionID,
+		Model: model, Provider: e.cfg.Provider, PromptTokens: prompt, CompletionTokens: completion}); err != nil {
+		e.audit(audit.Record{Event: audit.EventDBWriteFailed, Step: step, Error: err.Error()})
+	}
 }
 
 // saveMessages, konuşma geçmişini depoya redakte ederek yazar. Başarısızlık

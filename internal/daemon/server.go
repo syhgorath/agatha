@@ -344,7 +344,7 @@ func (s *Server) start(ctx context.Context, req Message) (*session, error) {
 	}
 
 	bus := events.NewBus()
-	for _, k := range []types.Kind{types.KindStateChanged, types.KindToolCallRequested, types.KindContextCompacted, types.KindNodeStatusChanged} {
+	for _, k := range []types.Kind{types.KindStateChanged, types.KindToolCallRequested, types.KindContextCompacted, types.KindNodeStatusChanged, types.KindTokensUsed} {
 		bus.Subscribe(k, func(_ context.Context, ev types.Envelope) error {
 			ss.broadcast(Message{Type: TypeEvent, Event: &ev})
 			return nil

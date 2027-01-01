@@ -19,6 +19,15 @@ header { display: flex; align-items: center; gap: 1rem; padding: .6rem 1rem; bor
 h1 { font-size: 1.1rem; margin: 0; }
 h2 { font-size: .85rem; margin: 0; padding: .6rem 1rem; color: var(--dim); font-weight: 600; }
 #state { color: var(--dim); flex: 1; }
+#usage { display: flex; align-items: center; gap: .6rem; color: var(--dim); font-size: .85rem; white-space: nowrap; }
+#usage .model { font-family: ui-monospace, Menlo, monospace; color: var(--text); overflow: hidden; text-overflow: ellipsis; max-width: 14rem; }
+#usage progress { appearance: none; width: 7rem; height: .45rem; border: 0; border-radius: 3px; overflow: hidden; background: var(--line); }
+#usage progress::-webkit-progress-bar { background: var(--line); }
+#usage progress::-webkit-progress-value { background: var(--accent); }
+#usage progress::-moz-progress-bar { background: var(--accent); }
+#usage progress.full::-webkit-progress-value { background: var(--warn); }
+#usage progress.full::-moz-progress-bar { background: var(--warn); }
+#usage span.full { color: var(--warn); font-weight: 600; }
 #notice { margin: 0; padding: .6rem 1rem; color: var(--bad); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: 15rem minmax(0, 3fr) minmax(0, 2fr); }
 nav, #work { border-right: 1px solid var(--line); overflow-y: auto; padding: 1rem; }
@@ -135,6 +144,8 @@ select { font: inherit; padding: .4rem; border: 1px solid var(--line); border-ra
 .graph .FAILED rect { stroke: var(--bad); stroke-width: 2.5; }
 @media (max-width: 60rem) {
   body { height: auto; }
+  header { flex-wrap: wrap; row-gap: .3rem; }
+  #usage { order: 1; flex-basis: 100%; }
   main { display: block; }
   nav, #work { border-right: 0; border-bottom: 1px solid var(--line); }
   #sessions { max-height: 12rem; overflow-y: auto; }

@@ -34,6 +34,7 @@ import (
 	"github.com/syhgorath/agatha/internal/git"
 	"github.com/syhgorath/agatha/internal/planner"
 	"github.com/syhgorath/agatha/internal/security"
+	"github.com/syhgorath/agatha/internal/store"
 )
 
 // Mesaj türleri.
@@ -146,6 +147,8 @@ type Message struct {
 	// history. Cut: en eski parçalar mesaja sığmadı.
 	History []engine.Entry `json:"history,omitempty"`
 	Cut     bool           `json:"cut,omitempty"`
+	// Usage, oturumun alt ajanlarıyla birlikte harcadığı tokendır.
+	Usage []store.ModelUsage `json:"usage,omitempty"`
 
 	// diff. Cut: bütün dosyalar mesaja sığmadı.
 	Files []git.FileDiff `json:"files,omitempty"`
