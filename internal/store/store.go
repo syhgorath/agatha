@@ -170,7 +170,9 @@ func (s *Store) migrate(ctx context.Context) error {
 	return nil
 }
 
-func ts(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+// ts, zamanı hep aynı uzunlukta yazar: kayıtlar metin olarak sıralanır ve
+// RFC3339Nano sondaki sıfırları attığı için ".2072Z", ".20721Z"den sonra gelirdi.
+func ts(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000000000Z") }
 
 // Session, bir ajan oturumudur.
 type Session struct {
