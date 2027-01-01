@@ -15,9 +15,7 @@ const key = sessionStorage.getItem("key") || "";
 
 let current = null; // izlenen oturum
 let stream = null; // AbortController
-let sessions = [];
 let running = {}; // izlenen oturumun started mesajı
-let archived = false; // listede arşiv gösteriliyor
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -52,50 +50,6 @@ async function api(method, path, body, signal) {
   const err = new Error(m.error || "İstek başarısız (" + r.status + ")");
   err.code = m.code;
   throw err;
-}
-
-// --- oturum listesi
-
-const STATUS = { active: "çalışıyor", paused: "duraklatıldı", completed: "bitti", failed: "yarıda kaldı", abandoned: "bırakıldı" };
-
-async function refresh() {
-  const wanted = archived;
-  try {
-    const m = await (await api("GET", "sessions" + (wanted ? "?archived=1" : ""))).json();
-    if (wanted !== archived) return; // bu arada öbür listeye geçildi
-    sessions = m.sessions || [];
-    drawSessions();
-  } catch (e) {
-    notice(e.message);
-  }
-}
-
-function drawSessions() {
-  const focused = document.activeElement?.dataset?.session;
-  $("sessions").replaceChildren(...sessions.map((s) => {
-    const b = el("button");
-    b.dataset.session = s.id;
-    b.setAttribute("aria-current", s.id === current);
-    const project = s.workspace.split("/").pop() || s.workspace;
-    b.title = (s.title ? s.title + "\n" : "") + s.workspace;
-    b.append(el("strong", "", s.title || project));
-    const when = new Date(s.created_at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-    b.append(s.waiting_approval ? el("small", "waiting", "onayını bekliyor") : el("small", "", (STATUS[s.status] || s.status) + ", " + when));
-    b.append(el("small", "", [s.title && project, s.model].filter(Boolean).join(" · ")));
-    b.onclick = () => open(s);
-    const li = el("li");
-    li.append(b);
-    return li;
-  }));
-  if (focused) document.querySelector(`[data-session="${CSS.escape(focused)}"]`)?.focus();
-  $("archive-title").hidden = !archived;
-  $("show-archive").textContent = archived ? "Oturumlara dön" : "Arşivi göster";
-  $("archive-finished").hidden = archived || !sessions.some((s) => !s.live && (s.status === "completed" || s.status === "abandoned"));
-  $("empty").hidden = sessions.length > 0;
-  $("empty").textContent = archived ? "Arşiv boş." : "Henüz oturum yok.";
-  const s = sessions.find((s) => s.id === current);
-  $("archive").hidden = $("delete").hidden = !s || s.live;
-  $("archive").textContent = archived ? "Arşivden çıkar" : "Arşivle";
 }
 
 // manage, açık oturumu listeden kaldırır ve yeni görev ekranına döner.
@@ -231,7 +185,7 @@ function show(m) {
       $("cancel").hidden = false;
       current = m.session_id;
       running = m;
-      archived = false; // çalışan oturum listede görünsün
+      reveal(m.session_id);
       $("state").textContent = OP[m.op] || "";
       if (m.record_id) openRecord(m.workspace, m.op, m.record_id, true);
       else if (m.prompt) say("user", m.prompt);
@@ -342,6 +296,7 @@ function resumeButton(id) {
 
 async function open(s) {
   current = s.id;
+  lastOpened = s;
   $("task").hidden = true;
   clear();
   drawSessions();
@@ -365,7 +320,7 @@ async function open(s) {
 
 // openById, oturumu kimliğiyle açar; Agatha.app bildirime tıklanınca çağırır.
 async function openById(id) {
-  archived = false;
+  reveal(id);
   await refresh();
   const s = sessions.find((s) => s.id === id);
   if (s && current !== id) await open(s);

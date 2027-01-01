@@ -72,7 +72,7 @@ func (e *Engine) ask(ctx context.Context, system, task string, sources int, acce
 	}
 	if files := e.projectFiles(ctx); len(files) > 0 {
 		contents := e.sourceFiles(ctx, files, task, sources)
-		task += "\n\nFiles in the project:\n" + WrapUntrusted("list_dir", e.redact(strings.Join(files, "\n"))) + contents
+		task += filesPrefix + WrapUntrusted("list_dir", e.redact(strings.Join(files, "\n"))) + contents
 	}
 	res, err := e.Run(ctx, task)
 	if err != nil {
@@ -85,6 +85,8 @@ func (e *Engine) ask(ctx context.Context, system, task string, sources int, acce
 }
 
 const (
+	filesPrefix = "\n\nFiles in the project:\n"
+
 	maxPlanFiles = 200 // plan isteğine eklenen dosya adı sayısı
 	maxPlanDirs  = 100 // bunun için açılan klasör sayısı
 

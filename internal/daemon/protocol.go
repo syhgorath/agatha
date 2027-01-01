@@ -142,6 +142,7 @@ type Message struct {
 
 	// list
 	Archived bool             `json:"archived,omitempty"` // istekte: arşivdekileri listele
+	Query    string           `json:"query,omitempty"`    // list isteğinde: aranan kelimeler
 	Sessions []SessionSummary `json:"sessions,omitempty"`
 
 	// history. Cut: en eski parçalar mesaja sığmadı.

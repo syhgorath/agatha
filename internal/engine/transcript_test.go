@@ -69,3 +69,17 @@ func TestTranscriptReadsWhatResumeWrites(t *testing.T) {
 		t.Errorf("transcript = %q", got)
 	}
 }
+
+// Plan ve konsey isteğine eklenen dosya listesi kullanıcının sözü değildir;
+// proje notu varken de istek kaybolmaz.
+func TestFirstRequestLeavesOutTheFileList(t *testing.T) {
+	files := filesPrefix + WrapUntrusted("list_dir", "main.go")
+	for _, before := range []string{"", notesPrefix + WrapUntrusted("AGENT.md", "not") + "\n\n"} {
+		if got := FirstRequest(llm.Message{Role: llm.RoleUser, Content: before + "giriş ekranı ekle" + files}); got != "giriş ekranı ekle" {
+			t.Errorf("request = %q", got)
+		}
+	}
+	if got := FirstRequest(llm.Message{Content: "Files in the project:\nbunu açıkla"}); got != "Files in the project:\nbunu açıkla" {
+		t.Errorf("the user's own text was cut: %q", got)
+	}
+}
