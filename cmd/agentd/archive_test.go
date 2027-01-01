@@ -61,6 +61,9 @@ func TestManageSessionsFromTheCockpit(t *testing.T) {
 	if m := do("GET", "sessions/ana/history", 200); m.Type != daemon.TypeHistory || m.Workspace != d.ws {
 		t.Errorf("history = %+v", m)
 	}
+	if m := do("GET", "sessions/ana/diff", 200); m.Type != daemon.TypeDiff || m.Note != daemon.DiffNoRepo {
+		t.Errorf("diff = %+v", m)
+	}
 	do("POST", "sessions/ana/archive", 200)
 	if archive() != 1 {
 		t.Error("not archived")

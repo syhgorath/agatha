@@ -230,6 +230,7 @@ type Engine struct {
 	subMu          sync.Mutex      // paralel alt ajanların ana oturuma yazdıkları: spent, reserved, usage, unapplied…
 	reserved       int             // çalışan alt ajanlara ayrılmış, henüz harcanmamış bütçe
 	approvalTurn   llm.Semaphore   // alt ajanların onay istekleri tek tek sorulur
+	checkpointed   bool            // bu çalıştırmada checkpoint alındı; bitişte de alınır
 	hasChanges     bool            // bu oturumda uygulanabilecek bir alt ajan sonucu oluştu
 
 	planRun    bool            // RunPlan çalışıyor: tüm bütçe alt ajanlarındır
@@ -639,6 +640,7 @@ func (e *Engine) finish(ctx context.Context, res *Result, err error) {
 		rec.Outcome, rec.Detail = "unverified", res.Warning
 	}
 	e.audit(rec)
+	e.endCheckpoint(ctx, res.Steps)
 	if e.cfg.Store != nil {
 		if serr := e.cfg.Store.SetSessionStatus(context.WithoutCancel(ctx), e.cfg.SessionID, status); serr != nil {
 			e.audit(audit.Record{Event: audit.EventDBWriteFailed, Error: serr.Error()})
@@ -932,7 +934,10 @@ func (e *Engine) checkpoint(ctx context.Context, step int, states []*callState) 
 	if !needed {
 		return ""
 	}
-	reason := fmt.Sprintf("step %d", step)
+	return e.createCheckpoint(ctx, step, fmt.Sprintf("step %d", step))
+}
+
+func (e *Engine) createCheckpoint(ctx context.Context, step int, reason string) string {
 	ref, err := e.cfg.Checkpointer.Create(ctx, reason)
 	if err != nil {
 		e.audit(audit.Record{Event: audit.EventCheckpoint, Step: step, Outcome: "error", Error: err.Error()})
@@ -944,7 +949,21 @@ func (e *Engine) checkpoint(ctx context.Context, step int, states []*callState) 
 			e.audit(audit.Record{Event: audit.EventDBWriteFailed, Step: step, Error: err.Error(), Detail: ref})
 		}
 	}
+	e.checkpointed = true
 	return ref
+}
+
+// endCheckpoint, bir şey değiştirmiş olabilecek oturumun bitiş halini saklar.
+// Oturumun farkı ilk checkpoint ile bunun arasındadır; bitiş saklanmasaydı
+// kullanıcının sonradan yaptıkları da oturumun değişikliği gibi görünürdü.
+func (e *Engine) endCheckpoint(ctx context.Context, step int) {
+	if !e.checkpointed || e.cfg.isolated { // alt ajanın kopyası silinir
+		return
+	}
+	e.checkpointed = false
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	e.createCheckpoint(ctx, step, store.CheckpointEnd)
 }
 
 // rollback, adımın checkpoint'ine döner ve modele eklenecek notu döner.

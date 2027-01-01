@@ -20,6 +20,13 @@
 > - Arşivdeki oturum sürdürülürse arşivden çıkar. Yarıda kalan ve duraklatılan oturumlar topluca arşivlenmez, çünkü sürdürülebilirler.
 > - Silme onayı sayfanın içindedir: `Agatha.app` penceresi tarayıcının hazır onay kutusunu göstermez.
 
+> **Uygulama notu (Faz 6g — değişen dosyalar):** [`internal/git/diff.go`](../../internal/git/diff.go), [`internal/daemon/diff.go`](../../internal/daemon/diff.go).
+>
+> - Fark, oturumun ilk checkpoint'i ile bitişte alınan `session end` checkpoint'i arasındadır. Bitiş checkpoint'i yalnızca o çalıştırmada bir değişiklik adımı olduysa alınır ve `agentd checkpoints` listesinde de görünür.
+> - Bitişi saklanmamış oturum (bu sürümden eski ya da çökmüş) klasörün şu anki haliyle karşılaştırılır ve ekranda bu söylenir.
+> - Oturum sürerken ya da sürdürülmeden önce kullanıcının yaptığı değişiklikler ayırt edilemez, farkta görünür. `.gitignore`'daki dosyalar checkpoint'e girmediği için görünmez.
+> - Mesaj sınırı nedeniyle dosya başına 64 KB gösterilir; sığmayan farkın yerine adı ve satır sayıları kalır.
+
 > **Uygulama notu (Faz 6b — tanı ve paketleme):** [`cmd/agentd/doctor.go`](../../cmd/agentd/doctor.go), [`cmd/agentd/service.go`](../../cmd/agentd/service.go), [`Makefile`](../../Makefile).
 >
 > - `agentd doctor` yalnızca okur: dizin ya da veritabanı oluşturmaz, modele istek göndermez, MCP sunucularını ve SSH bağlantılarını başlatmaz. Anthropic'e hiç istek atmaz. Çalışmayı engelleyen sorunda çıkış kodu 1'dir, uyarıda 0.

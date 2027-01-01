@@ -130,8 +130,11 @@ func TestPersistenceRecordsSession(t *testing.T) {
 		t.Fatalf("token_usage = %d", n)
 	}
 	// Yalnızca değişiklik içeren adımdan önce checkpoint alınır (okuma adımında alınmaz).
-	if n := count(t, s.st, "SELECT COUNT(*) FROM checkpoints WHERE session_id = ?", s.id); n != 1 {
+	if n := count(t, s.st, "SELECT COUNT(*) FROM checkpoints WHERE session_id = ? AND reason LIKE 'step%'", s.id); n != 1 {
 		t.Fatalf("checkpoints = %d", n)
+	}
+	if n := count(t, s.st, "SELECT COUNT(*) FROM checkpoints WHERE session_id = ? AND reason = ?", s.id, store.CheckpointEnd); n != 1 {
+		t.Fatalf("end checkpoints = %d", n)
 	}
 	if n := count(t, s.st, "SELECT COUNT(*) FROM events WHERE session_id = ? AND kind = 'ApprovalRequested'", s.id); n != 1 {
 		t.Fatalf("approval events = %d", n)

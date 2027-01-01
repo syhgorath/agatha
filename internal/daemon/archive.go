@@ -60,6 +60,12 @@ func (s *Server) manage(ctx context.Context, req Message) Message {
 		entries := engine.Transcript(msgs)
 		kept := newest(entries, maxHistoryBytes)
 		return Message{Type: TypeHistory, SessionID: info.ID, Workspace: info.Workspace, Status: info.Status, History: kept, Cut: len(kept) < len(entries)}
+	case TypeDiff:
+		m, err := s.diff(ctx, info)
+		if err != nil {
+			return refuse(err)
+		}
+		return m
 	case TypeUnarchive:
 		err = st.SetArchived(ctx, info.ID, false)
 	case TypeArchive:

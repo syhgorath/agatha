@@ -176,7 +176,7 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	switch first.Type {
 	case TypeList:
 		reply(Message{Type: TypeSessions, Sessions: s.list(ctx, first.Archived)})
-	case TypeHistory, TypeArchive, TypeUnarchive, TypeDelete:
+	case TypeHistory, TypeDiff, TypeArchive, TypeUnarchive, TypeDelete:
 		reply(s.manage(ctx, first))
 	case TypeCancel:
 		if ss := s.get(first.SessionID); ss != nil {
