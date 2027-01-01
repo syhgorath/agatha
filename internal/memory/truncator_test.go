@@ -79,3 +79,24 @@ func TestFewButHugeLines(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoveLogsStaysInTheSessionDirectory(t *testing.T) {
+	base := t.TempDir()
+	for _, id := range []string{"a", "b"} {
+		if err := os.MkdirAll(filepath.Join(base, id), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"", ".", "..", "../b", "a"} {
+		if err := RemoveLogs(base, id); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := RemoveLogs("", "b"); err != nil {
+		t.Error(err)
+	}
+	left, err := os.ReadDir(base)
+	if err != nil || len(left) != 1 || left[0].Name() != "b" {
+		t.Errorf("left = %v, %v", left, err)
+	}
+}

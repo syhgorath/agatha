@@ -138,7 +138,8 @@ func TestEveryAPICallNeedsTheKey(t *testing.T) {
 		t.Fatalf("keys: %q %q", s.token, other.token)
 	}
 	for _, c := range [][2]string{{"GET", "/api/sessions"}, {"POST", "/api/sessions"}, {"GET", "/api/sessions/x/events"},
-		{"POST", "/api/sessions/x/approve"}, {"POST", "/api/sessions/x/cancel"}, {"POST", "/api/sessions/x/resume"}, {"POST", "/api/board"}, {"GET", "/api/yok"}} {
+		{"POST", "/api/sessions/x/approve"}, {"POST", "/api/sessions/x/cancel"}, {"POST", "/api/sessions/x/resume"}, {"POST", "/api/board"}, {"GET", "/api/yok"},
+		{"GET", "/api/sessions/x/history"}, {"POST", "/api/sessions/x/archive"}, {"POST", "/api/sessions/x/unarchive"}, {"POST", "/api/archive-finished"}, {"DELETE", "/api/sessions/x"}} {
 		for _, h := range []string{"", "Bearer ", "Bearer " + s.token[:63], s.token + "x"} {
 			r := do(t, s, c[0], c[1], `{}`, func(r *http.Request) { r.Header.Set("Authorization", h) })
 			if r.StatusCode != http.StatusUnauthorized {

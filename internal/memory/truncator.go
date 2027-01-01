@@ -51,6 +51,15 @@ type Result struct {
 	LogPath   string // tam çıktının yazıldığı dosya ("" yazılmadıysa)
 }
 
+// RemoveLogs, silinen oturumun baseDir altındaki loglarını kaldırır.
+func RemoveLogs(baseDir, sessionID string) error {
+	name := safeName(sessionID)
+	if baseDir == "" || strings.Trim(name, ".") == "" { // "" ve ".." baseDir'in kendisini ya da üstünü gösterir
+		return nil
+	}
+	return os.RemoveAll(filepath.Join(baseDir, name))
+}
+
 var unsafeChars = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
 func safeName(s string) string { return unsafeChars.ReplaceAllString(s, "_") }

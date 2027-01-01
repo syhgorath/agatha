@@ -17,6 +17,7 @@ let current = null; // izlenen oturum
 let stream = null; // AbortController
 let sessions = [];
 let running = {}; // izlenen oturumun started mesajı
+let archived = false; // listede arşiv gösteriliyor
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -46,6 +47,7 @@ async function api(method, path, body, signal) {
   if (r.status === 401) throw new Error("Bu adresin anahtarı geçersiz. Agatha yeniden başladıysa terminalde yazan yeni adresi aç.");
   const m = await r.json().catch(() => ({}));
   if (m.code === "ERR_BUSY") throw new Error("Bu klasörde başka bir oturum çalışıyor. Bitmesini bekle ya da onu iptal et.");
+  if (m.code === "ERR_IN_USE") throw new Error("Bu oturum hâlâ çalışıyor. Önce iptal et ya da bitmesini bekle; terminalde açıksa orada kapat.");
   const err = new Error(m.error || "İstek başarısız (" + r.status + ")");
   err.code = m.code;
   throw err;
@@ -56,8 +58,10 @@ async function api(method, path, body, signal) {
 const STATUS = { active: "çalışıyor", paused: "duraklatıldı", completed: "bitti", failed: "yarıda kaldı", abandoned: "bırakıldı" };
 
 async function refresh() {
+  const wanted = archived;
   try {
-    const m = await (await api("GET", "sessions")).json();
+    const m = await (await api("GET", "sessions" + (wanted ? "?archived=1" : ""))).json();
+    if (wanted !== archived) return; // bu arada öbür listeye geçildi
     sessions = m.sessions || [];
     drawSessions();
   } catch (e) {
@@ -71,16 +75,62 @@ function drawSessions() {
     const b = el("button");
     b.dataset.session = s.id;
     b.setAttribute("aria-current", s.id === current);
-    b.title = s.workspace;
-    b.append(el("strong", "", s.workspace.split("/").pop() || s.workspace));
+    const project = s.workspace.split("/").pop() || s.workspace;
+    b.title = (s.title ? s.title + "\n" : "") + s.workspace;
+    b.append(el("strong", "", s.title || project));
     const when = new Date(s.created_at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     b.append(s.waiting_approval ? el("small", "waiting", "onayını bekliyor") : el("small", "", (STATUS[s.status] || s.status) + ", " + when));
+    if (s.title) b.append(el("small", "", project));
     b.onclick = () => open(s);
     const li = el("li");
     li.append(b);
     return li;
   }));
   if (focused) document.querySelector(`[data-session="${CSS.escape(focused)}"]`)?.focus();
+  $("archive-title").hidden = !archived;
+  $("show-archive").textContent = archived ? "Oturumlara dön" : "Arşivi göster";
+  $("archive-finished").hidden = archived || !sessions.some((s) => !s.live && (s.status === "completed" || s.status === "abandoned"));
+  $("empty").hidden = sessions.length > 0;
+  $("empty").textContent = archived ? "Arşiv boş." : "Henüz oturum yok.";
+  const s = sessions.find((s) => s.id === current);
+  $("archive").hidden = $("delete").hidden = !s || s.live;
+  $("archive").textContent = archived ? "Arşivden çıkar" : "Arşivle";
+}
+
+// manage, açık oturumu listeden kaldırır ve yeni görev ekranına döner.
+async function manage(method, path) {
+  const id = current;
+  try {
+    await api(method, path);
+    if (current === id) showForm();
+  } catch (e) {
+    notice(e.message);
+  }
+  refresh();
+}
+
+// askDelete, onayı sayfanın içinde sorar: macOS uygulamasının penceresi
+// tarayıcının hazır onay kutusunu göstermez.
+function askDelete() {
+  const id = current;
+  const c = el("div", "card"), actions = el("div", "actions");
+  c.setAttribute("role", "alertdialog");
+  c.setAttribute("aria-label", "Oturumu kalıcı sil");
+  c.append(el("p", "", "Bu oturum kalıcı olarak silinsin mi?"));
+  c.append(el("p", "risk", "Yazışması, komut kayıtları ve alt ajanları silinir; geri alınamaz. Projendeki dosyalara, planlara ve güvenlik kaydına (audit.jsonl) dokunulmaz."));
+  const yes = el("button", "danger", "Kalıcı sil"), no = el("button", "quiet", "Vazgeç");
+  yes.onclick = () => {
+    yes.disabled = no.disabled = true;
+    $("confirm").replaceChildren();
+    manage("DELETE", "sessions/" + id);
+  };
+  no.onclick = () => { $("confirm").replaceChildren(); $("delete").focus(); };
+  c.onkeydown = (e) => { if (e.key === "Escape") no.click(); };
+  actions.append(yes, no);
+  c.append(actions);
+  $("confirm").replaceChildren(c);
+  $("work").scrollTop = 0;
+  no.focus();
 }
 
 // --- görünüm
@@ -90,6 +140,7 @@ function clear() {
   $("board").replaceChildren();
   $("work").append($("approval"));
   $("log").replaceChildren();
+  $("confirm").replaceChildren();
   $("approval").replaceChildren();
   $("terminal").replaceChildren();
   $("state").textContent = "";
@@ -177,6 +228,7 @@ function show(m) {
       $("cancel").hidden = false;
       current = m.session_id;
       running = m;
+      archived = false; // çalışan oturum listede görünsün
       $("state").textContent = OP[m.op] || "";
       if (m.record_id) openRecord(m.workspace, m.op, m.record_id, true);
       else if (m.prompt) say("user", m.prompt);
@@ -278,9 +330,33 @@ async function open(s) {
     if (e.code !== "ERR_NOT_FOUND") return notice(e.message);
     $("state").textContent = STATUS[s.status] || s.status;
     say("note", s.workspace);
-    say("note", "Bu oturumun ayrıntıları artık bellekte değil.");
-    if (s.status === "paused" || s.status === "failed") resumeButton(s.id);
+    try {
+      await showHistory(s.id);
+    } catch (e) {
+      if (current === s.id) notice(e.message);
+    }
+    if (current === s.id && (s.status === "paused" || s.status === "failed")) resumeButton(s.id);
   }
+}
+
+// showHistory, bellekten düşmüş oturumun diskteki konuşmasını gösterir.
+async function showHistory(id) {
+  const m = await (await api("GET", "sessions/" + id + "/history")).json();
+  if (current !== id) return;
+  if (!m.history) return say("note", "Bu oturumun yazışması kaydedilmemiş.");
+  if (m.cut) say("note", "Yazışma çok uzun; yalnızca son bölümü gösteriliyor.");
+  for (const e of m.history) {
+    if (e.kind === "summary") say("note", "Konuşma uzadığı için buradaki eski adımlar özetlendi.");
+    else if (e.kind === "tool") {
+      say("tool", toolLine(e.tool, e.args) + (e.failed ? " · olmadı" : ""));
+      if (e.output) {
+        print("", "$ " + toolLine("", e.args).trim());
+        for (const line of e.output.split("\n")) print("", line);
+        print("", "");
+      }
+    } else say(e.kind, e.text);
+  }
+  $("work").scrollTop = 0;
 }
 
 // --- onay kartı
@@ -364,6 +440,24 @@ function card(m) {
 // --- başlangıç
 
 $("new").onclick = showForm;
+$("archive").onclick = () => manage("POST", "sessions/" + current + (archived ? "/unarchive" : "/archive"));
+$("delete").onclick = askDelete;
+$("archive-finished").onclick = async () => {
+  const s = sessions.find((s) => s.id === current);
+  try {
+    await api("POST", "archive-finished");
+    if (s && (s.status === "completed" || s.status === "abandoned")) showForm();
+  } catch (e) {
+    notice(e.message);
+  }
+  refresh();
+};
+$("show-archive").onclick = () => {
+  archived = !archived;
+  sessions = [];
+  showForm();
+  refresh();
+};
 $("cancel").onclick = async () => {
   try { await api("POST", "sessions/" + current + "/cancel"); } catch (e) { notice(e.message); }
 };

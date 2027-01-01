@@ -350,21 +350,34 @@ type SessionInfo struct {
 // ListSessions, arşivlenmemiş oturumları en yeniden eskiye döner (limit <= 0:
 // hepsi). Alt ajan oturumları listelenmez: kullanıcı onlara bağlanamaz.
 func (s *Store) ListSessions(ctx context.Context, limit int) ([]SessionInfo, error) {
-	return s.listSessions(ctx, limit, false)
+	return s.listSessions(ctx, limit, "archived_at IS NULL AND parent_session_id IS NULL")
 }
 
-func (s *Store) listSessions(ctx context.Context, limit int, subAgents bool) ([]SessionInfo, error) {
+// ListArchived, arşivlenmiş oturumları en yeniden eskiye döner.
+func (s *Store) ListArchived(ctx context.Context, limit int) ([]SessionInfo, error) {
+	return s.listSessions(ctx, limit, "archived_at IS NOT NULL AND parent_session_id IS NULL")
+}
+
+// Session, tek bir ana oturumun özetini döner; yoksa ErrNoSession.
+func (s *Store) Session(ctx context.Context, id string) (SessionInfo, error) {
+	list, err := s.listSessions(ctx, 1, "parent_session_id IS NULL AND id = ?", id)
+	if err == nil && len(list) == 0 {
+		err = fmt.Errorf("%w: %s", ErrNoSession, id)
+	}
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	return list[0], nil
+}
+
+func (s *Store) listSessions(ctx context.Context, limit int, where string, args ...any) ([]SessionInfo, error) {
 	q := `SELECT id, status, workspace_path, model_profile, created_at, updated_at,
 		COALESCE(owner_pid, 0), COALESCE(owner_started, '')
-		FROM sessions WHERE archived_at IS NULL`
-	if !subAgents {
-		q += " AND parent_session_id IS NULL"
-	}
-	q += " ORDER BY created_at DESC"
+		FROM sessions WHERE ` + where + " ORDER BY created_at DESC"
 	if limit > 0 {
 		q += " LIMIT " + strconv.Itoa(limit)
 	}
-	rows, err := s.db.QueryContext(ctx, q)
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -409,7 +422,7 @@ const ResumeWindow = 24 * time.Hour
 // olmadığını söyler.
 func (s *Store) Recover(ctx context.Context, alive func(pid int, started string) bool) (RecoveryReport, error) {
 	var rep RecoveryReport
-	list, err := s.listSessions(ctx, 0, true)
+	list, err := s.listSessions(ctx, 0, "archived_at IS NULL")
 	if err != nil {
 		return rep, err
 	}
@@ -545,10 +558,10 @@ func (s *Store) LoadForResume(ctx context.Context, id string, alive func(pid int
 }
 
 // ClaimSession, oturumu bu süreç adına atomik olarak sahiplenir ve "active"
-// yapar. Yalnızca "paused" ya da "failed" oturum sahiplenilebilir; aynı
+// yapar; arşivdeyse çıkarır, çalışan oturum listede görünmelidir. Yalnızca "paused" ya da "failed" oturum sahiplenilebilir; aynı
 // oturumu iki süreç aynı anda sürdüremez.
 func (s *Store) ClaimSession(ctx context.Context, id string, pid int, started string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET status = ?, owner_pid = ?, owner_started = ?, updated_at = ?
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET status = ?, owner_pid = ?, owner_started = ?, updated_at = ?, archived_at = NULL
 		WHERE id = ? AND status IN (?, ?)`, StatusActive, pid, started, ts(time.Now()), id, StatusPaused, StatusFailed)
 	if err != nil {
 		return err

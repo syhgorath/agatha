@@ -193,7 +193,7 @@ func (s *session) setStatus(status string) {
 func (s *session) summary() SessionSummary {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return SessionSummary{ID: s.id, Status: s.status, Workspace: s.workspace, Model: s.model,
+	return SessionSummary{ID: s.id, Title: title(s.prompt), Status: s.status, Workspace: s.workspace, Model: s.model,
 		CreatedAt: s.created, Live: s.final == nil, Waiting: s.pending != nil}
 }
 

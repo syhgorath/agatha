@@ -8,9 +8,17 @@
 > - Erişim: her başlangıçta üretilen 256 bitlik anahtar `Authorization` başlığında istenir (çerez yok, bu yüzden CSRF de yok). Anahtar adresin `#` bölümünde taşınır, sayfa onu adres çubuğundan siler. `Host` başlığı dinlenen adresle aynı olmalıdır (DNS rebinding). Yalnızca loopback dinlenir; TLS olmadığı için ağa açma seçeneği yoktur, uzaktan kullanım için SSH tüneli gerekir.
 > - Model, dosya ve komut metni sayfada yalnızca metin olarak gösterilir; CSP satır içi betiği ve dış adresleri kapatır.
 > - Onay isteğinin kimliği vardır (`approval_id`). Bayat bir sekme, yanıtlanmış bir kartla sonraki isteği onaylayamaz. Komut düzenlenince "bu oturumda hep izin ver" kapanır.
-> - `Replay` isteyen istemciye oturumun geçmişi (son 1000 olay, 3000 çıktı satırı) gönderilir. Biten son 20 oturum bellekte kalır; daemon yeniden başlayınca yalnızca listede görünürler, yarıda kalanlar sürdürülebilir.
+> - `Replay` isteyen istemciye oturumun geçmişi (son 1000 olay, 3000 çıktı satırı) gönderilir. Biten son 20 oturum bellekte kalır; daha eskilerin konuşması veritabanından okunur (Faz 6f), yarıda kalanlar sürdürülebilir.
 > - Tarayıcı bir adrese en fazla 6 bağlantı açar: aynı anda 6 sekmede oturum izlenirse sonraki istekler bekler.
 > - Aşağıdaki iskelet tasarım taslağıdır; eklenti SDK'sı henüz yazılmadı.
+
+> **Uygulama notu (Faz 6f — oturum yönetimi):** [`internal/daemon/archive.go`](../../internal/daemon/archive.go), [`internal/store/archive.go`](../../internal/store/archive.go), [`internal/engine/transcript.go`](../../internal/engine/transcript.go).
+>
+> - Yeni istekler: `history`, `archive` (`session_id` boşsa bitenlerin hepsi), `unarchive`, `delete`; `list` isteğinde `archived`. Çalışan ya da başka bir sürecin (ör. açık `agentd tui`) elindeki oturum `ERR_IN_USE` ile reddedilir.
+> - Eski konuşma modele giden geçmişten kurulur: proje notları ve motorun modele kullanıcı ağzından yazdığı hatırlatmalar gösterilmez. Komut çıktıları kırpılmış halleriyledir. Çok uzun geçmişin yalnızca sonu gönderilir.
+> - Silme, alt ajan oturumlarını da siler; yoksa üst oturumsuz kalıp listeye girerlerdi. Audit logu güvenlik kaydı olduğu için değişmez, git checkpoint'leri kendi süreleri dolunca silinir.
+> - Arşivdeki oturum sürdürülürse arşivden çıkar. Yarıda kalan ve duraklatılan oturumlar topluca arşivlenmez, çünkü sürdürülebilirler.
+> - Silme onayı sayfanın içindedir: `Agatha.app` penceresi tarayıcının hazır onay kutusunu göstermez.
 
 > **Uygulama notu (Faz 6b — tanı ve paketleme):** [`cmd/agentd/doctor.go`](../../cmd/agentd/doctor.go), [`cmd/agentd/service.go`](../../cmd/agentd/service.go), [`Makefile`](../../Makefile).
 >
