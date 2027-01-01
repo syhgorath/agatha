@@ -242,8 +242,9 @@ func TestPlanOnTheDaemonUnfinishedAndCancelled(t *testing.T) {
 
 	c, m := d.session(daemon.OpPlanRun, id, "")
 	run := m.SessionID
-	for approvals := 0; approvals < 2; m = d.recv(c) {
-		if m.Type == daemon.TypeApprovalRequest {
+	// İkinci onay istenince yeni mesaj beklenmez: cevap verilene kadar hiç gelmeyebilir.
+	for approvals := 0; approvals < 2; {
+		if m = d.recv(c); m.Type == daemon.TypeApprovalRequest {
 			if approvals++; approvals == 1 { // ilk görev uygulanır, ikincisinde iptal
 				c.Send(daemon.Message{Type: daemon.TypeApprove, ApprovalID: m.ApprovalID, Responses: []security.Response{{Verdict: security.VerdictApprove}}})
 			}

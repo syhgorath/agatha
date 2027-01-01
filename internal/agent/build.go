@@ -309,9 +309,13 @@ func redactedLines(source string, terminal func(source, line string), r *redact.
 // (docs/specs/configuration-schema.md: 3 hata, 60 sn).
 func NewBreaker() *llm.Breaker { return llm.NewBreaker(3, 60*time.Second) }
 
-// DefaultTokenBudget, oturum başına varsayılan token bütçesidir
-// (docs/specs/configuration-schema.md: session_max_tokens).
-const DefaultTokenBudget = 100000
+// Oturum başına varsayılan token bütçeleri (docs/specs/configuration-schema.md:
+// session_max_tokens). Yerel modelde token ücretsizdir, bedeli yalnızca
+// süredir: altı paketlik ölçümde yedi koşunun üçü 100.000'i aşarak bitti.
+const (
+	DefaultTokenBudget      = 100000
+	DefaultLocalTokenBudget = 200000
+)
 
 // MaxMemoryNotes, yeni bir oturuma verilen en fazla proje hafızası notudur (en yeniler).
 const MaxMemoryNotes = 20

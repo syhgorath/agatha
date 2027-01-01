@@ -231,7 +231,7 @@ func planRun(ctx context.Context, j *job, logOut *heldWriter, rec *store.PlanRec
 			fmt.Fprintln(env.stderr, "Model aynı dosyada takılıp ilerleyemedi; sınırı yükseltmek büyük olasılıkla işe yaramaz. Görevi daha küçük ve açık yaz (agentd plan edit) ya da başka bir model dene (--model ya da --strong-model).")
 		} else if slices.ContainsFunc(rec.Plan.Leaves(), failed(engine.ErrTokenBudget)) {
 			fmt.Fprintf(env.stderr, "Token sınırına takılan görev var: görevi küçült ya da sınırı yükselt, ör. agentd plan run --plan %s --subagent-tokens %d --token-budget %d\n",
-				rec.ID, 2**j.common.subAgentTokens, max(2**j.common.tokenBudget, 0))
+				rec.ID, 2**j.common.subAgentTokens, 2*j.common.budget(j.svc.strong))
 		}
 		return 1
 	}

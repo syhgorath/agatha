@@ -67,7 +67,7 @@ func addCommonFlags(fl *flag.FlagSet) *commonFlags {
 		tier:           fl.String("model-tier", envOr("AGENTD_MODEL_TIER", string(router.Auto)), "auto: adıma göre seç | local: hep --model | strong: hep --strong-model (env AGENTD_MODEL_TIER)"),
 		tag:            fl.String("tag", "", "görev etiketi: architecture|security; güçlü modeli seçtirir"),
 		noSubAgents:    fl.Bool("no-subagents", false, "alt ajan başlatan spawn_subagent aracını kapat"),
-		tokenBudget:    fl.Int("token-budget", envInt("AGENTD_TOKEN_BUDGET", agent.DefaultTokenBudget), "oturum başına en fazla token (prompt+completion, sağlayıcı ile tahminin büyüğü sayılır); 0: sınırsız (env AGENTD_TOKEN_BUDGET)"),
+		tokenBudget:    fl.Int("token-budget", envInt("AGENTD_TOKEN_BUDGET", autoTokenBudget), fmt.Sprintf("oturum başına en fazla token (prompt+completion, sağlayıcı ile tahminin büyüğü sayılır); 0: sınırsız, -1: yalnızca yerel model kullanılıyorsa %d, yoksa %d (env AGENTD_TOKEN_BUDGET)", agent.DefaultLocalTokenBudget, agent.DefaultTokenBudget)),
 		subAgentTokens: fl.Int("subagent-tokens", envInt("AGENTD_SUBAGENT_TOKENS", engine.DefaultSubAgentTokens), "bir alt ajanın ya da plan görevinin en fazla token'ı; --token-budget'ı aşamaz (env AGENTD_SUBAGENT_TOKENS)"),
 		contextTokens:  fl.Int("context-tokens", envInt("AGENTD_CONTEXT_TOKENS", defaultContextTokens), "modelin bağlam penceresi (token); %75'inde eski adımlar özetlenir, 0: kapalı (env AGENTD_CONTEXT_TOKENS)"),
 		logDir:         fl.String("log-dir", dataPath("logs"), "kırpılan araç çıktılarının tam halinin yazıldığı dizin (boş: yazılmaz)"),
@@ -204,11 +204,28 @@ func (c *commonFlags) strong() (*agent.StrongModel, error) {
 	return m, nil
 }
 
+// autoTokenBudget, bütçenin kullanılan modellere göre seçileceğini söyler.
+const autoTokenBudget = -1
+
+// budget, oturumun token bütçesidir. Verilen değer aynen geçerlidir; verilmemişse
+// uzak (ücretli olabilen) bir modele gidebilen oturum küçük bütçeyle başlar.
+// Bayrağın kendisi değişmez: bench aynı bayraklarla farklı modeller açar.
+func (c *commonFlags) budget(strong *agent.StrongModel) int {
+	if *c.tokenBudget >= 0 {
+		return *c.tokenBudget
+	}
+	remoteStrong := strong != nil && *c.tier != string(router.LocalOnly) && !llm.IsLocal(strong.BaseURL)
+	if remoteStrong || !llm.IsLocal(*c.baseURL) {
+		return agent.DefaultTokenBudget
+	}
+	return agent.DefaultLocalTokenBudget
+}
+
 // options, oturum ayarlarının ortak kısmını doldurur.
 func (c *commonFlags) options(s *services) agent.Options {
 	return agent.Options{
 		BaseURL: *c.baseURL, APIKey: s.apiKey, Model: *c.model, Timeout: *c.timeout,
-		ContextTokens: *c.contextTokens, LogDir: *c.logDir, ReasoningEffort: *c.reasoning, TokenBudget: *c.tokenBudget, SubAgentTokens: *c.subAgentTokens, Retry: &retryPolicy,
+		ContextTokens: *c.contextTokens, LogDir: *c.logDir, ReasoningEffort: *c.reasoning, TokenBudget: c.budget(s.strong), SubAgentTokens: *c.subAgentTokens, Retry: &retryPolicy,
 		MCP: s.mcp, Nodes: s.nodes, Version: Version, NoSubAgents: *c.noSubAgents, LLMLimit: s.limit,
 		Store: s.store, Audit: s.audit, Logger: s.logger, Strong: s.strong, Tier: router.Mode(*c.tier), Tag: *c.tag,
 	}
