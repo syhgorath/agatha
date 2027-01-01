@@ -235,3 +235,30 @@ func TestApprovalCardShowsControlCharacters(t *testing.T) {
 		t.Fatalf("card:\n%q", got)
 	}
 }
+
+// Regresyon: "agentd version" ve "agentd help" bir görev sanılıp gerçek bir
+// oturum başlatıyordu.
+func TestVersionAndHelpAreNotTasks(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"görev"}}]}`))
+	}))
+	defer srv.Close()
+	t.Setenv("AGENTD_OLLAMA_URL", srv.URL)
+	for arg, want := range map[string]string{"version": "agentd " + Version, "help": "Kullanım: agentd"} {
+		e, out, errOut := env("", false)
+		if code := run(context.Background(), []string{arg}, e); code != 0 || !strings.Contains(out.String()+errOut.String(), want) {
+			t.Errorf("%s: exit %d\n%s%s", arg, code, out, errOut)
+		}
+	}
+	if n := calls.Load(); n != 0 {
+		t.Errorf("model called %d times", n)
+	}
+	// Daha uzun bir istek bu sözcükle başlayabilir.
+	e, out, errOut := env("", false)
+	t.Chdir(t.TempDir())
+	if code := run(context.Background(), []string{"version", "dosyasını", "güncelle"}, e); code != 0 || out.String() != "görev\n" {
+		t.Errorf("bare task: exit %d\n%s%s", code, out, errOut)
+	}
+}
