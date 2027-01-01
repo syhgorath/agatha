@@ -21,7 +21,7 @@ Aynı kokpiti kendi penceresinde açan `Agatha.app`'i kendi Mac'inizde derleyip 
 make install-app
 ```
 
-Kod değişince aynı komutu yeniden çalıştırın; açık uygulama kapatılıp yenisi açılır. Yalnızca paketi üretmek için `make app` (`dist/` altında uygulama ve zip'i). Pencere kapanınca oturumlar sürer; uygulamadan çıkınca `agentd` de durur, çalışan oturum varsa önce sorulur. Uygulama ayarlarını (`PATH`, `AGENTD_*`, API anahtarları) giriş kabuğunuzdan okur. Terminalde ya da servis olarak çalışan başka bir `agentd` varken açılmaz.
+Kod değişince aynı komutu yeniden çalıştırın; açık uygulama kapatılıp yenisi açılır. Yalnızca paketi üretmek için `make app` (`dist/` altında uygulama ve zip'i). Pencere kapanınca oturumlar sürer; uygulamadan çıkınca `agentd` de durur, çalışan oturum varsa önce sorulur. Başka bir uygulamadayken ya da pencere kapalıyken onay beklenince ve iş bitince macOS bildirimi gelir; tıklayınca o oturum açılır. Bildirim izni ilk iş başlayınca istenir, sonradan Sistem Ayarları > Bildirimler'den değişir. İzin vermeseniz de Dock simgesinde onay bekleyen oturum sayısı görünür. Uygulama ayarlarını (`PATH`, `AGENTD_*`, API anahtarları) giriş kabuğunuzdan okur. Terminalde ya da servis olarak çalışan başka bir `agentd` varken açılmaz.
 
 ### Sorun giderme
 
