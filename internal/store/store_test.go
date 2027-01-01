@@ -211,3 +211,19 @@ func TestRecoverFailsInterruptedSubAgent(t *testing.T) {
 		t.Fatalf("sub-agent status = %s", st)
 	}
 }
+
+// Regresyon: sonu sıfırla biten bir zaman, hemen ardından gelenden yeni
+// sayılıyor, "son plan" ya da "son konsey" ara sıra yanlış seçiliyordu.
+func TestTimestampsSortAsText(t *testing.T) {
+	base := time.Date(2027, 1, 1, 19, 26, 19, 0, time.UTC)
+	times := []time.Duration{0, 1, 207_200_000, 207_210_000, 207_210_001, 999_999_999, time.Second}
+	for i, d := range times {
+		now := base.Add(d)
+		if back, err := time.Parse(time.RFC3339Nano, ts(now)); err != nil || !back.Equal(now) {
+			t.Errorf("%s reads back as %v, %v", ts(now), back, err)
+		}
+		if i > 0 && ts(base.Add(times[i-1])) >= ts(now) {
+			t.Errorf("%s is not before %s", ts(base.Add(times[i-1])), ts(now))
+		}
+	}
+}
