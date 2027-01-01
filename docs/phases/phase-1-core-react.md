@@ -293,7 +293,7 @@ func pathError(requested string, err error) error {
 
 ### 3.2.2. `internal/tools/fs/fs.go` — `read_file` ve `list_dir`
 
-`read_file` sözleşmesi [Araç Sözleşmeleri §2](../architecture/02-security-and-tool-contracts.md) ile uyumludur: `path` zorunlu, `start_line` / `end_line` opsiyonel (1-tabanlı); çıktı satır numaralı içerik ve toplam satır sayısıdır.
+`read_file` sözleşmesi [Araç Sözleşmeleri §2](../architecture/02-security-and-tool-contracts.md) ile uyumludur: `path` zorunlu, `start_line` / `end_line` opsiyonel (1-tabanlı); çıktı satır numaralı içerik ve toplam satır sayısıdır. Aşağıdaki ilk taslaktan sonra sayfa sınırı ve dar aralıkların büyütülmesi eklendi (sözleşmede anlatılır).
 
 ```go
 package fs
