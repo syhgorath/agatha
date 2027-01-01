@@ -81,12 +81,13 @@ func TestReadFile(t *testing.T) {
 		wantErr          string
 	}{
 		{"whole file without trailing newline", `{"path":"f.txt"}`, "   1 | one\n   2 | two\n   3 | three\n(toplam 3 satır)\n", ""},
-		{"range", `{"path":"f.txt","start_line":2,"end_line":3}`, "   2 | two\n   3 | three\n(toplam 3 satır)\n", ""},
-		{"start only", `{"path":"f.txt","start_line":3}`, "   3 | three\n(toplam 3 satır)\n", ""},
+		{"a range of a short file shows all of it", `{"path":"f.txt","start_line":2,"end_line":3}`, "   1 | one\n   2 | two\n   3 | three\n(toplam 3 satır)\n", ""},
+		{"start only", `{"path":"f.txt","start_line":3}`, "   1 | one\n   2 | two\n   3 | three\n(toplam 3 satır)\n", ""},
 		{"binary", `{"path":"bin.dat"}`, "(bin.dat ikili bir dosya; içeriği gösterilmedi, boyut 5 bayt)\n", ""},
 		{"bad json", `{"path":`, "", "INVALID_ARGS"},
 		{"missing path", `{}`, "", "INVALID_ARGS"},
-		{"bad range", `{"path":"f.txt","start_line":3,"end_line":1}`, "", "INVALID_ARGS"},
+		{"end before start", `{"path":"f.txt","start_line":3,"end_line":1}`, "   1 | one\n   2 | two\n   3 | three\n(toplam 3 satır)\n", ""},
+		{"negative", `{"path":"f.txt","start_line":-1}`, "", "INVALID_ARGS"},
 		{"directory", `{"path":"."}`, "", "INVALID_ARGS"},
 		{"escape", `{"path":"../x"}`, "", "PERMISSION_DENIED"},
 	}
@@ -126,7 +127,7 @@ func TestReadFileLimitsLargeFiles(t *testing.T) {
 	if n := strings.Count(got, " | "); n != MaxReadLines {
 		t.Fatalf("returned %d lines, want %d", n, MaxReadLines)
 	}
-	if want := fmt.Sprintf("toplam %d satır; ilk %d satır gösterildi", MaxReadLines+6, MaxReadLines); !strings.Contains(got, want) {
+	if want := fmt.Sprintf("toplam %d satır; 1-%d gösterildi, devamı için start_line=%d", MaxReadLines+6, MaxReadLines, MaxReadLines+1); !strings.Contains(got, want) {
 		t.Fatalf("missing limit notice: %q", got[len(got)-120:])
 	}
 

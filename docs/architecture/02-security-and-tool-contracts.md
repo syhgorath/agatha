@@ -44,6 +44,8 @@ Geri döndürülemez hasar veya veri sızıntısı riski taşıyan kalıplar:
   - `start_line` (integer, opsiyonel): Başlangıç satırı (1-tabanlı).
   - `end_line` (integer, opsiyonel): Bitiş satırı.
 - **Çıktı:** Satır numaraları eklenmiş metin içeriği ve toplam satır sayısı.
+- **Sayfa:** Bir okuma en fazla 190 satır ve yaklaşık 7,6 KB gösterir; motorun kırpma eşiğinin altındadır, yani okunan metnin ortası hiç atılmaz. Devamı varsa not, sıradaki `start_line` değerini verir.
+- **Dar aralık:** Dosya bir sayfaya sığıyorsa istenen aralık ne olursa olsun bütünü gösterilir. Sığmıyorsa 100 satırdan dar aralık iki yana 100 satıra büyütülür. `end_line`, `start_line`'dan küçükse yok sayılır. Neden: küçük modeller görmedikleri dosyadan 10 satır isteyip aradıkları işlevi bulamıyordu.
 #### `edit_file`
 
 - **Girdi:**
