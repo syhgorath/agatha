@@ -21,6 +21,7 @@ let archived = false; // listede arşiv gösteriliyor
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
+  if (tag === "button") e.type = "button"; // formun içindeki düğme görevi başlatmasın
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
@@ -172,6 +173,7 @@ function showForm() {
   $("prompt").focus();
   drawSessions();
   records();
+  loadForm();
 }
 
 // --- akış
@@ -542,7 +544,7 @@ $("task").onsubmit = async (ev) => {
   notice("");
   try {
     localStorage.setItem("workspace", $("workspace").value);
-    if (await follow(null, "POST", "sessions", { workspace: $("workspace").value.trim(), prompt: $("prompt").value.trim(), read_only: $("readonly").checked, op: mode() || undefined })) $("prompt").value = "";
+    if (await follow(null, "POST", "sessions", { workspace: $("workspace").value.trim(), prompt: $("prompt").value.trim(), model: $("model").value || undefined, read_only: $("readonly").checked, op: mode() || undefined })) $("prompt").value = "";
   } catch (e) {
     notice(e.message);
   } finally {
@@ -553,10 +555,15 @@ const mode = () => document.querySelector("[name=mode]:checked").value;
 for (const r of document.querySelectorAll("[name=mode]")) r.onchange = () => { $("readonly-row").hidden = mode() !== ""; };
 $("workspace").onchange = records;
 $("workspace").value = localStorage.getItem("workspace") || "";
-if (key) {
+if (key) addEventListener("DOMContentLoaded", () => { // form.js de yüklenince
   refresh();
   records();
-  setInterval(() => { if (!document.hidden) refresh(); }, 4000);
-} else {
+  loadForm();
+  setInterval(() => {
+    if (document.hidden) return;
+    refresh();
+    if (modelsFailed && !$("task").hidden) models(); // Ollama sonradan açılmış olabilir
+  }, 4000);
+}); else {
   notice("Adres eksik: `agentd serve --web` komutunun terminalde yazdığı adresin tamamını aç.");
 }

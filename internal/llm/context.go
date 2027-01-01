@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -137,6 +138,39 @@ func (c *Client) SupportsTools(ctx context.Context) (supported, known bool) {
 		return false, false
 	}
 	return slices.Contains(show.Capabilities, "tools"), true
+}
+
+// AgentModels, sunucudaki modellerden ajanın kullanabileceklerini döner: araç
+// çağıramadığı bilinenler (ör. gömme modelleri) çıkarılır. Uzak sunucuya model
+// başına istek atılmaz; orada liste olduğu gibi kalır.
+func (c *Client) AgentModels(ctx context.Context) ([]string, error) {
+	names, err := c.Models(ctx)
+	if err != nil || !IsLocal(c.BaseURL) {
+		return names, err
+	}
+	useless := make([]bool, len(names))
+	limit := NewSemaphore(4)
+	var wg sync.WaitGroup
+	for i, n := range names {
+		wg.Go(func() {
+			if limit.Acquire(ctx) != nil {
+				return
+			}
+			defer limit.Release()
+			one := *c
+			one.Model = n
+			ok, known := one.SupportsTools(ctx)
+			useless[i] = known && !ok
+		})
+	}
+	wg.Wait()
+	var out []string
+	for i, n := range names {
+		if !useless[i] {
+			out = append(out, n)
+		}
+	}
+	return out, nil
 }
 
 // probe, sorgu isteğini gönderir ve JSON yanıtı v'ye okur.

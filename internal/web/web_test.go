@@ -36,7 +36,7 @@ func cockpit(t *testing.T) *Server {
 	build := func(_ context.Context, req daemon.Message, _ string, ap security.Approver, _ *events.Bus, terminal func(source, line string)) (daemon.Runner, string, func(), error) {
 		return runner(func(ctx context.Context, _ string) (*engine.Result, error) {
 			terminal("", "ilk satır")
-			answer := req.Workspace
+			answer := req.Workspace + req.Model
 			for _, cmd := range []string{"bir", "iki"} {
 				resp, err := ap.Approve(ctx, []security.ApprovalRequest{{Tool: "bash_exec", Summary: cmd}})
 				if err != nil {
@@ -53,7 +53,7 @@ func cockpit(t *testing.T) *Server {
 			return m, errors.New("geçersiz istek")
 		}
 		return m, nil // isteği olduğu gibi geri verir
-	}})
+	}, Models: func(context.Context) ([]string, string, error) { return []string{"a", "b"}, "b", nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,8 @@ func TestEveryAPICallNeedsTheKey(t *testing.T) {
 	}
 	for _, c := range [][2]string{{"GET", "/api/sessions"}, {"POST", "/api/sessions"}, {"GET", "/api/sessions/x/events"},
 		{"POST", "/api/sessions/x/approve"}, {"POST", "/api/sessions/x/cancel"}, {"POST", "/api/sessions/x/resume"}, {"POST", "/api/board"}, {"GET", "/api/yok"},
-		{"GET", "/api/sessions/x/history"}, {"GET", "/api/sessions/x/diff"}, {"POST", "/api/sessions/x/archive"}, {"POST", "/api/sessions/x/unarchive"}, {"POST", "/api/archive-finished"}, {"DELETE", "/api/sessions/x"}} {
+		{"GET", "/api/sessions/x/history"}, {"GET", "/api/sessions/x/diff"}, {"POST", "/api/sessions/x/archive"}, {"POST", "/api/sessions/x/unarchive"}, {"POST", "/api/archive-finished"}, {"DELETE", "/api/sessions/x"},
+		{"GET", "/api/models"}, {"GET", "/api/projects"}, {"POST", "/api/folders"}} {
 		for _, h := range []string{"", "Bearer ", "Bearer " + s.token[:63], s.token + "x"} {
 			r := do(t, s, c[0], c[1], `{}`, func(r *http.Request) { r.Header.Set("Authorization", h) })
 			if r.StatusCode != http.StatusUnauthorized {
@@ -194,6 +195,25 @@ func TestPageIsLockedDown(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// Regresyon: formun içindeki kayıtlı plan satırının türü yazılmadığı için
+// tıklanınca dolu formu da gönderiyor, istenmeyen bir görev başlatıyordu.
+func TestButtonsDoNotSubmitTheForm(t *testing.T) {
+	page, _ := static.ReadFile("static/index.html")
+	_, form, _ := strings.Cut(string(page), "<form")
+	form, _, _ = strings.Cut(form, "</form>")
+	submits := 0
+	for _, b := range strings.Split(form, "<button")[1:] {
+		tag, _, _ := strings.Cut(b, ">")
+		if !strings.Contains(tag, `type="button"`) {
+			submits++
+		}
+	}
+	js, _ := static.ReadFile("static/app.js")
+	if submits != 1 || !strings.Contains(string(js), `if (tag === "button") e.type = "button"`) {
+		t.Errorf("%d submit buttons; el() must create plain buttons", submits)
+	}
 }
 
 func TestApproveFromTheBrowser(t *testing.T) {
@@ -289,6 +309,45 @@ func TestErrorsReachThePage(t *testing.T) {
 	s.socket += "yok"
 	if r := do(t, s, "GET", "/api/sessions", "", nil); r.StatusCode != http.StatusBadGateway {
 		t.Errorf("daemon down = %d", r.StatusCode)
+	}
+}
+
+// Form seçenekleri daemon'dan gelir ve seçilen model oturuma ulaşır.
+func TestFormReachesTheDaemon(t *testing.T) {
+	s := cockpit(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	os.MkdirAll(filepath.Join(home, "iş", "api"), 0o755)
+	get := func(method, path, body string) (m daemon.Message) {
+		t.Helper()
+		r := do(t, s, method, path, body, nil)
+		if err := json.NewDecoder(r.Body).Decode(&m); r.StatusCode != http.StatusOK || err != nil {
+			t.Fatalf("%s = %d %v %+v", path, r.StatusCode, err, m)
+		}
+		return m
+	}
+	if m := get("GET", "/api/models", ""); strings.Join(m.Models, " ") != "a b" || m.Model != "b" {
+		t.Errorf("models = %+v", m)
+	}
+	if m := get("GET", "/api/projects", ""); m.Type != daemon.TypeProjects {
+		t.Errorf("projects = %+v", m)
+	}
+	for path, want := range map[string]string{"": "iş", "~": "iş", "~/iş": "api"} {
+		if m := get("POST", "/api/folders", `{"path":"`+path+`"}`); strings.Join(m.Folders, " ") != want {
+			t.Errorf("folders %q = %+v", path, m)
+		}
+	}
+	if r := do(t, s, "POST", "/api/folders", `{"path":"~iş"}`, nil); r.StatusCode != http.StatusBadRequest { // başka kullanıcının evi
+		t.Errorf("~iş = %d", r.StatusCode)
+	}
+
+	sc := bufio.NewScanner(do(t, s, "POST", "/api/sessions", `{"prompt":"p","workspace":"/ws","model":"a"}`, nil).Body)
+	for range 2 {
+		q, _ := next(t, sc, daemon.TypeApprovalRequest)
+		do(t, s, "POST", "/api/sessions/"+q.SessionID+"/approve", `{"approval_id":"`+q.ApprovalID+`","responses":[{"verdict":"deny"}]}`, nil)
+	}
+	if res, _ := next(t, sc, daemon.TypeResult); res.Answer != "/wsa deny deny" {
+		t.Errorf("result = %+v", res)
 	}
 }
 

@@ -59,6 +59,8 @@ Web kokpiti: aynı daemon'ı tarayıcıdan kullanmak için `serve` komutuna `--w
 
 Sayfada görev başlatılır, ajanın adımları ve komutların canlı çıktısı izlenir, onay kartları yanıtlanır, oturum iptal edilir ya da sürdürülür. Sekme kapanınca oturum sürer.
 
+Yeni görev formunda proje klasörünü yazabilir, son kullandığınız projelerden ya da "Klasör seç" ile seçebilirsiniz. Model listesi model sunucusundan (Ollama) gelir; araç çağıramadığı bilinen modeller görünmez. Seçiminiz hatırlanır, kokpitten başlatılan plan ve konsey işlerinde de kullanılır; kesilmiş oturum kendi modeliyle sürer.
+
 Listede her oturum ilk isteğinizle görünür; eski bir oturuma tıklayınca kayıtlı yazışması ve komut çıktıları açılır. Açık oturum sağ üstten arşivlenir (listeden kalkar, "Arşivi göster" ile geri alınır) ya da kalıcı silinir; "Bitenleri arşivle" biten ve bırakılan oturumların hepsini kaldırır. Silme, oturumun alt ajanlarını ve kırpılmamış çıktı loglarını da kaldırır; projedeki dosyalara, planlara, proje hafızasına ve `audit.jsonl`'e dokunmaz. Çalışan oturum arşivlenemez ve silinemez.
 
 Oturum bitince konuşmanın altında değiştirdiği dosyalar, eklenen ve silinen satırlarıyla görünür; eski oturumlarda da açılır. Proje bir git deposu olmalıdır ve eski haller 7 gün saklanır. Oturum sürerken sizin yaptığınız değişiklikler de listede görünür, sonradan yaptıklarınız görünmez.

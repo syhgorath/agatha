@@ -49,6 +49,16 @@ form { display: flex; flex-direction: column; gap: .4rem; max-width: 36rem; }
 form button { align-self: flex-start; margin-top: .6rem; }
 input:not([type]), textarea { font: inherit; width: 100%; padding: .5rem; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--text); }
 #workspace { font-size: .85rem; }
+form .actions button { margin-top: 0; }
+#projects button { font-size: .85rem; padding: .2rem .6rem; overflow-wrap: anywhere; }
+#browse { margin-top: 0; padding-left: 0; }
+#folders { border: 1px solid var(--line); border-radius: 5px; background: var(--panel); padding: .7rem .8rem; }
+#folders .path { font-family: ui-monospace, Menlo, monospace; font-size: .85rem; margin: 0 0 .5rem; overflow-wrap: anywhere; }
+#folders .list { margin: .6rem 0 0; max-height: 16rem; overflow-y: auto; }
+#folders .list button { margin: 0; padding: .25rem .5rem; overflow-wrap: anywhere; }
+#folders .list button:hover { background: var(--bg); }
+.hint { margin: .2rem 0 0; color: var(--dim); font-size: .85rem; }
+#model { align-self: flex-start; max-width: 100%; }
 label { margin-top: .5rem; font-weight: 600; }
 label.check { font-weight: 400; }
 #log > * { margin: 0 0 .7rem; white-space: pre-wrap; overflow-wrap: anywhere; }

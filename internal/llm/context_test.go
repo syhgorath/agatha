@@ -2,8 +2,11 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -74,5 +77,53 @@ func TestValidateReasoningEffort(t *testing.T) {
 		if ValidateReasoningEffort(v) == nil {
 			t.Errorf("%q accepted", v)
 		}
+	}
+}
+
+// Araç çağıramayan model seçilirse ajan hiçbir şey yapamaz; listede görünmez.
+// Yetenekleri bilinmeyen model kalır.
+func TestAgentModels(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			w.Write([]byte(`{"data":[{"id":"a"},{"id":"embed"},{"id":"bilinmiyor"},{"id":"b"}]}`))
+			return
+		}
+		var q struct{ Model string }
+		json.NewDecoder(r.Body).Decode(&q)
+		switch q.Model {
+		case "a", "b":
+			w.Write([]byte(`{"capabilities":["completion","tools"]}`))
+		case "embed":
+			w.Write([]byte(`{"capabilities":["embedding"]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL+"/v1", "", "a", time.Second)
+	if got, err := c.AgentModels(context.Background()); err != nil || strings.Join(got, " ") != "a bilinmiyor b" {
+		t.Errorf("models = %v, %v", got, err)
+	}
+	srv.Close()
+	if got, err := c.AgentModels(context.Background()); err == nil {
+		t.Errorf("server down: %v", got)
+	}
+}
+
+type recorder struct{ paths []string }
+
+func (r *recorder) RoundTrip(q *http.Request) (*http.Response, error) {
+	r.paths = append(r.paths, q.URL.Path)
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"x"},{"id":"y"}]}`))}, nil
+}
+
+// Uzak sunucuya model başına istek gitmez.
+func TestAgentModelsAsksARemoteServerOnce(t *testing.T) {
+	rec := &recorder{}
+	c := NewClient("https://api.example.com/v1", "", "x", time.Second)
+	c.HTTPClient = &http.Client{Transport: rec}
+	got, err := c.AgentModels(context.Background())
+	if err != nil || len(got) != 2 || len(rec.paths) != 1 {
+		t.Errorf("models = %v, %v; requests = %v", got, err, rec.paths)
 	}
 }

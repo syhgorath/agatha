@@ -66,7 +66,7 @@ async function change(op, args, draft) {
 async function start(op, prompt, draft, args) {
   notice("");
   try {
-    if (await follow(null, "POST", "sessions", { op, workspace: board.workspace, record_id: board.id, prompt, args }) && draft) drafts.delete(draft);
+    if (await follow(null, "POST", "sessions", { op, workspace: board.workspace, record_id: board.id, prompt, args, model: $("model").value || undefined }) && draft) drafts.delete(draft);
   } catch (e) {
     notice(e.message);
   }
@@ -75,6 +75,7 @@ async function start(op, prompt, draft, args) {
 function draw(m) {
   const box = $("board"), focused = document.activeElement?.dataset?.key;
   box.replaceChildren(...(m.plans ? planView(m.plans[0]) : councilView(m.councils[0])));
+  if ($("model").value) box.firstChild.after(el("p", "note", "Buradan başlattığın işler " + $("model").value + " ile yapılır. Modeli yeni görev ekranından değiştirebilirsin."));
   if (board.outcome.some((o) => o[1])) {
     const c = el("div", "outcome");
     for (const [cls, text] of board.outcome) lines(c, cls, "", text);
