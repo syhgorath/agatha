@@ -20,18 +20,19 @@ type Tool interface {
 // Registry, araçları adlarına göre tutar.
 type Registry struct {
 	tools map[string]Tool
+	seen  *fs.Seen
 }
 
 // NewRegistry, boş bir kayıt defteri döner.
 func NewRegistry() *Registry {
-	return &Registry{tools: make(map[string]Tool)}
+	return &Registry{tools: make(map[string]Tool), seen: &fs.Seen{}}
 }
 
 // NewReadOnlyRegistry, Faz 1'in salt okunur dosya araçlarını workspaceRoot'a
 // hapsedilmiş olarak kaydeder.
 func NewReadOnlyRegistry(workspaceRoot string) *Registry {
 	r := NewRegistry()
-	r.Register(&fs.ReadFileTool{Root: workspaceRoot})
+	r.Register(&fs.ReadFileTool{Root: workspaceRoot, Seen: r.seen})
 	r.Register(&fs.ListDirTool{Root: workspaceRoot})
 	return r
 }
@@ -46,9 +47,12 @@ type Assessor interface {
 // düzenleme aracını (edit_file) da kaydeder.
 func NewWorkspaceRegistry(workspaceRoot string) *Registry {
 	r := NewReadOnlyRegistry(workspaceRoot)
-	r.Register(&fs.EditFileTool{Root: workspaceRoot})
+	r.Register(&fs.EditFileTool{Root: workspaceRoot, Seen: r.seen})
 	return r
 }
+
+// Resumed, oturumun eski bir konuşmadan sürdürüldüğünü araçlara bildirir.
+func (r *Registry) Resumed() { r.seen.Resumed() }
 
 func (r *Registry) Register(t Tool) {
 	r.tools[t.Definition().Function.Name] = t

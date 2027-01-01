@@ -341,6 +341,9 @@ func (e *Engine) Resume(ctx context.Context, history []llm.Message, extra string
 	}
 	e.restoreVerification(msgs)
 	msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: note})
+	if t, ok := e.tools.(interface{ Resumed() }); ok {
+		t.Resumed() // kullanıcı arada dosyaları değiştirmiş olabilir
+	}
 	return e.run(ctx, msgs, func(ctx context.Context) error {
 		if e.cfg.Store == nil {
 			return nil

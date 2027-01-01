@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/security"
@@ -26,6 +27,16 @@ const maxPreviewLines = 20
 // için her çağrı kullanıcı onayı gerektirir.
 type EditFileTool struct {
 	Root string
+	Seen *Seen // read_file ile ortak; nil: izlenmez
+
+	mu      sync.Mutex
+	checked map[string]checkedEdit // argümanlar → Assess'in değerlendirdiği düzenleme
+}
+
+// checkedEdit, onay kartında silineceği gösterilen metindir.
+type checkedEdit struct {
+	removed string
+	create  bool
 }
 
 type editArgs struct {
@@ -71,6 +82,12 @@ func (t *EditFileTool) Assess(argsJSON string) security.Assessment {
 		_ = json.Unmarshal([]byte(argsJSON), &args)
 		return security.Assessment{Decision: security.PolicyRequiresApproval, Err: err, Transactional: true, Docs: security.OnlyDocs(args.Path)}
 	}
+	t.mu.Lock()
+	if t.checked == nil {
+		t.checked = map[string]checkedEdit{}
+	}
+	t.checked[argsJSON] = checkedEdit{p.removed, p.create}
+	t.mu.Unlock()
 	rel, _ := filepath.Rel(t.realRoot(), p.path)
 	kind := "edit_file "
 	if p.create {
@@ -97,19 +114,30 @@ func (t *EditFileTool) Execute(_ context.Context, argsJSON string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	t.mu.Lock()
+	shown, ok := t.checked[argsJSON]
+	delete(t.checked, argsJSON)
+	t.mu.Unlock()
+	if ok && shown != (checkedEdit{p.removed, p.create}) {
+		return "", errChanged
+	}
 	if p.create {
 		if err := createFile(p.path, p.updated); err != nil {
 			return "", pathError(p.args.Path, err)
 		}
+		t.Seen.wrote(p.path, "", p.updated)
 		return fmt.Sprintf("%s oluşturuldu (+%d satır).\n", p.args.Path, lineCount(p.added)) + syntaxNote(p.args.Path, p.updated), nil
 	}
 	info, err := os.Stat(p.path)
 	if err != nil {
 		return "", pathError(p.args.Path, err)
 	}
-	if err := writeAtomic(p.path, []byte(p.updated), info.Mode().Perm()); err != nil {
+	if err := writeAtomic(p.path, p.before, []byte(p.updated), info.Mode().Perm()); errors.Is(err, errChanged) {
+		return "", err
+	} else if err != nil {
 		return "", pathError(p.args.Path, err)
 	}
+	t.Seen.wrote(p.path, p.before, p.updated)
 	return fmt.Sprintf("%s güncellendi (+%d, -%d satır).\n", p.args.Path, lineCount(p.added), lineCount(p.removed)) + p.note + syntaxNote(p.args.Path, p.updated), nil
 }
 
@@ -118,7 +146,8 @@ func (t *EditFileTool) Execute(_ context.Context, argsJSON string) (string, erro
 type editPlan struct {
 	args           editArgs
 	path           string
-	create         bool // dosya yok, oluşturulacak
+	create         bool   // dosya yok, oluşturulacak
+	before         string // dosyanın hazırlık anındaki içeriği
 	updated        string
 	removed, added string
 	note           string // düzenleme istenenden farklı uygulandıysa modele söylenir
@@ -143,6 +172,9 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 		args.OldText = ""
 	}
 	p, err := t.plan(args)
+	if errors.Is(err, errOldText) && t.Seen.stale(p.path, p.before) {
+		return p, fmt.Errorf("%w\n%s", err, msgStale)
+	}
 	if errors.Is(err, errOldText) && strings.EqualFold(filepath.Ext(args.Path), ".go") {
 		if q, qerr := t.replaceGuessed(args, p.path); qerr != nil || q.path != "" {
 			p, err = q, qerr
@@ -171,6 +203,9 @@ func (t *EditFileTool) prepare(argsJSON string) (editPlan, error) {
 			return p, t.redeclares(p, string(data))
 		}
 		if whole, name := p.wholeDecl(string(data)); name != "" {
+			if t.Seen.stale(p.path, string(data)) {
+				return p, fmt.Errorf("%w\n%s", broken, msgStale)
+			}
 			if q, err := t.plan(whole); err == nil && q.breaksGo(string(data)) == nil {
 				q.note = fmt.Sprintf("NOTE: new_text is the whole of %s, so all of it was replaced, not only old_text.\n", name)
 				return q, t.redeclares(q, string(data))
@@ -270,7 +305,7 @@ func (t *EditFileTool) plan(args editArgs) (editPlan, error) {
 		return p, pathError(args.Path, err)
 	}
 	content := string(data)
-	p.path = path
+	p.path, p.before = path, content
 	if args.Append && content != "" {
 		if strings.TrimSpace(content) != "" && wholeGoFile(args) {
 			return p, fmt.Errorf("INVALID_ARGS: nothing was added: %s", wholeFileHint(args, content))
@@ -582,8 +617,9 @@ func createFile(path, content string) error {
 }
 
 // writeAtomic, içeriği aynı dizinde geçici bir dosyaya yazıp rename ile
-// yerine koyar; yarım yazılmış dosya kalmaz.
-func writeAtomic(path string, data []byte, perm os.FileMode) error {
+// yerine koyar; yarım yazılmış dosya kalmaz. O arada dosyanın içeriği before'dan
+// farklılaştıysa yazmaz.
+func writeAtomic(path, before string, data []byte, perm os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".agentd-*")
 	if err != nil {
 		return err
@@ -604,6 +640,10 @@ func writeAtomic(path string, data []byte, perm os.FileMode) error {
 		return cleanup(err)
 	}
 	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if err := unchanged(path, before); err != nil {
 		os.Remove(tmpName)
 		return err
 	}

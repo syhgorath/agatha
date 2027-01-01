@@ -221,6 +221,8 @@ Oturum başına token bütçesi `--token-budget` ile verilir (env `AGENTD_TOKEN_
 
 `read_file` satır başındaki tabları 4 boşluk olarak gösterir; `edit_file` (var olan dosyayı değiştirir ya da yeni dosya oluşturur) boşlukla yazılan girintiyi dosyanın kendi biçimine (tab ya da boşluk) çevirir, onay kartında dosyaya yazılacak hali gösterir. Neden: model gördüğü tabı araç argümanına `\t` yerine çıplak tab olarak yazıyordu; bu geçersiz JSON'u Ollama hata vermeden atıyor ve yanıt boş geliyordu.
 
+Agatha çalışırken dosyaları sen de değiştirebilirsin. Agatha bir düzenlemeden önce dosyayı yeniden okur, başka satırlardaki değişikliklerin kalır. Değiştireceği işleve sen dokunduysan ya da onay kartı açıkken silinecek satırlar değiştiyse hiçbir şey yazmaz, modele dosyayı yeniden okutur. Kabuk komutlarının yaptığı değişiklikler bu denetimden geçmez.
+
 Tüm bayraklar için `./bin/agentd -h`. Testler, gerçek model yerine `httptest` ile senaryo yazılmış sahte bir model kullanır:
 
 ```bash
