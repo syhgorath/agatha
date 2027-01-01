@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -140,7 +141,7 @@ func TestEveryAPICallNeedsTheKey(t *testing.T) {
 	for _, c := range [][2]string{{"GET", "/api/sessions"}, {"POST", "/api/sessions"}, {"GET", "/api/sessions/x/events"},
 		{"POST", "/api/sessions/x/approve"}, {"POST", "/api/sessions/x/cancel"}, {"POST", "/api/sessions/x/resume"}, {"POST", "/api/board"}, {"GET", "/api/yok"},
 		{"GET", "/api/sessions/x/history"}, {"GET", "/api/sessions/x/diff"}, {"POST", "/api/sessions/x/archive"}, {"POST", "/api/sessions/x/unarchive"}, {"POST", "/api/archive-finished"}, {"DELETE", "/api/sessions/x"},
-		{"GET", "/api/models"}, {"GET", "/api/projects"}, {"POST", "/api/folders"}} {
+		{"GET", "/api/models"}, {"GET", "/api/projects"}, {"POST", "/api/folders"}, {"POST", "/api/search"}} {
 		for _, h := range []string{"", "Bearer ", "Bearer " + s.token[:63], s.token + "x"} {
 			r := do(t, s, c[0], c[1], `{}`, func(r *http.Request) { r.Header.Set("Authorization", h) })
 			if r.StatusCode != http.StatusUnauthorized {
@@ -199,6 +200,29 @@ func TestPageIsLockedDown(t *testing.T) {
 
 // Regresyon: formun içindeki kayıtlı plan satırının türü yazılmadığı için
 // tıklanınca dolu formu da gönderiyor, istenmeyen bir görev başlatıyordu.
+// Betikler aynı alanı paylaşır: iki dosyada aynı ad tanımlanırsa tarayıcı
+// ikinci dosyayı hiç çalıştırmaz.
+func TestScriptsDoNotShareNames(t *testing.T) {
+	files, _ := fs.Glob(static, "static/*.js")
+	if len(files) < 2 {
+		t.Fatalf("scripts = %v", files)
+	}
+	names := regexp.MustCompile(`(?m)^(?:let|const|(?:async )?function) (\w+)`)
+	seen := map[string]string{}
+	for _, f := range files {
+		b, err := fs.ReadFile(static, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range names.FindAllStringSubmatch(string(b), -1) {
+			if other, ok := seen[m[1]]; ok {
+				t.Errorf("%s is declared in both %s and %s", m[1], other, f)
+			}
+			seen[m[1]] = f
+		}
+	}
+}
+
 func TestButtonsDoNotSubmitTheForm(t *testing.T) {
 	page, _ := static.ReadFile("static/index.html")
 	_, form, _ := strings.Cut(string(page), "<form")
@@ -344,6 +368,14 @@ func TestFormReachesTheDaemon(t *testing.T) {
 	sc := bufio.NewScanner(do(t, s, "POST", "/api/sessions", `{"prompt":"p","workspace":"/ws","model":"a"}`, nil).Body)
 	for range 2 {
 		q, _ := next(t, sc, daemon.TypeApprovalRequest)
+		for query, want := range map[string]int{"ws": 1, "olmayan": 0} {
+			if m := get("POST", "/api/search", `{"query":"`+query+`"}`); len(m.Sessions) != want {
+				t.Errorf("search %q = %+v", query, m.Sessions)
+			}
+		}
+		if m := get("POST", "/api/search", `{"query":"ws","archived":true}`); len(m.Sessions) != 0 {
+			t.Errorf("archive search = %+v", m.Sessions)
+		}
 		do(t, s, "POST", "/api/sessions/"+q.SessionID+"/approve", `{"approval_id":"`+q.ApprovalID+`","responses":[{"verdict":"deny"}]}`, nil)
 	}
 	if res, _ := next(t, sc, daemon.TypeResult); res.Answer != "/wsa deny deny" {

@@ -177,7 +177,8 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 
 	switch first.Type {
 	case TypeList:
-		reply(Message{Type: TypeSessions, Sessions: s.list(ctx, first.Archived)})
+		found, cut := s.list(ctx, first.Archived, first.Query)
+		reply(Message{Type: TypeSessions, Sessions: found, Cut: cut})
 	case TypeHistory, TypeDiff, TypeArchive, TypeUnarchive, TypeDelete:
 		reply(s.manage(ctx, first))
 	case TypeCancel:
@@ -437,58 +438,62 @@ func (s *Server) finished(id string) *session {
 }
 
 // list, canlı oturumları ve (depo varsa) son kayıtlı oturumları, archived ise
-// arşivdekileri döner.
-func (s *Server) list(ctx context.Context, archived bool) []SessionSummary {
-	if archived {
-		if s.cfg.Store == nil {
-			return nil
-		}
-		rows, err := s.cfg.Store.ListArchived(ctx, maxListed)
-		if err != nil {
-			s.cfg.Logger.Warn("arşiv okunamadı", "err", err)
-		}
-		var out []SessionSummary
-		for _, r := range rows {
-			out = append(out, s.stored(ctx, r))
-		}
-		return out
-	}
-	s.mu.Lock()
+// arşivdekileri döner. query doluysa bütün kayıtlarda ilk istek, proje klasörü
+// ve model adı aranır. cut, listeye sığmayan oturum kaldığını söyler.
+func (s *Server) list(ctx context.Context, archived bool, query string) (out []SessionSummary, cut bool) {
 	live := map[string]SessionSummary{}
-	for id, ss := range s.sessions {
-		live[id] = ss.summary()
+	if !archived {
+		s.mu.Lock()
+		for id, ss := range s.sessions {
+			live[id] = ss.summary()
+		}
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
-
-	var out []SessionSummary
+	words, limit := strings.Fields(fold(query)), maxListed+1
+	if len(words) > 0 {
+		limit = 0
+	}
 	seen := map[string]bool{}
 	if s.cfg.Store != nil {
-		if rows, err := s.cfg.Store.ListSessions(ctx, maxListed); err == nil {
-			for _, r := range rows {
-				sum := s.stored(ctx, r)
-				if l, ok := live[r.ID]; ok {
-					sum.Live, sum.Waiting, sum.Status, sum.Title = true, l.Waiting, l.Status, cmp.Or(sum.Title, l.Title)
-				}
+		read := s.cfg.Store.ListSessions
+		if archived {
+			read = s.cfg.Store.ListArchived
+		}
+		rows, err := read(ctx, limit)
+		if err != nil {
+			s.cfg.Logger.Warn("oturum listesi okunamadı", "archived", archived, "err", err)
+		}
+		for _, r := range rows {
+			if len(out) == maxListed {
+				cut = true
+				break
+			}
+			sum, request := s.stored(ctx, r)
+			if l, ok := live[r.ID]; ok {
+				sum.Live, sum.Waiting, sum.Status, sum.Title = true, l.Waiting, l.Status, cmp.Or(sum.Title, l.Title)
+			}
+			seen[r.ID] = true
+			if matches(words, cmp.Or(request, sum.Title), filepath.Base(sum.Workspace), sum.Model) {
 				out = append(out, sum)
-				seen[r.ID] = true
 			}
 		}
 	}
 	for id, l := range live {
-		if !seen[id] {
+		if !seen[id] && matches(words, l.Title, filepath.Base(l.Workspace), l.Model) {
 			out = append(out, l)
 		}
 	}
-	return out
+	return out, cut
 }
 
-// stored, kayıtlı oturumun liste satırıdır.
-func (s *Server) stored(ctx context.Context, r store.SessionInfo) SessionSummary {
+// stored, kayıtlı oturumun liste satırını ve ilk isteğinin tamamını döner.
+func (s *Server) stored(ctx context.Context, r store.SessionInfo) (SessionSummary, string) {
 	first, err := s.cfg.Store.FirstMessage(ctx, r.ID)
 	if err != nil {
 		s.cfg.Logger.Warn("oturumun isteği okunamadı", "session", r.ID, "err", err)
 	}
-	return SessionSummary{ID: r.ID, Title: title(engine.FirstRequest(first)), Status: r.Status, Workspace: r.Workspace, Model: r.Model, CreatedAt: r.CreatedAt}
+	request := engine.FirstRequest(first)
+	return SessionSummary{ID: r.ID, Title: title(request), Status: r.Status, Workspace: r.Workspace, Model: r.Model, CreatedAt: r.CreatedAt}, request
 }
 
 // broadcastTo, yalnızca tek bir istemciye mesaj gönderir (onay yanıtının sonucu).

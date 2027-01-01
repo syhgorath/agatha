@@ -45,6 +45,7 @@
 - **6e — gerçek modelle ölçüm:** `agentd bench`; gömülü işler, gizli testlerle puanlama, önceki sürümle karşılaştırma (`internal/bench`); uygulandı. E01–E10'un tümünü kapsamaz: kod düzeltme ve ekleme ölçülür, güvenlik senaryoları CI'da sahte modelle sınanır.
 - **6i — yeni görev formu:** model seçimi, klasör seçici ve son projeler (`internal/daemon/form.go`, `internal/web/static/form.js`); uygulandı.
 - **6j — model ve token göstergesi:** oturum ekranında cevap veren model ve harcanan bütçe (`TokensUsed` olayı, `internal/web/static/usage.js`); uygulandı.
+- **6k — oturum arama ve gruplama:** bütün kayıtlarda arama, listede projeye göre gruplama (`internal/daemon/search.go`, `internal/web/static/list.js`); uygulandı.
 - **6d — eklenti SDK (`pkg/sdk`):** sonraya bırakıldı; MCP sunucuları aynı ihtiyacı bugün karşılıyor.
 
 ### Faz 4 dilimleri (sıra önerisi)

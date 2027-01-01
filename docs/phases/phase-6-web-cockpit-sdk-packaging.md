@@ -45,6 +45,12 @@
 > - Alt ajan harcamasını kendi kimliğiyle bildirir; bitince ana oturumun olayı `absorbed` ile bunu toplama aldığını söyler, iki kez sayılmaz.
 > - Konseyde her konuşmacının ayrı bütçesi olduğu için yalnızca toplam gösterilir.
 
+> **Uygulama notu (Faz 6k — oturum arama ve gruplama):** [`internal/daemon/search.go`](../../internal/daemon/search.go), [`internal/web/static/list.js`](../../internal/web/static/list.js).
+>
+> - Aramayı daemon yapar, çünkü sayfada yalnızca son 50 oturum vardır. Aranan kelimeler `POST /api/search` gövdesinde gider; adrese yazılmaz.
+> - Konuşmanın tamamında aranmaz: yalnızca ilk istek, klasör adı ve model.
+> - Plan ve konsey isteğine eklenen dosya listesi artık başlıkta ve aramada görünmez.
+
 > **Uygulama notu (Faz 6b — tanı ve paketleme):** [`cmd/agentd/doctor.go`](../../cmd/agentd/doctor.go), [`cmd/agentd/service.go`](../../cmd/agentd/service.go), [`Makefile`](../../Makefile).
 >
 > - `agentd doctor` yalnızca okur: dizin ya da veritabanı oluşturmaz, modele istek göndermez, MCP sunucularını ve SSH bağlantılarını başlatmaz. Anthropic'e hiç istek atmaz. Çalışmayı engelleyen sorunda çıkış kodu 1'dir, uyarıda 0.

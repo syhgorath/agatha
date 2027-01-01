@@ -89,6 +89,16 @@ func (s *Server) handler() http.Handler {
 	api.HandleFunc("GET /api/sessions", func(w http.ResponseWriter, r *http.Request) {
 		s.once(w, daemon.Message{Type: daemon.TypeList, Archived: r.URL.Query().Get("archived") == "1"})
 	})
+	// Aranan kelimeler de gövdede taşınır (aşağıdaki folders gibi).
+	api.HandleFunc("POST /api/search", func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Query    string `json:"query"`
+			Archived bool   `json:"archived"`
+		}
+		if decode(w, r, &b) {
+			s.once(w, daemon.Message{Type: daemon.TypeList, Query: b.Query, Archived: b.Archived})
+		}
+	})
 	for _, t := range []string{daemon.TypeArchive, daemon.TypeUnarchive} {
 		api.HandleFunc("POST /api/sessions/{id}/"+t, func(w http.ResponseWriter, r *http.Request) {
 			s.once(w, daemon.Message{Type: t, SessionID: r.PathValue("id")})

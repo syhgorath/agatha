@@ -9,6 +9,7 @@
 <script src="app.js" defer></script>
 <script src="form.js" defer></script>
 <script src="usage.js" defer></script>
+<script src="list.js" defer></script>
 </head>
 <body>
 <header>
@@ -24,8 +25,10 @@
   <nav aria-label="Oturumlar">
     <button id="new">Yeni görev</button>
     <h2 id="archive-title" hidden>Arşiv</h2>
+    <input id="search" type="search" placeholder="Oturumlarda ara" aria-label="Oturumlarda ara" autocomplete="off" spellcheck="false" hidden>
+    <label class="check" id="grouped-row" hidden><input id="grouped" type="checkbox"> Projeye göre grupla</label>
     <ul id="sessions"></ul>
-    <p id="empty" hidden></p>
+    <p id="empty" role="status" hidden></p>
     <button id="archive-finished" class="link" hidden>Bitenleri arşivle</button>
     <button id="show-archive" class="link">Arşivi göster</button>
   </nav>

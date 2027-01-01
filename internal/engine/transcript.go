@@ -78,20 +78,22 @@ func Transcript(msgs []llm.Message) []Entry {
 }
 
 // FirstRequest, oturumun ilk kullanıcı mesajındaki isteği döner: önüne eklenen
-// proje notları ve hafıza olmadan.
+// proje notları ve hafıza, sonuna eklenen dosya listesi olmadan.
 func FirstRequest(m llm.Message) string {
-	c := m.Content
+	c, _, _ := strings.Cut(m.Content, filesPrefix+untrustedOpen)
 	if i := strings.LastIndex(c, untrustedClose); i >= 0 && (strings.HasPrefix(c, notesPrefix) || strings.HasPrefix(c, memoryPrefix)) {
 		c = c[i+len(untrustedClose):]
 	}
 	return strings.TrimSpace(c)
 }
 
+const untrustedOpen = "<untrusted_tool_output tool="
+
 const untrustedClose = "</untrusted_tool_output>"
 
 // unwrap, WrapUntrusted'ın zarfını çıkarır.
 func unwrap(s string) string {
-	if strings.HasPrefix(s, "<untrusted_tool_output tool=") {
+	if strings.HasPrefix(s, untrustedOpen) {
 		if _, body, ok := strings.Cut(s, ">\n"); ok {
 			s = strings.TrimSuffix(strings.TrimSpace(body), untrustedClose)
 		}
