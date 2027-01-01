@@ -35,7 +35,7 @@ echo "▸ agentd ($BUILD)"
 (cd "$ROOT" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.Version=$BUILD" -o "$APP/Contents/MacOS/agentd" ./cmd/agentd)
 
 echo "▸ pencere"
-swiftc -parse-as-library -O -target "$ARCH-apple-macosx14.0" -o "$APP/Contents/MacOS/Agatha" "$HERE/Agatha.swift"
+swiftc -parse-as-library -O -target "$ARCH-apple-macosx14.0" -o "$APP/Contents/MacOS/Agatha" "$HERE/Agatha.swift" "$HERE/Notices.swift"
 
 echo "▸ simge"
 swift "$HERE/icon.swift" "$TMP/icon.png"

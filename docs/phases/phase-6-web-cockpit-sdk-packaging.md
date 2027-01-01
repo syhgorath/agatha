@@ -27,6 +27,12 @@
 > - Oturum sürerken ya da sürdürülmeden önce kullanıcının yaptığı değişiklikler ayırt edilemez, farkta görünür. `.gitignore`'daki dosyalar checkpoint'e girmediği için görünmez.
 > - Mesaj sınırı nedeniyle dosya başına 64 KB gösterilir; sığmayan farkın yerine adı ve satır sayıları kalır.
 
+> **Uygulama notu (Faz 6h — macOS bildirimleri):** [`packaging/macos/Notices.swift`](../../packaging/macos/Notices.swift).
+>
+> - Oturum listesini sayfa değil uygulama kabuğu 3 saniyede bir izler: gizli pencerede WebKit sayfanın zamanlayıcılarını durdurur. Bildirim yalnızca Agatha önde değilken ya da penceresi kapalıyken gönderilir. 3 saniyeden kısa süren bir iş bildirilmeyebilir.
+> - Bildirimde "Onayla" düğmesi yoktur; ne onaylandığı pencerede görülmelidir.
+> - Yerel (ad-hoc) imza yeter ve izin yeniden derleyince korunur. macOS geçici klasördeki uygulamaya ise bildirim izni vermez (`UNErrorDomain 1`); denemek için `make install-app` ile kurulmalıdır.
+
 > **Uygulama notu (Faz 6b — tanı ve paketleme):** [`cmd/agentd/doctor.go`](../../cmd/agentd/doctor.go), [`cmd/agentd/service.go`](../../cmd/agentd/service.go), [`Makefile`](../../Makefile).
 >
 > - `agentd doctor` yalnızca okur: dizin ya da veritabanı oluşturmaz, modele istek göndermez, MCP sunucularını ve SSH bağlantılarını başlatmaz. Anthropic'e hiç istek atmaz. Çalışmayı engelleyen sorunda çıkış kodu 1'dir, uyarıda 0.

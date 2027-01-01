@@ -349,6 +349,14 @@ async function open(s) {
   }
 }
 
+// openById, oturumu kimliğiyle açar; Agatha.app bildirime tıklanınca çağırır.
+async function openById(id) {
+  archived = false;
+  await refresh();
+  const s = sessions.find((s) => s.id === id);
+  if (s && current !== id) await open(s);
+}
+
 // showHistory, bellekten düşmüş oturumun diskteki konuşmasını gösterir.
 async function showHistory(id) {
   const m = await (await api("GET", "sessions/" + id + "/history")).json();

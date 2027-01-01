@@ -5,13 +5,14 @@
 // Kokpitin kuralları agentd'dedir; bu kabuk yalnızca pencere ve menüdür.
 
 import AppKit
+import UserNotifications
 import WebKit
 
 let appName = "Agatha"
 
 @main
 @MainActor
-final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate {
+final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, UNUserNotificationCenterDelegate {
     private var window: NSWindow!
     private var web: WKWebView!
     private var agentd: Process?
@@ -19,6 +20,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     private var address: URL? // anahtarı da taşır; hiçbir yere yazılmaz
     private var lastLines: [String] = []
     private var quitting = false
+    private var watcher: Task<Void, Never>?
+    private let http = URLSession(configuration: .ephemeral) // yanıtlar diske yazılmaz
 
     static func main() {
         let app = NSApplication.shared
@@ -30,6 +33,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
     func applicationDidFinishLaunching(_: Notification) {
         buildMenu()
+        UNUserNotificationCenter.current().delegate = self // bildirime tıklayarak açılışta da gerekli
         web = WKWebView(frame: .zero)
         web.navigationDelegate = self
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
@@ -77,6 +81,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         } catch {}
         await Task.detached { p.waitUntilExit() }.value
         agentd = nil
+        watcher?.cancel()
+        NSApp.dockTile.badgeLabel = nil
         if quitting {
             NSApp.reply(toApplicationShouldTerminate: true)
         } else {
@@ -89,6 +95,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         if address == nil, line.hasPrefix(mark), let url = URL(string: String(line.dropFirst(mark.count))) {
             address = url
             web.load(URLRequest(url: url))
+            watcher = Task { await watch() }
             return
         }
         lastLines = (lastLines + [line]).suffix(4)
@@ -139,19 +146,81 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     // working, çalışan oturum sayısıdır; öğrenilemezse 0.
-    private func working() async -> Int {
-        guard let address, var c = URLComponents(url: address, resolvingAgainstBaseURL: false), let key = c.fragment else { return 0 }
+    private func working() async -> Int { (await sessions() ?? []).filter { $0.live == true }.count }
+
+    // sessions, kokpitin oturum listesidir; öğrenilemezse nil.
+    private func sessions() async -> [Session]? {
+        guard let address, var c = URLComponents(url: address, resolvingAgainstBaseURL: false), let key = c.fragment else { return nil }
         c.fragment = nil
         c.path = "/api/sessions"
         var r = URLRequest(url: c.url!, timeoutInterval: 3)
         r.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
-        struct List: Decodable {
-            struct Session: Decodable { var live: Bool? }
-            var sessions: [Session]?
+        guard let (data, answer) = try? await http.data(for: r), (answer as? HTTPURLResponse)?.statusCode == 200,
+              let list = try? JSONDecoder().decode(SessionList.self, from: data) else { return nil }
+        return list.sessions ?? []
+    }
+
+    // MARK: bildirimler
+
+    // watch, onay bekleyen ve biten oturumları bildirir. Listeyi sayfa değil
+    // kabuk izler: gizli pencerede WebKit sayfanın zamanlayıcılarını durdurur.
+    private func watch() async {
+        var last: [Session] = []
+        var asked = false
+        var awake: NSObjectProtocol?
+        defer { if let awake { ProcessInfo.processInfo.endActivity(awake) } }
+        while !Task.isCancelled {
+            if let now = await sessions(), !Task.isCancelled {
+                let live = now.contains { $0.live == true }
+                if live, !asked { // izin, ilk iş başlayınca istenir
+                    asked = true
+                    Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
+                }
+                // Arka planda macOS uygulamayı uyutup bildirimi geciktirmesin.
+                if live, awake == nil {
+                    awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "çalışan oturum")
+                } else if !live, let a = awake {
+                    ProcessInfo.processInfo.endActivity(a)
+                    awake = nil
+                }
+                let waiting = now.filter { $0.waiting == true }.count
+                NSApp.dockTile.badgeLabel = waiting > 0 ? "\(waiting)" : nil
+                if !(NSApp.isActive && window.isVisible && !window.isMiniaturized) {
+                    for n in notices(from: last, to: now) { await notify(n) }
+                }
+                last = now
+            }
+            try? await Task.sleep(for: .seconds(3))
         }
-        guard let (data, _) = try? await URLSession(configuration: .ephemeral).data(for: r),
-              let list = try? JSONDecoder().decode(List.self, from: data) else { return 0 }
-        return (list.sessions ?? []).filter { $0.live == true }.count
+    }
+
+    private func notify(_ n: Notice) async {
+        let c = UNMutableNotificationContent()
+        c.title = n.title
+        c.body = n.body
+        c.sound = .default
+        // Kimlik oturumdur: "Bitti", aynı oturumun eski bildiriminin yerine geçer.
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: n.session, content: c, trigger: nil))
+    }
+
+    func applicationDidBecomeActive(_: Notification) {
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    }
+
+    // Uygulama öndeyken yalnızca penceresi kapalıysa bildirim gönderilir; o da gösterilir.
+    nonisolated func userNotificationCenter(_: UNUserNotificationCenter, willPresent _: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+
+    nonisolated func userNotificationCenter(_: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        await show(response.notification.request.identifier)
+    }
+
+    // show, pencereyi öne getirip oturumu açar.
+    private func show(_ session: String) async {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        _ = try? await web.callAsyncJavaScript("await openById(id)", arguments: ["id": session], contentWorld: .page)
     }
 
     private func confirmQuit() -> Bool {
