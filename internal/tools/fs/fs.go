@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,6 +38,7 @@ const (
 // ReadFileTool, workspace içindeki bir dosyayı satır numaralarıyla okur.
 type ReadFileTool struct {
 	Root string
+	Seen *Seen // edit_file ile ortak; nil: izlenmez
 }
 
 func (t *ReadFileTool) Definition() llm.ToolDef {
@@ -98,7 +100,8 @@ func (t *ReadFileTool) Execute(_ context.Context, argsJSON string) (string, erro
 		return "", fmt.Errorf("INVALID_ARGS: %s is a directory, use list_dir", args.Path)
 	}
 
-	br := bufio.NewReader(f)
+	sum := sha256.New()
+	br := bufio.NewReader(io.TeeReader(f, sum))
 	if head, _ := br.Peek(binarySniffBytes); bytes.IndexByte(head, 0) >= 0 {
 		return fmt.Sprintf("(%s ikili bir dosya; içeriği gösterilmedi, boyut %d bayt)\n", args.Path, info.Size()), nil
 	}
@@ -117,6 +120,7 @@ func (t *ReadFileTool) Execute(_ context.Context, argsJSON string) (string, erro
 			break
 		}
 	}
+	t.Seen.read(path, [sha256.Size]byte(sum.Sum(nil)))
 	return p.String(), nil
 }
 
