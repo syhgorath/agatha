@@ -146,13 +146,10 @@ func runPlugin(ctx context.Context, args []string, env runEnv) int {
 			if p.Problem != nil {
 				return p.Problem
 			}
-			s := p.Settings
-			s.Enabled = true
+			s := p.Granted()
 			if err := apply(p.Manifest, &s); err != nil {
 				return err
 			}
-			notGranted, _ := p.MissingEnv(os.LookupEnv)
-			s.Env = append(slices.Clone(s.Env), notGranted...)
 			if err := askPlugin(env, p.Manifest, s, "Bu eklenti açılsın mı?", *yes); err != nil {
 				return err
 			}
@@ -161,8 +158,7 @@ func runPlugin(ctx context.Context, args []string, env runEnv) int {
 			}
 			fmt.Fprintln(env.stdout, "açıldı:", p.Name)
 		case "disable":
-			p.Settings.Enabled = false
-			if err := plugin.Save(*dir, p.Name, &p.Settings); err != nil {
+			if err := plugin.Disable(*dir, p.Name); err != nil {
 				return err
 			}
 			fmt.Fprintln(env.stdout, "kapatıldı:", p.Name)

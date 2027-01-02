@@ -22,7 +22,7 @@
 //
 // İstemci koparsa oturum sürer; "attach" ile yeniden bağlanılır. Tek
 // seferlik istekler: "list", "cancel", "history", "diff", "archive", "unarchive",
-// "delete", "stop_job", "models", "projects", "folders".
+// "delete", "stop_job", "models", "projects", "folders", "plugins".
 package daemon
 
 import (
@@ -33,6 +33,7 @@ import (
 	"github.com/syhgorath/agatha/internal/events/types"
 	"github.com/syhgorath/agatha/internal/git"
 	"github.com/syhgorath/agatha/internal/planner"
+	"github.com/syhgorath/agatha/internal/plugin"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/store"
 )
@@ -58,6 +59,10 @@ const (
 	TypeModels   = "models"   // seçilebilecek modeller; model: varsayılan
 	TypeProjects = "projects" // son kullanılan proje klasörleri
 	TypeFolders  = "folders"  // workspace'in alt klasörleri; boşsa ev dizininin
+
+	// TypePlugins, eklentileri listeler; op doluysa önce record_id adlı eklentiyi
+	// açar ya da kapatır. Yanıtın türü de budur.
+	TypePlugins = "plugins"
 
 	// Sunucudan istemciye.
 	TypeStarted         = "started"
@@ -88,6 +93,12 @@ const (
 	OpCouncilNew  = "council_new"
 	OpCouncilSay  = "council_say"
 	OpCouncilLock = "council_lock"
+)
+
+// plugins işlemleri.
+const (
+	OpPluginEnable  = "plugin_enable" // Digest: kullanıcının gördüğü halin özeti
+	OpPluginDisable = "plugin_disable"
 )
 
 // Hata kodları.
@@ -163,6 +174,10 @@ type Message struct {
 	Models []string `json:"models,omitempty"`
 	// projects: tam yollar; folders: workspace altındaki adlar (Cut: hepsi sığmadı).
 	Folders []string `json:"folders,omitempty"`
+
+	// plugins. Yanıtta Workspace, eklentilerin dizinidir.
+	Plugins []plugin.Info `json:"plugins,omitempty"`
+	Digest  string        `json:"digest,omitempty"`
 
 	// board
 	Plans    []PlanInfo    `json:"plans,omitempty"`

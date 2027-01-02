@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
@@ -101,6 +101,13 @@ export const test = base.extend({
           return p;
         },
         file: (name) => existsSync(join(workspace, name)) ? readFileSync(join(workspace, name), "utf8") : null,
+        // plugin, eklentiler klasörüne elle konmuş bir eklenti yazar; script sh ile çalışır.
+        plugin: (name, manifest, script = "") => {
+          const at = join(dir, ".agentd", "plugins", name);
+          mkdirSync(at, { recursive: true, mode: 0o700 });
+          writeFileSync(join(at, "plugin.json"), typeof manifest === "string" ? manifest : JSON.stringify({ name, ...manifest }), { mode: 0o600 });
+          writeFileSync(join(at, "arac.sh"), script, { mode: 0o600 });
+        },
         // start, modelin sırayla vereceği cevaplarla yeni bir görev başlatır.
         start: async (prompt, ...replies) => {
           model.replies = replies;

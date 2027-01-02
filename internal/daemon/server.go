@@ -57,8 +57,9 @@ type Config struct {
 	Board      BoardFunc    // nil: plan ve konsey kapalı
 	Store      *store.Store // nil: list yalnızca canlı oturumları gösterir
 	// Models, oturumların kullanabileceği modelleri ve varsayılanı döner; nil olabilir.
-	Models func(ctx context.Context) (names []string, def string, err error)
-	Timing Timing
+	Models  func(ctx context.Context) (names []string, def string, err error)
+	Plugins string // eklentiler dizini; "": kapalı
+	Timing  Timing
 	// OwnerAlive, oturumun sahibi başka bir sürecin hâlâ çalışıp çalışmadığını
 	// söyler; onun oturumu arşivlenmez ve silinmez. nil: denetlenmez.
 	OwnerAlive func(pid int, started string) bool
@@ -198,6 +199,12 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		reply(m)
 	case TypeModels, TypeProjects, TypeFolders:
 		m, err := s.form(ctx, first)
+		if err != nil {
+			m = Message{Type: TypeError, Code: ErrCodeBadReq, Error: err.Error()}
+		}
+		reply(m)
+	case TypePlugins:
+		m, err := s.plugins(first)
 		if err != nil {
 			m = Message{Type: TypeError, Code: ErrCodeBadReq, Error: err.Error()}
 		}

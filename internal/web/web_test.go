@@ -57,7 +57,7 @@ func cockpit(t *testing.T) *Server {
 			return m, errors.New("geçersiz istek")
 		}
 		return m, nil // isteği olduğu gibi geri verir
-	}, Models: func(context.Context) ([]string, string, error) { return []string{"a", "b"}, "b", nil }})
+	}, Plugins: filepath.Join(dir, "plugins"), Models: func(context.Context) ([]string, string, error) { return []string{"a", "b"}, "b", nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,8 @@ func TestEveryAPICallNeedsTheKey(t *testing.T) {
 	for _, c := range [][2]string{{"GET", "/api/sessions"}, {"POST", "/api/sessions"}, {"GET", "/api/sessions/x/events"},
 		{"POST", "/api/sessions/x/approve"}, {"POST", "/api/sessions/x/cancel"}, {"POST", "/api/sessions/x/resume"}, {"POST", "/api/board"}, {"GET", "/api/yok"},
 		{"GET", "/api/sessions/x/history"}, {"GET", "/api/sessions/x/diff"}, {"POST", "/api/sessions/x/archive"}, {"POST", "/api/sessions/x/unarchive"}, {"POST", "/api/archive-finished"}, {"DELETE", "/api/sessions/x"},
-		{"GET", "/api/models"}, {"GET", "/api/projects"}, {"POST", "/api/folders"}, {"POST", "/api/search"}} {
+		{"GET", "/api/models"}, {"GET", "/api/projects"}, {"POST", "/api/folders"}, {"POST", "/api/search"},
+		{"GET", "/api/plugins"}, {"POST", "/api/plugins/x/enable"}, {"POST", "/api/plugins/x/disable"}} {
 		for _, h := range []string{"", "Bearer ", "Bearer " + s.token[:63], s.token + "x"} {
 			r := do(t, s, c[0], c[1], `{}`, func(r *http.Request) { r.Header.Set("Authorization", h) })
 			if r.StatusCode != http.StatusUnauthorized {
@@ -383,6 +384,59 @@ func TestFormReachesTheDaemon(t *testing.T) {
 	}
 	if res, _ := next(t, sc, daemon.TypeResult); res.Answer != "/wsa+h deny deny" {
 		t.Errorf("result = %+v", res)
+	}
+}
+
+// Eklenti yalnızca kullanıcının gördüğü haliyle açılır.
+func TestPluginsFromTheBrowser(t *testing.T) {
+	s := cockpit(t)
+	ask := func(method, path, body string) (m daemon.Message, code int) {
+		t.Helper()
+		r := do(t, s, method, path, body, nil)
+		if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
+			t.Fatal(err)
+		}
+		return m, r.StatusCode
+	}
+	m, code := ask("GET", "/api/plugins", "")
+	if code != http.StatusOK || len(m.Plugins) != 0 || filepath.Base(m.Workspace) != "plugins" {
+		t.Fatalf("empty = %d %+v", code, m)
+	}
+	dir := filepath.Join(m.Workspace, "p")
+	write := func(command string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"name":"p","env":["YOK_BOYLE"],"tools":[{"name":"t","description":"a\u202eb","command":["`+command+`"]}]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("true")
+	m, _ = ask("GET", "/api/plugins", "")
+	p := m.Plugins[0]
+	if p.Known || p.Enabled || p.Digest == "" || p.Tools[0].Description != "ab" || p.Tools[0].Command != "true" || strings.Join(p.NotGranted, "") != "YOK_BOYLE" {
+		t.Fatalf("new = %+v", p)
+	}
+	write("false")
+	for _, body := range []string{`{"digest":"` + p.Digest + `"}`, `{}`} {
+		if m, code := ask("POST", "/api/plugins/p/enable", body); code != http.StatusBadRequest || !strings.Contains(m.Error, "değişti") {
+			t.Errorf("stale enable = %d %+v", code, m)
+		}
+	}
+	m, _ = ask("GET", "/api/plugins", "")
+	if m.Plugins[0].Enabled {
+		t.Fatal("a plugin the user did not see was enabled")
+	}
+	m, code = ask("POST", "/api/plugins/p/enable", `{"digest":"`+m.Plugins[0].Digest+`"}`)
+	if p := m.Plugins[0]; code != http.StatusOK || !p.Enabled || p.NotGranted != nil || strings.Join(p.Unset, "") != "YOK_BOYLE" {
+		t.Errorf("enabled = %d %+v", code, p)
+	}
+	if m, code = ask("POST", "/api/plugins/p/disable", ""); code != http.StatusOK || m.Plugins[0].Enabled || !m.Plugins[0].Known {
+		t.Errorf("disabled = %d %+v", code, m)
+	}
+	if m, code = ask("POST", "/api/plugins/..%2Fx/enable", `{}`); code != http.StatusBadRequest {
+		t.Errorf("unknown = %d %+v", code, m)
 	}
 }
 

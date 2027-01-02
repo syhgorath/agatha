@@ -124,6 +124,20 @@ func (s *Server) handler() http.Handler {
 	api.HandleFunc("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
 		s.once(w, daemon.Message{Type: daemon.TypeProjects})
 	})
+	api.HandleFunc("GET /api/plugins", func(w http.ResponseWriter, r *http.Request) {
+		s.once(w, daemon.Message{Type: daemon.TypePlugins})
+	})
+	api.HandleFunc("POST /api/plugins/{name}/enable", func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Digest string `json:"digest"`
+		}
+		if decode(w, r, &b) {
+			s.once(w, daemon.Message{Type: daemon.TypePlugins, Op: daemon.OpPluginEnable, RecordID: r.PathValue("name"), Digest: b.Digest})
+		}
+	})
+	api.HandleFunc("POST /api/plugins/{name}/disable", func(w http.ResponseWriter, r *http.Request) {
+		s.once(w, daemon.Message{Type: daemon.TypePlugins, Op: daemon.OpPluginDisable, RecordID: r.PathValue("name")})
+	})
 	// Yol gövdede taşınır: adres, tarayıcı geçmişine ve loglara düşebilir.
 	api.HandleFunc("POST /api/folders", func(w http.ResponseWriter, r *http.Request) {
 		var b struct {
