@@ -25,6 +25,9 @@ type runner func(ctx context.Context, prompt string) (*engine.Result, error)
 
 func (r runner) Run(ctx context.Context, p string) (*engine.Result, error) { return r(ctx, p) }
 
+// StopJob, yalnızca 1 numaralı iş varmış gibi davranır.
+func (r runner) StopJob(id int) bool { return id == 1 }
+
 // cockpit, iki kez onay isteyip verilen kararları yanıt olarak dönen
 // oturumlar çalıştıran bir daemon ve ona bağlı bir kokpit açar.
 func cockpit(t *testing.T) *Server {
@@ -402,5 +405,21 @@ func TestBoardReachesTheDaemon(t *testing.T) {
 	next(t, sc, daemon.TypeStarted)
 	if m, _ := next(t, sc, daemon.TypeStarted); m.Op != daemon.OpPlanRun || m.RecordID != "p1" || strings.Join(m.Args, "") != "t1" {
 		t.Errorf("started = %+v", m)
+	}
+}
+
+func TestStopJobFromTheBrowser(t *testing.T) {
+	s := cockpit(t)
+	r := do(t, s, "POST", "/api/sessions", `{"prompt":"görev","workspace":"/ws"}`, nil)
+	m, _ := next(t, bufio.NewScanner(r.Body), daemon.TypeStarted)
+	for path, want := range map[string]int{
+		m.SessionID + "/jobs/1/stop": http.StatusOK,
+		m.SessionID + "/jobs/2/stop": http.StatusNotFound,
+		m.SessionID + "/jobs/x/stop": http.StatusNotFound,
+		"yok/jobs/1/stop":            http.StatusNotFound,
+	} {
+		if r := do(t, s, "POST", "/api/sessions/"+path, "", nil); r.StatusCode != want {
+			t.Errorf("%s = %d, want %d", path, r.StatusCode, want)
+		}
 	}
 }

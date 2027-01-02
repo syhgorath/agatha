@@ -51,6 +51,12 @@
 > - Konuşmanın tamamında aranmaz: yalnızca ilk istek, klasör adı ve model.
 > - Plan ve konsey isteğine eklenen dosya listesi artık başlıkta ve aramada görünmez.
 
+> **Uygulama notu (Faz 6l — arka plan işleri):** [`internal/web/static/jobs.js`](../../internal/web/static/jobs.js), `JobsChanged` olayı, `stop_job` isteği.
+>
+> - Bir iş başlayınca ya da bitince çalışanların tamamı yeniden gönderilir. Daemon yalnızca son listeyi saklar; olay sınırına takılmaz ve sonradan bağlanan da görür.
+> - Olay veritabanına yazılmaz: işler oturumla birlikte kapanır, eski oturumda gösterilecek iş yoktur.
+> - Komutlar gönderilmeden önce maskelenir.
+
 > **Uygulama notu (Faz 6b — tanı ve paketleme):** [`cmd/agentd/doctor.go`](../../cmd/agentd/doctor.go), [`cmd/agentd/service.go`](../../cmd/agentd/service.go), [`Makefile`](../../Makefile).
 >
 > - `agentd doctor` yalnızca okur: dizin ya da veritabanı oluşturmaz, modele istek göndermez, MCP sunucularını ve SSH bağlantılarını başlatmaz. Anthropic'e hiç istek atmaz. Çalışmayı engelleyen sorunda çıkış kodu 1'dir, uyarıda 0.

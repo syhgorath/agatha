@@ -22,7 +22,7 @@
 //
 // İstemci koparsa oturum sürer; "attach" ile yeniden bağlanılır. Tek
 // seferlik istekler: "list", "cancel", "history", "diff", "archive", "unarchive",
-// "delete", "models", "projects", "folders".
+// "delete", "stop_job", "models", "projects", "folders".
 package daemon
 
 import (
@@ -52,6 +52,7 @@ const (
 	TypeArchive   = "archive"   // listeden kaldır; session_id boşsa bitenlerin hepsi
 	TypeUnarchive = "unarchive" // listeye geri getir
 	TypeDelete    = "delete"    // bütün kayıtlarıyla kalıcı olarak sil
+	TypeStopJob   = "stop_job"  // çalışan oturumun job_id numaralı arka plan işini durdur
 	TypeResume    = "resume"    // kesilmiş oturumu kayıtlı geçmişinden sürdür (Faz 3b)
 	// Yeni görev formu; yanıtın türü de budur.
 	TypeModels   = "models"   // seçilebilecek modeller; model: varsayılan
@@ -110,6 +111,8 @@ type Message struct {
 	ReadOnly  bool   `json:"read_only,omitempty"`
 	MaxSteps  int    `json:"max_steps,omitempty"`
 	Goal      string `json:"goal,omitempty"` // oturum bu komut geçmeden bitmez; resume'da kayıtlı hedef geçerlidir
+
+	JobID int `json:"job_id,omitempty"` // stop_job
 
 	// Op, plan ya da konsey işlemidir; RecordID üzerinde çalıştığı kayıttır.
 	// Son mesajda ikisi, açılacak kaydı gösterir.

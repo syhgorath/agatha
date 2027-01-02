@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/syhgorath/agatha/internal/events/types"
 	"github.com/syhgorath/agatha/internal/security"
 )
 
@@ -231,5 +232,77 @@ func TestBackgroundJobHasNoInput(t *testing.T) {
 	jobStart = 10 * time.Second
 	if out, err := b.Execute(context.Background(), args("cat; echo bitti", "background", true)); err != nil || !strings.Contains(out, "finished immediately") {
 		t.Errorf("out=%q err=%v", out, err)
+	}
+}
+
+// Kokpit çalışan işleri görür ve durdurur; model de işi kimin durdurduğunu öğrenir.
+func TestUserSeesAndStopsJobs(t *testing.T) {
+	b := jobTool(t)
+	lists := make(chan []types.Job, 20)
+	b.Jobs.Changed = func(running []types.Job) { lists <- running }
+	lines := make(chan string, 20)
+	b.Jobs.Output = func(int) func(string, bool) { return func(text string, _ bool) { lines <- text } }
+	next := func(want string) {
+		t.Helper()
+		select {
+		case l := <-lists:
+			var ids []string
+			for _, j := range l {
+				ids = append(ids, strconv.Itoa(j.ID)+" "+j.Command)
+			}
+			if got := strings.Join(ids, ", "); got != want || l == nil {
+				t.Fatalf("running = %q (nil %v), want %q", got, l == nil, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no change; want %q", want)
+		}
+	}
+	for _, c := range []string{"sleep 60", "sleep 61"} {
+		if _, err := b.Execute(context.Background(), args(c, "background", true)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next("1 sleep 60")
+	next("1 sleep 60, 2 sleep 61")
+	if !b.Jobs.Stop(1) {
+		t.Fatal("job 1 was not found")
+	}
+	next("2 sleep 61")
+	for l := ""; l != "[durduruldu]"; {
+		select {
+		case l = <-lines:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the output does not say that the job was stopped")
+		}
+	}
+	if out := read(t, b.Jobs, `{"id":1}`); !strings.Contains(out, "status: stopped by the user") {
+		t.Errorf("model sees %q", out)
+	}
+	if b.Jobs.Stop(3) || b.Jobs.Stop(0) {
+		t.Error("unknown job reported as stopped")
+	}
+	// Kendiliğinden biten iş listeden düşer; geç kalan düğme onu "durduruldu" yapmaz.
+	if _, err := b.Execute(context.Background(), args("exit 3", "background", true)); err == nil {
+		t.Error("failed job reported as success")
+	}
+	next("2 sleep 61, 3 exit 3")
+	next("2 sleep 61")
+	if !b.Jobs.Stop(3) || !strings.Contains(read(t, b.Jobs, `{"id":3}`), "exited with code 3") {
+		t.Errorf("finished job = %q", read(t, b.Jobs, `{"id":3}`))
+	}
+}
+
+// İş daha başlangıç beklemesindeyken durdurulursa modele hata olarak görünmez.
+func TestStopWhileTheJobIsStarting(t *testing.T) {
+	b := jobTool(t)
+	jobStart = 20 * time.Second
+	b.Jobs.Changed = func(running []types.Job) {
+		if len(running) == 1 {
+			go b.Jobs.Stop(1)
+		}
+	}
+	out, err := b.Execute(context.Background(), args("sleep 60", "background", true))
+	if err != nil || !strings.Contains(out, "status: stopped by the user") {
+		t.Errorf("start = %q %v", out, err)
 	}
 }

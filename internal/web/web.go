@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -183,6 +184,10 @@ func (s *Server) handler() http.Handler {
 	})
 	api.HandleFunc("POST /api/sessions/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		s.once(w, daemon.Message{Type: daemon.TypeCancel, SessionID: r.PathValue("id")})
+	})
+	api.HandleFunc("POST /api/sessions/{id}/jobs/{job}/stop", func(w http.ResponseWriter, r *http.Request) {
+		job, _ := strconv.Atoi(r.PathValue("job")) // 0: böyle bir iş yoktur
+		s.once(w, daemon.Message{Type: daemon.TypeStopJob, SessionID: r.PathValue("id"), JobID: job})
 	})
 
 	mux := http.NewServeMux()

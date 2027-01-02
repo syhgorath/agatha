@@ -33,6 +33,11 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: 15rem minma
 nav, #work { border-right: 1px solid var(--line); overflow-y: auto; padding: 1rem; }
 #output { display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
 #terminal { flex: 1; overflow: auto; margin: 0; padding: 0 1rem 1rem; font-size: .8rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+#jobs { border-bottom: 1px solid var(--line); padding: 0 1rem .6rem; max-height: 40%; overflow-y: auto; flex-shrink: 0; }
+#jobs h2 { padding: .6rem 0 .3rem; }
+.job { display: flex; align-items: flex-start; justify-content: space-between; gap: .8rem; margin-bottom: .4rem; }
+.job code { font-size: .8rem; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; padding-top: .3rem; }
+.job button { font-size: .85rem; padding: .2rem .6rem; flex-shrink: 0; }
 pre, code, #workspace { font-family: ui-monospace, Menlo, monospace; }
 button { font: inherit; padding: .4rem .8rem; border-radius: 5px; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }

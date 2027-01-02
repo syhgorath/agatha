@@ -115,9 +115,9 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 			return nil, "", nil, err
 		}
 		if resume != nil {
-			return resumeRunner{sess.Engine, resume.Messages}, sess.Workspace, sess.Close, nil
+			return resumeRunner{sess, resume.Messages}, sess.Workspace, sess.Close, nil
 		}
-		return sess.Engine, sess.Workspace, sess.Close, nil
+		return sess, sess.Workspace, sess.Close, nil
 	}
 
 	srv, err := daemon.Listen(daemon.Config{SocketPath: *socket, Build: build, Board: boardFunc(svc), Store: st, Logger: logger,
@@ -168,12 +168,12 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 // resumeRunner, daemon'ın Run çağrısını kayıtlı geçmişle Resume'a çevirir;
 // prompt ek talimattır.
 type resumeRunner struct {
-	eng     *engine.Engine
+	*agent.Session
 	history []llm.Message
 }
 
 func (r resumeRunner) Run(ctx context.Context, prompt string) (*engine.Result, error) {
-	return r.eng.Resume(ctx, r.history, prompt)
+	return r.Engine.Resume(ctx, r.history, prompt)
 }
 
 // runSubmit, isteği daemon'a gönderir ve oturumu izler.
