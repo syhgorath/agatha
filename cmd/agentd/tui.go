@@ -23,6 +23,7 @@ Bölünmüş ekran: solda sohbet, sağda ajanın çalıştırdığı komutların
   Enter       isteği gönder ya da kartı yanıtla (a, d, s, e ... yazıp Enter)
   Tab         sohbet ile terminal arasında geç
   PgUp/PgDn   kaydır (kart açıkken kartı)
+  /hedef      kalıcı hedefi göster; "/hedef go test ./..." koyar, "/hedef kapat" kaldırır
   Ctrl-C      çalışan isteği durdur; boştayken çık
 
 Bayraklar:
@@ -40,6 +41,7 @@ func runTUI(ctx context.Context, args []string, env runEnv) int {
 	workspace := fl.String("workspace", ".", "çalışma dizini (workspace root)")
 	maxSteps := fl.Int("max-steps", 0, "istek başına en fazla model çağrısı; 0: 15, dosyalar değişmeye devam ettikçe 45 adıma kadar uzar")
 	readOnly := fl.Bool("read-only", false, "yalnızca okuma araçları (edit_file ve bash_exec kapalı)")
+	goal := fl.String("goal", "", "kalıcı hedef: istek bu komut geçmeden bitmez, ör. \"go test ./...\" (onay sorulmadan çalışır)")
 	resumeID := fl.String("resume", "", "kesilmiş (paused/failed) oturumu sürdür")
 	if err := fl.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -58,7 +60,7 @@ func runTUI(ctx context.Context, args []string, env runEnv) int {
 		return code
 	}
 	defer svc.Close()
-	resume, code := common.loadResume(ctx, svc, fl, *resumeID, workspace, readOnly)
+	resume, code := common.loadResume(ctx, svc, fl, *resumeID, workspace, readOnly, goal)
 	if code != 0 {
 		return code
 	}
@@ -69,7 +71,7 @@ func runTUI(ctx context.Context, args []string, env runEnv) int {
 	hub.Subscribe(bus)
 	o := common.options(svc)
 	o.SessionID, o.Workspace, o.MaxSteps, o.ReadOnly = newSessionID(), *workspace, *maxSteps, *readOnly
-	o.Approver, o.Bus, o.Terminal = hub, bus, hub.Terminal
+	o.Approver, o.Bus, o.Terminal, o.Goal = hub, bus, hub.Terminal, *goal
 	if resume != nil {
 		o.SessionID = resume.ID
 	}
@@ -85,6 +87,10 @@ func runTUI(ctx context.Context, args []string, env runEnv) int {
 		hub.Note("Oturum " + resume.ID + " yüklendi; yazdığın ek talimatla sürer.")
 	}
 	run := func(ctx context.Context, prompt string) (string, string, error) {
+		if cmd, ok := strings.CutPrefix(prompt, "/hedef"); ok && (cmd == "" || cmd[0] == ' ') {
+			answer, err := goalCommand(sess.Engine, strings.TrimSpace(cmd))
+			return answer, "", err
+		}
 		var res *engine.Result
 		var err error
 		if resume != nil {
@@ -106,4 +112,21 @@ func runTUI(ctx context.Context, args []string, env runEnv) int {
 	}
 	fmt.Fprintf(env.stderr, "Oturum %s kapandı. Yarıda kaldıysa: agentd tui --resume %s\n", o.SessionID, o.SessionID)
 	return 0
+}
+
+// goalCommand, kokpitteki /hedef satırını işler; modele gitmez.
+func goalCommand(eng *engine.Engine, arg string) (string, error) {
+	switch arg {
+	case "":
+		if g := eng.Goal(); g != "" {
+			return "Hedef: `" + g + "`", nil
+		}
+		return "Hedef yok. Koymak için: /hedef go test ./...", nil
+	case "kapat":
+		return "Hedef kaldırıldı.", eng.SetGoal("")
+	}
+	if err := eng.SetGoal(arg); err != nil {
+		return "", err
+	}
+	return "Hedef kondu: `" + arg + "`. Sonraki istek bu komut geçmeden bitmez; komut onay sorulmadan çalışır.", nil
 }

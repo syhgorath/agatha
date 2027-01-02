@@ -220,6 +220,12 @@ func (s *Store) SetSessionStatus(ctx context.Context, id, status string) error {
 	return nil
 }
 
+// SetSessionGoal, oturumun kalıcı hedefini yazar; "" kaldırır.
+func (s *Store) SetSessionGoal(ctx context.Context, id, goal string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET goal = ? WHERE id = ?`, goal, id)
+	return err
+}
+
 // SessionStatus, oturumun durumunu döner.
 func (s *Store) SessionStatus(ctx context.Context, id string) (string, error) {
 	var st string
@@ -592,6 +598,7 @@ var ErrNotResumable = errors.New("session cannot be resumed")
 type ResumeInfo struct {
 	SessionInfo
 	ReadOnly bool
+	Goal     string // kalıcı hedef komutu; "" yok
 	Messages []llm.Message
 }
 
@@ -603,8 +610,8 @@ func (s *Store) LoadForResume(ctx context.Context, id string, alive func(pid int
 	var created, updated string
 	var ro int
 	err := s.db.QueryRowContext(ctx, `SELECT id, status, workspace_path, model_profile, created_at, updated_at,
-		COALESCE(owner_pid, 0), COALESCE(owner_started, ''), read_only FROM sessions WHERE id = ?`, id).Scan(
-		&ri.ID, &ri.Status, &ri.Workspace, &ri.Model, &created, &updated, &ri.OwnerPID, &ri.OwnerStarted, &ro)
+		COALESCE(owner_pid, 0), COALESCE(owner_started, ''), read_only, goal FROM sessions WHERE id = ?`, id).Scan(
+		&ri.ID, &ri.Status, &ri.Workspace, &ri.Model, &created, &updated, &ri.OwnerPID, &ri.OwnerStarted, &ro, &ri.Goal)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ri, fmt.Errorf("%w: no session %s", ErrNotResumable, id)
 	}

@@ -49,8 +49,8 @@ func TestOpenAppliesPragmasAndMigrations(t *testing.T) {
 	defer s2.Close()
 	var n int
 	s2.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&n)
-	if n != 6 {
-		t.Fatalf("schema_migrations rows = %d, want 6", n)
+	if n != 7 {
+		t.Fatalf("schema_migrations rows = %d, want 7", n)
 	}
 }
 

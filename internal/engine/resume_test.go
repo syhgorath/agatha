@@ -20,6 +20,7 @@ type memRecorder struct {
 	created  []store.Session
 	claims   []string
 	claimErr error
+	goal     string
 }
 
 func (m *memRecorder) CreateSession(_ context.Context, s store.Session) error {
@@ -43,6 +44,10 @@ func (m *memRecorder) SaveMessages(_ context.Context, _ string, msgs []llm.Messa
 func (m *memRecorder) ClaimSession(_ context.Context, id string, _ int, _ string) error {
 	m.claims = append(m.claims, id)
 	return m.claimErr
+}
+func (m *memRecorder) SetSessionGoal(_ context.Context, _, goal string) error {
+	m.goal = goal
+	return nil
 }
 func (m *memRecorder) last() []llm.Message { return m.saves[len(m.saves)-1] }
 

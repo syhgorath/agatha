@@ -135,7 +135,7 @@ Geri almadan önce mevcut hal de yedeklenir; geri almanın kendisi de aynı yoll
 
 Bağlam penceresi `--context-tokens` ile verilir (varsayılan 8192). Ollama kullanıyorsanız sunucunun penceresini de aynı değere ayarlayın (`OLLAMA_CONTEXT_LENGTH=8192 ollama serve`); aksi halde Ollama daha küçük bir pencereyle çalışıp bağlamı sessizce kesebilir. Ajan ilk model çağrısından sonra sunucunun gerçek penceresini sorar (Ollama `/api/ps`, llama.cpp `llama-server` `/props`); sunucununki daha küçükse uyarır ve sıkıştırmayı ona göre yapar.
 
-Model boş bir yanıt verirse (ne metin ne araç çağrısı; düşünme modellerinde, ör. `qwen3`, görülür) ajan en fazla 3 kez yeniden dener, yine boşsa oturumu hata ile bitirir. Aynı araç çağrısı aynı hatayla ikinci kez dönerse modele yaklaşımını değiştirmesi söylenir, üçüncüde oturum durur (arada başarılı bir değişiklik sayacı sıfırlar). Bir değişiklik (`edit_file`, onaylı komut) başarısız olduktan sonra gelen metin cevabı bir kez sorgulanır: model ya düzeltir ya da neyin bitmediğini açıkça söyler.
+Model boş bir yanıt verirse (ne metin ne araç çağrısı; düşünme modellerinde, ör. `qwen3`, görülür) ajan en fazla 3 kez yeniden dener, yine boşsa oturumu hata ile bitirir. Aynı araç çağrısı aynı hatayla ikinci kez dönerse modele yaklaşımını değiştirmesi söylenir, üçüncüde oturum durur (arada başarılı bir değişiklik sayacı sıfırlar). Başarılı bir çağrı arada hiçbir şey değişmeden aynı sonuçla yinelenirse modele bunun yararsız olduğu söylenir; oturum durmaz. Bir değişiklik (`edit_file`, onaylı komut) başarısız olduktan sonra gelen metin cevabı bir kez sorgulanır: model ya düzeltir ya da neyin bitmediğini açıkça söyler.
 
 Model sunucusuna giden istek geçici bir hatayla (429, 5xx, bağlantı reddi/kopması, zaman aşımı) başarısız olursa 1 sn ve 3 sn arayla en fazla 3 kez denenir; sunucu `Retry-After` gönderirse (en fazla 60 sn) ona uyulur, Ctrl+C beklemeyi keser. Art arda 3 başarısız denemeden sonra devre kesici açılır ve 60 sn boyunca sunucuya gidilmeden hemen hata dönülür (daemon'da tüm oturumlar aynı kesiciyi paylaşır); oturum `failed` olur ve `--resume` ile sürdürülebilir.
 
@@ -214,6 +214,14 @@ Uzak Linux makinelerinde komut çalıştırmak için `~/.agentd/nodes.json` (env
 Ajan o zaman `remote_exec` aracını görür; **uzak makinedeki her komut onayına gelir**, kart makineyi ve dizini gösterir. Bağlantıyı bilgisayarındaki `ssh` kurar: `~/.ssh/config`, ssh-agent ve anahtarların geçerlidir, parola sorulmaz. Makineye önce bir kez kendin `ssh` ile bağlanıp kimliğini doğrulamalısın; tanınmayan ya da kimliği değişmiş makineye bağlanılmaz. `workspaces` boşsa makine her projede görünür. Dosyalar kopyalanmaz: `edit_file` yalnızca yerel dosyaları değiştirir.
 
 Bir istek 15 model çağrısı yapabilir; dosyalar değişmeye devam ettikçe bu sınır 45'e kadar uzar. `--max-steps` verirsen o sayı kesindir.
+
+**Kalıcı hedef.** Uzun bir işin yarıda bırakılmaması için bir komut verebilirsin; oturum o komut geçmeden bitmez:
+
+```bash
+agentd --goal "go test ./..." "düşen testleri düzelt"
+```
+
+Model her "bitti" dediğinde komut çalışır. Geçmezse çıktısı modele gider ve iş sürer. Sınır 120 adım ve token bütçesidir; model üç denemede hiçbir şey değiştirmezse oturum durur. Hedef oturumla birlikte saklanır, `--resume` aynı hedefle sürer. Kokpitte `/hedef go test ./...` ile konur, `/hedef kapat` ile kaldırılır; web'de görev formunda "Hedef komutu" alanı vardır. Komutu sen yazdığın için her seferinde onay sorulmaz; engelli komutlar yine çalışmaz. Komut yalnızca verdiğin şeyi denetler: model testi değiştirerek de geçirebilir, düzenleme kartlarına bakmayı bırakma.
 
 Oturum başına token bütçesi `--token-budget` ile verilir (env `AGENTD_TOKEN_BUDGET`, 0: sınırsız). Vermezsen yalnızca yerel model kullanılırken 200000, uzak bir modele gidebilen oturumda 100000'dir: yerelde token ücretsizdir, bedeli süredir ve bellek kullanımını değiştirmez. Her çağrıda sağlayıcının bildirdiği ile yerel tahminin büyüğü sayılır; bir sonraki çağrı bütçeyi aşacaksa yapılmaz ve oturum durur (`--resume` ile yeni bütçeyle sürdürülebilir). Bir alt ajan ya da plan görevi en fazla `--subagent-tokens` kadar harcar (varsayılan 30000, en az 3000, env `AGENTD_SUBAGENT_TOKENS`); bu, oturum bütçesini aşamaz, sohbetten başlatılan alt ajan ayrıca kalan bütçenin en fazla %30'unu alır. Sağlayıcı ile tahmin %5'ten fazla ayrışırsa audit'e bir kez `token_usage_drift` yazılır.
 

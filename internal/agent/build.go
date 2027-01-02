@@ -48,7 +48,8 @@ type Options struct {
 	Model    string
 	Timeout  time.Duration
 	MaxSteps int
-	ReadOnly bool // true: edit_file ve bash_exec kapalı
+	Goal     string // doluysa oturum bu komut geçmeden bitmez
+	ReadOnly bool   // true: edit_file ve bash_exec kapalı
 
 	ContextTokens   int    // modelin bağlam penceresi; 0: sıkıştırma kapalı
 	ReasoningEffort string // none|low|medium|high; "": gönderilmez (sunucu varsayılanı)
@@ -132,7 +133,7 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 		SessionID: o.SessionID, ParentID: o.ParentID, Workspace: root, Provider: "openai-compatible",
 		MaxSteps: o.MaxSteps, Model: o.Model, Approver: o.Approver, Audit: o.Audit,
 		Redactor: NewRedactor(o.APIKey, o.Strong), Tag: o.Tag,
-		OwnerPID: os.Getpid(), Logger: o.Logger, ReadOnly: o.ReadOnly,
+		OwnerPID: os.Getpid(), Logger: o.Logger, ReadOnly: o.ReadOnly, Goal: strings.TrimSpace(o.Goal),
 	}
 	cfg.OwnerStarted, _ = proc.StartTime(cfg.OwnerPID)
 	cfg.ContextTokens = o.ContextTokens
