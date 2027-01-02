@@ -80,15 +80,8 @@ func runRollback(ctx context.Context, args []string, env runEnv) int {
 	}
 
 	if !*yes {
-		if !env.interactive {
-			fmt.Fprintln(env.stderr, "terminal yok; onaylamak için --yes kullanın")
-			return 2
-		}
-		fmt.Fprintf(env.stderr, "Workspace %s checkpoint'ine döndürülecek; o andan sonraki değişiklikler geri alınacak (mevcut hal önce yedeklenir). Devam edilsin mi? [e/H] > ", ref)
-		line, _ := bufio.NewReader(env.stdin).ReadString('\n')
-		if a := strings.ToLower(strings.TrimSpace(line)); a != "e" && a != "evet" && a != "y" && a != "yes" {
-			fmt.Fprintln(env.stderr, "iptal edildi")
-			return 1
+		if code := confirm(env, fmt.Sprintf("Workspace %s checkpoint'ine döndürülecek; o andan sonraki değişiklikler geri alınacak (mevcut hal önce yedeklenir). Devam edilsin mi?", ref)); code != 0 {
+			return code
 		}
 	}
 
@@ -112,5 +105,20 @@ func runRollback(ctx context.Context, args []string, env runEnv) int {
 		fmt.Fprintf(env.stdout, "geri alındı (%d yol): %s\n", len(paths), strings.Join(paths, ", "))
 	}
 	fmt.Fprintln(env.stdout, "geri almadan önceki hal yedeklendi:", backup)
+	return 0
+}
+
+// confirm, soruyu terminalde sorar; kullanıcı onaylarsa 0, yoksa çıkış kodunu döner.
+func confirm(env runEnv, question string) int {
+	if !env.interactive {
+		fmt.Fprintln(env.stderr, "terminal yok; onaylamak için --yes kullanın")
+		return 2
+	}
+	fmt.Fprint(env.stderr, question+" [e/H] > ")
+	line, _ := bufio.NewReader(env.stdin).ReadString('\n')
+	if a := strings.ToLower(strings.TrimSpace(line)); a != "e" && a != "evet" && a != "y" && a != "yes" {
+		fmt.Fprintln(env.stderr, "iptal edildi")
+		return 1
+	}
 	return 0
 }

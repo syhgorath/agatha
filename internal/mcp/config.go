@@ -172,28 +172,3 @@ func (c *Config) ForWorkspace(root string) []ServerConfig {
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
-
-// baseEnv, her sunucuya geçen temel ortam değişkenleridir.
-var baseEnv = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ"}
-
-// environ, sunucunun ortamını kurar; getenv agentd'nin ortamıdır. Eksik
-// geçirme değişkenlerinin adlarını da döner.
-func (s ServerConfig) environ(getenv func(string) (string, bool)) (env []string, missing []string) {
-	for _, k := range baseEnv {
-		if v, ok := getenv(k); ok {
-			env = append(env, k+"="+v)
-		}
-	}
-	for _, e := range s.Env {
-		if strings.Contains(e, "=") {
-			env = append(env, e)
-			continue
-		}
-		if v, ok := getenv(e); ok {
-			env = append(env, e+"="+v)
-		} else {
-			missing = append(missing, e)
-		}
-	}
-	return env, missing
-}

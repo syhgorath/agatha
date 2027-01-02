@@ -2,7 +2,7 @@
 
 Go ile yazılan, tek ikili dosya (single binary) olarak dağıtılan, yerel ve bulut modelleri birlikte kullanabilen otonom kodlama ajanı ve orkestrasyon platformu.
 
-> **Durum: Faz 6** (web kokpiti, paketleme ve macOS uygulaması hazır; eklenti SDK'sı yazılmadı). ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
+> **Durum: Faz 6** (web kokpiti, paketleme, macOS uygulaması ve eklentiler hazır). ReAct ajanı çalışma dizinine hapsedilmiş `read_file`, `list_dir`, `edit_file` ve `bash_exec` araçlarıyla çalışır. Salt okunur komutlar (`ls`, `cat`, `git status` …) hemen çalışır; dosya değişiklikleri ve diğer komutlar terminalde onay ister, denylist'teki komutlar (`rm -rf /`, `sudo` …) hiç sorulmadan reddedilir. Araç çıktılarındaki sırlar modele gitmeden maskelenir ve tüm araç çağrıları `~/.agentd/audit.jsonl` dosyasına yazılır. Oturumlar, araç çağrıları ve onaylar `~/.agentd/agatha.db` (SQLite) dosyasına kaydedilir. Workspace bir git deposundaysa her değişiklik adımından önce checkpoint alınır; bir değişiklik yazılamaz ya da kaydedilemezse o adım otomatik geri alınır. Onay 30 dakika içinde verilmezse oturum duraklatılır. Uzun araç çıktıları kırpılır (tam hali `~/.agentd/logs` altında), bağlam penceresinin %75'ine gelince eski adımlar özetlenir; workspace kökündeki `AGENT.md` proje notu olarak modele verilir.
 
 ## Hızlı başlangıç
 
@@ -123,6 +123,36 @@ chmod 600 ~/.agentd/mcp.json
 ```
 
 Araçlar modele `mcp__<sunucu>__<araç>` adıyla sunulur; onay kartında `mcp:<sunucu>:<araç>` görünür. `tools` verilirse yalnızca listelenen araçlar açılır (sunucu sonradan araç eklese de kendiliğinden açılmaz; küçük modeller az araçla daha iyi seçer); verilmezse sunucunun tüm araçları. `allow` listesindeki araçlar onaysız çalışır (`"*"`: hepsi), `deny` listesindekiler modele hiç gösterilmez, diğerleri her çağrıda onay ister (`s` yalnızca o aracı kapsar). Salt okunur oturumda yalnızca `allow` listesindeki araçlar açılır. Sunucuya yalnızca `PATH`, `HOME` gibi temel ortam değişkenleri ve `env`'de adı verilenler geçer (`"AD=değer"` doğrudan değer atar); model API anahtarları geçmez. Araç çıktısı ve açıklaması redakte edilir, çıktı güvenilmez veri zarfıyla verilir. Yapılandırma yalnızca kullanıcının kendi dosyasından okunur (workspace içindeki bir dosyadan asla); dosya başkalarınca yazılabiliyorsa agentd açılmaz. İstemci MCP `2026-07-28` (`server/discover`) ve eski `initialize` el sıkışmasını (`2025-11-25` ve öncesi) konuşur.
+
+Eklentiler: ajana kendi aracını eklemenin en kısa yolu. Eklenti, `~/.agentd/plugins/<ad>/` altında bir `plugin.json` ve herhangi bir dilde yazılmış bir programdır (dizin: env `AGENTD_PLUGINS_DIR`, bayrak `--plugins-dir`). Çalışan bir örnekle başla:
+
+```bash
+./bin/agentd plugin new hava                                # örnek eklentiyi oluşturur ve açar
+./bin/agentd plugin run hava selamla '{"isim": "Ayşe"}'     # aracı modelsiz dener
+./bin/agentd plugin list                                    # eklentiler, araçları, izinleri ve sorunları
+```
+
+```json
+{
+  "name": "hava",
+  "env": ["HAVA_ANAHTARI"],
+  "tools": [
+    {
+      "name": "hava_durumu",
+      "description": "Bir şehrin güncel hava durumunu döner",
+      "command": ["python3", "hava.py"],
+      "params": {
+        "sehir": "Şehir adı",
+        "gun": {"type": "integer", "description": "Kaç gün sonrası", "optional": true}
+      }
+    }
+  ]
+}
+```
+
+Program parametreleri standart girdiden JSON olarak alır, yazdırdığı metin modele gider; sıfırdan farklı çıkış kodu hatadır. Parametre kısaca açıklamasıyla yazılırsa zorunlu metindir; uzun yazımda `type` `string`, `integer`, `number` ya da `boolean` olur, metinde `enum` verilebilir. Hatalı argümanla program çalıştırılmaz. Program eklentinin klasöründe çalışır, projenin yolu `AGENTD_WORKSPACE` değişkenindedir; klasördeki bir programı doğrudan çalıştırmak için `"./ad"` yazılır. Süre sınırı 30 saniyedir (`timeout_sec`, en fazla 600); program bitince alt süreçleri de durdurulur.
+
+Başka bir klasördeki eklenti `agentd plugin add <klasör>` ile kopyalanıp kurulur, `enable`, `disable` ve `remove` ile yönetilir. Değişiklikler sonraki oturumda geçerli olur, daemon'ı yeniden başlatmak gerekmez. Eklenti programları kullanıcının yetkileriyle çalışır; yalnızca güvendiğin eklentiyi kur. `plugin.json` hiçbir yetki veremez, kararlar kullanıcınındır ve `~/.agentd/plugins/plugins.json`'da durur: elle konan klasör `enable` edilene kadar kapalıdır; her çağrı onay ister (onay kartında `plugin:<eklenti>:<araç>`), onaysız çalışacak araçlar `--allow arac1,arac2` ile seçilir ve eklenti yenilenince bu izin sıfırlanır; `--workspaces` eklentiyi belirli projelerle sınırlar. Programa yalnızca temel ortam değişkenleri ve kurarken onaylanan `env` adları geçer, model API anahtarları geçmez. Çıktı redakte edilir ve güvenilmez veri zarfıyla verilir. Salt okunur oturumda yalnızca onaysız izinli araçlar açılır, alt ajanlar eklenti kullanamaz.
 
 Değişiklikleri sonradan geri almak için:
 
@@ -261,7 +291,7 @@ Her faz, kendi eval kapısı geçilmeden bir sonrakine geçmez (ayrıntı: [docs
 | 3 | Çıktı kırpma, otomatik sıkıştırma, MCP istemcisi | E07–E08 |
 | 4 | Alt ajanlar, git worktree, DAG planlayıcı, konsey modu, TUI | E09 |
 | 5 | Uzak SSH düğüm havuzu, akıllı model yönlendirici | E10 |
-| 6 | Web kokpiti, eklenti SDK'sı, tek ikili paketleme, canlı model eval'leri | E01–E10 |
+| 6 | Web kokpiti, eklentiler, tek ikili paketleme, canlı model eval'leri | E01–E10 |
 
 ## Belgeler
 

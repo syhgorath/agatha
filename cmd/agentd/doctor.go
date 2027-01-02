@@ -19,6 +19,7 @@ import (
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/mcp"
 	"github.com/syhgorath/agatha/internal/node"
+	"github.com/syhgorath/agatha/internal/plugin"
 	"github.com/syhgorath/agatha/internal/store"
 )
 
@@ -207,6 +208,25 @@ func (c *commonFlags) checkFiles(ctx context.Context, r *report) {
 		}
 		if missing == 0 {
 			r.ok("MCP yapılandırması: %d sunucu (denemek için: agentd mcp list)", len(m.Servers))
+		}
+	}
+
+	if list, err := plugin.Load(*c.pluginsDir); err != nil {
+		r.fail("eklentiler okunamıyor", err.Error())
+	} else {
+		on, broken := 0, 0
+		for _, p := range list {
+			if !p.Enabled {
+				continue
+			}
+			on++
+			if p.Problem != nil {
+				broken++
+				r.warn(fmt.Sprintf("eklenti %q kullanılamaz", p.Name), p.Problem.Error())
+			}
+		}
+		if on > 0 && broken == 0 {
+			r.ok("eklentiler: %d açık (ayrıntı: agentd plugin list)", on)
 		}
 	}
 
