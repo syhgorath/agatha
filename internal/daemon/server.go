@@ -188,6 +188,8 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		} else {
 			reply(Message{Type: TypeError, Code: ErrCodeNotFound, Error: "no running session " + first.SessionID})
 		}
+	case TypeStopJob:
+		reply(s.stopJob(first))
 	case TypeBoard:
 		m, err := s.board(ctx, first)
 		if err != nil {
@@ -274,6 +276,17 @@ func (s *Server) approve(m Message, reply func(Message)) {
 	reply(Message{Type: TypeOK})
 }
 
+// stopJob, çalışan oturumun bir arka plan işini durdurur; oturum sürer.
+func (s *Server) stopJob(m Message) Message {
+	if ss := s.get(m.SessionID); ss != nil {
+		if r, ok := ss.runner.(interface{ StopJob(id int) bool }); ok && r.StopJob(m.JobID) {
+			s.cfg.Logger.Info("arka plan işini kullanıcı durdurdu", "session", ss.id, "job", m.JobID)
+			return Message{Type: TypeOK, SessionID: ss.id}
+		}
+	}
+	return Message{Type: TypeError, Code: ErrCodeNotFound, Error: fmt.Sprintf("no background job %d in session %s", m.JobID, m.SessionID)}
+}
+
 func (s *Server) board(ctx context.Context, req Message) (Message, error) {
 	if s.cfg.Board == nil || req.Workspace == "" {
 		return Message{}, errors.New("workspace is required and the daemon must support plans")
@@ -345,7 +358,7 @@ func (s *Server) start(ctx context.Context, req Message) (*session, error) {
 	}
 
 	bus := events.NewBus()
-	for _, k := range []types.Kind{types.KindStateChanged, types.KindToolCallRequested, types.KindContextCompacted, types.KindNodeStatusChanged, types.KindTokensUsed} {
+	for _, k := range []types.Kind{types.KindStateChanged, types.KindToolCallRequested, types.KindContextCompacted, types.KindNodeStatusChanged, types.KindTokensUsed, types.KindJobsChanged} {
 		bus.Subscribe(k, func(_ context.Context, ev types.Envelope) error {
 			ss.broadcast(Message{Type: TypeEvent, Event: &ev})
 			return nil
@@ -357,6 +370,7 @@ func (s *Server) start(ctx context.Context, req Message) (*session, error) {
 		cancel()
 		return nil, err
 	}
+	ss.runner = runner
 	ss.workspace, ss.prompt, ss.op, ss.record, ss.args = workspace, req.Prompt, req.Op, req.RecordID, req.Args
 	if old := s.finished(id); old != nil { // sürdürülen oturum: önceki kısmın görünümü kaybolmasın
 		ss.prompt = strings.TrimSpace(old.prompt + "\n" + req.Prompt)

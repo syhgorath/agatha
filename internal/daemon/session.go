@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/syhgorath/agatha/internal/events/types"
 	"github.com/syhgorath/agatha/internal/security"
 	"github.com/syhgorath/agatha/internal/store"
 )
@@ -47,6 +48,7 @@ type session struct {
 	created              time.Time
 	cancel               context.CancelFunc
 	timing               Timing
+	runner               Runner
 	statusStore          func(ctx context.Context, status string) // nil olabilir
 
 	mu      sync.Mutex
@@ -56,6 +58,7 @@ type session struct {
 	final   *Message // oturum bittiyse son mesaj
 	events  []Message
 	output  []Message // TypeTerminal
+	jobs    *Message  // son JobsChanged; uzun oturumda olaylarla birlikte atılmaz
 }
 
 // Timing, onay zaman aşımı kurallarıdır (policy.default.yaml: daemon.*).
@@ -90,6 +93,9 @@ func (s *session) subscribe(replay bool) *subscriber {
 		}
 		for _, m := range s.output {
 			sub.ch <- m
+		}
+		if s.jobs != nil && s.final == nil { // oturum bitince işler de kapanır
+			sub.ch <- *s.jobs
 		}
 	}
 	if s.final != nil {
@@ -131,7 +137,11 @@ func (s *session) broadcastLocked(m Message) {
 	m.SessionID = s.id
 	switch m.Type {
 	case TypeEvent:
-		s.events = appendCapped(s.events, m, maxEvents)
+		if m.Event != nil && m.Event.Kind == types.KindJobsChanged {
+			s.jobs = &m
+		} else {
+			s.events = appendCapped(s.events, m, maxEvents)
+		}
 	case TypeTerminal:
 		s.output = appendCapped(s.output, m, maxTerminal)
 	}

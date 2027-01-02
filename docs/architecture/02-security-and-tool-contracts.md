@@ -43,6 +43,7 @@ Geri döndürülemez hasar veya veri sızıntısı riski taşıyan kalıplar:
 - **Girdi:** `id` (boşsa işler listelenir), `action` (`output` | `stop`), `wait_sec` (en çok 60; yeni çıktı ya da bitiş beklenir).
 - **Çıktı:** Komut, durum ve son 64 KB çıktı.
 - **Onay:** İstemez; yalnızca bu oturumda onayla başlatılmış işlere dokunur. Aynı anda en çok 4 iş çalışır. Oturum kapanınca bütün işler alt süreçleriyle durdurulur (`SIGTERM`, 2 saniye sonra `SIGKILL`).
+- **Kullanıcı:** Kokpitten durdurabilir (`stop_job`); model bunu işin durumunda görür ve yeniden başlatmaması söylenir.
 
 #### `read_file`
 

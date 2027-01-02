@@ -16,6 +16,7 @@ import (
 	"github.com/syhgorath/agatha/internal/audit"
 	"github.com/syhgorath/agatha/internal/engine"
 	"github.com/syhgorath/agatha/internal/events"
+	"github.com/syhgorath/agatha/internal/events/types"
 	gitpkg "github.com/syhgorath/agatha/internal/git"
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/llm/claude"
@@ -100,9 +101,18 @@ type StrongModel struct {
 // Session, kurulmuş bir oturumdur.
 type Session struct {
 	Engine    *engine.Engine
-	Workspace string // çözümlenmiş mutlak yol
+	Workspace string      // çözümlenmiş mutlak yol
+	jobs      *shell.Jobs // nil: salt okunur
 	close     []func()
 }
+
+// Run, isteği motora verir.
+func (s *Session) Run(ctx context.Context, prompt string) (*engine.Result, error) {
+	return s.Engine.Run(ctx, prompt)
+}
+
+// StopJob, arka plan işini kullanıcı adına durdurur; iş yoksa false döner.
+func (s *Session) StopJob(id int) bool { return s.jobs != nil && s.jobs.Stop(id) }
 
 // Close, oturumun kaynaklarını (kabuk) bırakır.
 func (s *Session) Close() {
@@ -174,6 +184,16 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 				return redactedLines(fmt.Sprintf("arka plan %d", id), o.Terminal, cfg.Redactor)
 			}
 		}
+		if o.Bus != nil {
+			bash.Jobs.Changed = func(running []types.Job) {
+				for i := range running {
+					running[i].Command, _ = cfg.Redactor.Redact(running[i].Command)
+				}
+				_ = o.Bus.Publish(context.Background(), types.Envelope{SessionID: o.SessionID, TraceID: o.SessionID, Version: 1,
+					Timestamp: time.Now().UTC(), Kind: types.KindJobsChanged, Payload: types.JobsChanged{Running: running}})
+			}
+		}
+		sess.jobs = bash.Jobs
 		sess.close = append(sess.close, func() { bash.Jobs.Close() })
 		registry.Register(bash.Jobs)
 		if nodes := o.Nodes.ForWorkspace(root); len(nodes) > 0 {

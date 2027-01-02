@@ -16,6 +16,7 @@ const (
 	KindContextCompacted  Kind = "ContextCompacted"
 	KindNodeStatusChanged Kind = "NodeStatusChanged"
 	KindTokensUsed        Kind = "TokensUsed"
+	KindJobsChanged       Kind = "JobsChanged"
 )
 
 // Envelope, veri yolunda taşınan versiyonlu olay zarfıdır.
@@ -86,6 +87,18 @@ type TokensUsed struct {
 	Budget int    `json:"budget,omitempty"` // 0: sınırsız
 	// Absorbed, harcaması bu toplama yeni eklenen alt ajan oturumudur.
 	Absorbed string `json:"absorbed,omitempty"`
+}
+
+// Job, çalışan bir arka plan işidir.
+type Job struct {
+	ID      int    `json:"id"`
+	Command string `json:"command"` // maskelenmiş
+}
+
+// JobsChanged (v1): bir arka plan işi başladı ya da bitti. Running o an
+// çalışanların tamamıdır. Yalnızca yayınlanır, veritabanına yazılmaz.
+type JobsChanged struct {
+	Running []Job `json:"running"`
 }
 
 // NodeStatusChanged (v1): bir plan görevinin durumu değişti.

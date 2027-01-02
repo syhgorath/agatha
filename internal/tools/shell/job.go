@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/syhgorath/agatha/internal/events/types"
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/pty"
 	"github.com/syhgorath/agatha/internal/security"
@@ -30,6 +31,9 @@ var jobStart = 2 * time.Second
 type Jobs struct {
 	// Output doluysa id numaralı işin canlı çıktısının alıcısını döner.
 	Output func(id int) func(text string, done bool)
+	// Changed doluysa bir iş başlayınca ve bitince çalışanların listesini
+	// alır. Sıra bozulmasın diye kilit altında çağrılır; Jobs'u çağırmamalıdır.
+	Changed func(running []types.Job)
 
 	mu     sync.Mutex
 	list   []*job
@@ -40,7 +44,7 @@ type job struct {
 	*pty.Job
 	id      int
 	command string
-	stopped bool
+	stopped string // doluysa bitmedi, durduruldu: modele söylenecek durum
 }
 
 func (j *job) running() bool {
@@ -56,8 +60,8 @@ func (j *job) status() string {
 	switch {
 	case j.running():
 		return "running"
-	case j.stopped:
-		return "stopped"
+	case j.stopped != "":
+		return j.stopped
 	}
 	return "exited with code " + strconv.Itoa(j.ExitCode())
 }
@@ -69,6 +73,12 @@ func (js *Jobs) start(ctx context.Context, command, dir string) (string, error) 
 	}
 	select {
 	case <-j.Done():
+		js.mu.Lock()
+		stopped := j.stopped
+		js.mu.Unlock()
+		if stopped != "" {
+			return fmt.Sprintf("job: %d\nstatus: %s\n%s", j.id, stopped, j.Output()), nil
+		}
 		out := fmt.Sprintf("exit_code: %d\n(the command finished immediately; nothing is running in the background)\n%s", j.ExitCode(), j.Output())
 		if j.ExitCode() != 0 {
 			return out, fmt.Errorf("command exited with code %d", j.ExitCode())
@@ -99,17 +109,25 @@ func (js *Jobs) launch(command, dir string) (*job, error) {
 	}
 	j := &job{id: len(js.list) + 1, command: command}
 	opts := pty.Options{Env: guardGit(scrubEnv(os.Environ()))}
-	var end func(int)
+	var out func(string, bool)
 	if js.Output != nil {
-		out := js.Output(j.id)
+		out = js.Output(j.id)
 		out("$ "+command+"\n", false)
 		opts.OnOutput = live(out)
-		end = func(code int) {
+	}
+	end := func(code int) {
+		js.mu.Lock()
+		js.changed()
+		text := "[bitti]"
+		switch {
+		case j.stopped != "":
+			text = "[durduruldu]"
+		case code > 0:
+			text = fmt.Sprintf("[çıkış kodu %d]", code)
+		}
+		js.mu.Unlock()
+		if out != nil {
 			out("", true)
-			text := "[bitti]"
-			if code > 0 {
-				text = fmt.Sprintf("[çıkış kodu %d]", code)
-			}
 			out(text, true)
 		}
 	}
@@ -119,7 +137,49 @@ func (js *Jobs) launch(command, dir string) (*job, error) {
 	}
 	j.Job = p
 	js.list = append(js.list, j)
+	js.changed()
 	return j, nil
+}
+
+// changed, çalışan işleri Changed'a bildirir; çağıran js.mu'yu tutar.
+func (js *Jobs) changed() {
+	if js.Changed == nil {
+		return
+	}
+	running := []types.Job{}
+	for _, j := range js.list {
+		if j.running() {
+			running = append(running, types.Job{ID: j.id, Command: j.command})
+		}
+	}
+	js.Changed(running)
+}
+
+// Stop, işi kullanıcı adına durdurur ve kapanmasını bekler. Bitmiş iş hata
+// değildir: düğmeye basılırken kendiliğinden bitmiş olabilir. Böyle bir iş
+// hiç yoksa false döner.
+func (js *Jobs) Stop(id int) bool {
+	j := js.stopping(strconv.Itoa(id), "stopped by the user; do not start it again unless the user asks")
+	if j == nil {
+		return false
+	}
+	j.Stop()
+	return true
+}
+
+// stopping, id numaralı işi bulur; çalışıyorsa neden durduğunu kaydeder.
+func (js *Jobs) stopping(id, status string) *job {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	for _, j := range js.list {
+		if strconv.Itoa(j.id) == id {
+			if status != "" && j.stopped == "" && j.running() {
+				j.stopped = status
+			}
+			return j
+		}
+	}
+	return nil
 }
 
 // summary, işleri listeler; çağıran js.mu'yu tutar.
@@ -198,17 +258,13 @@ func (js *Jobs) Execute(ctx context.Context, argsJSON string) (string, error) {
 		return "", err
 	}
 	js.mu.Lock()
-	var j *job
-	for _, o := range js.list {
-		if strconv.Itoa(o.id) == a.ID.String() {
-			j = o
-		}
-	}
 	summary := js.summary()
-	if j != nil && a.Action == "stop" && j.running() {
-		j.stopped = true
-	}
 	js.mu.Unlock()
+	status := ""
+	if a.Action == "stop" {
+		status = "stopped"
+	}
+	j := js.stopping(a.ID.String(), status)
 	switch {
 	case j == nil && a.ID == "" && a.Action != "stop":
 		return summary, nil
@@ -226,7 +282,7 @@ func (js *Jobs) Execute(ctx context.Context, argsJSON string) (string, error) {
 		}
 	}
 	js.mu.Lock()
-	status := j.status()
+	status = j.status()
 	js.mu.Unlock()
 	return fmt.Sprintf("job: %d\ncommand: %s\nstatus: %s\n%s", j.id, j.command, status, j.Output()), nil
 }

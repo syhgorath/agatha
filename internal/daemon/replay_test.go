@@ -97,3 +97,31 @@ func TestResumeKeepsTheEarlierView(t *testing.T) {
 		t.Errorf("replayed %+v", m)
 	}
 }
+
+// Çalışan işler uzun oturumda da sonradan bağlanana gösterilir; oturum bitince
+// işler de kapandığı için gösterilmez.
+func TestJobsSurviveTheEventLimit(t *testing.T) {
+	s := newSession("s", "/ws", "m", func() {}, DefaultTiming)
+	for _, n := range []int{1, 2} {
+		s.broadcast(Message{Type: TypeEvent, Event: &types.Envelope{Kind: types.KindJobsChanged, Payload: types.JobsChanged{Running: make([]types.Job, n)}}})
+	}
+	for range 2 * maxEvents {
+		s.broadcast(Message{Type: TypeEvent, Event: &types.Envelope{}})
+	}
+	jobs := func() (out []int) {
+		sub := s.subscribe(true)
+		for len(sub.ch) > 0 {
+			if m := <-sub.ch; m.Event != nil && m.Event.Kind == types.KindJobsChanged {
+				out = append(out, len(m.Event.Payload.(types.JobsChanged).Running))
+			}
+		}
+		return out
+	}
+	if got := jobs(); len(got) != 1 || got[0] != 2 {
+		t.Errorf("replayed job lists = %v, want only the last one", got)
+	}
+	s.finish(Message{Type: TypeResult})
+	if got := jobs(); got != nil {
+		t.Errorf("finished session still shows jobs: %v", got)
+	}
+}

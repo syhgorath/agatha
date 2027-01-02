@@ -101,6 +101,7 @@ function clear() {
   $("state").textContent = "";
   $("cancel").hidden = true;
   clearUsage();
+  clearJobs();
   notice("");
 }
 
@@ -256,6 +257,7 @@ function finish(text) {
   $("state").textContent = text;
   $("cancel").hidden = true;
   $("approval").replaceChildren();
+  clearJobs(); // oturum bitince arka plan işleri de kapanır
 }
 
 function event(ev) {
@@ -270,6 +272,8 @@ function event(ev) {
     reloadSoon();
   } else if (ev.kind === "TokensUsed") {
     countTokens(ev);
+  } else if (ev.kind === "JobsChanged") {
+    jobsChanged(p.running);
   } else if (ev.kind === "ContextCompacted") {
     say("note", "Konuşma uzadığı için eski adımlar özetlendi.");
   }
