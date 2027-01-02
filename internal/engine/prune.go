@@ -70,7 +70,7 @@ func pruneStale(msgs []llm.Message, atLeast, settled int) ([]llm.Message, int) {
 			o := output{i, name, file, callKey(c)}
 			outputs = append(outputs, o)
 			last[o.repeat] = i
-		case "bash_exec", "remote_exec":
+		case "bash_exec", "remote_exec", "background_job":
 			if outcome != "" {
 				outputs = append(outputs, output{i, name, "", callKey(c)})
 				last[callKey(c)] = i

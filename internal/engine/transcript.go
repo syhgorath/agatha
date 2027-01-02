@@ -69,7 +69,7 @@ func Transcript(msgs []llm.Message) []Entry {
 			}
 			text := unwrap(m.Content)
 			out[i].Failed = historyOutcome(text) != "ok"
-			if name := out[i].Tool; name == "bash_exec" || name == "remote_exec" {
+			if name := out[i].Tool; name == "bash_exec" || name == "remote_exec" || name == "background_job" {
 				out[i].Output = text
 			}
 		}

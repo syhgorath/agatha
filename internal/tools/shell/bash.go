@@ -41,6 +41,8 @@ type BashTool struct {
 	// Output doluysa çalışan komutu ve çıktısını canlı alır; done, komutun
 	// bittiğini söyler. Metin redakte edilmemiştir.
 	Output func(text string, done bool)
+	// Jobs doluysa model komutu arka planda başlatabilir (background).
+	Jobs *Jobs
 
 	mu      sync.Mutex
 	session *pty.Session
@@ -56,10 +58,11 @@ type bashArgs struct {
 	Command    string `json:"command"`
 	TimeoutSec int    `json:"timeout_sec,omitempty"`
 	Workdir    string `json:"workdir,omitempty"`
+	Background bool   `json:"background,omitempty"`
 }
 
 func (t *BashTool) Definition() llm.ToolDef {
-	return llm.ToolDef{
+	def := llm.ToolDef{
 		Type: "function",
 		Function: llm.FunctionDef{
 			Name: "bash_exec",
@@ -78,6 +81,11 @@ func (t *BashTool) Definition() llm.ToolDef {
 			},
 		},
 	}
+	if t.Jobs != nil {
+		def.Function.Parameters.(map[string]any)["properties"].(map[string]any)["background"] = map[string]any{"type": "boolean",
+			"description": "true: start a command that does not end by itself (dev server, watcher) and continue without waiting; use this instead of & or nohup. Read or stop it with background_job. Do not use it for tests or builds."}
+	}
+	return def
 }
 
 // workdirHint, geçersiz workdir hatasında modele nasıl düzelteceğini söyler.
@@ -94,6 +102,9 @@ func (t *BashTool) parse(argsJSON string) (bashArgs, string, error) {
 	}
 	if a.TimeoutSec < 0 || a.TimeoutSec > MaxTimeoutSec {
 		return a, "", fmt.Errorf("INVALID_ARGS: timeout_sec must be between 1 and %d", MaxTimeoutSec)
+	}
+	if a.Background && t.Jobs == nil {
+		return a, "", fmt.Errorf("INVALID_ARGS: background commands are not available in this session")
 	}
 	wd := a.Workdir
 	if wd == "" {
@@ -126,6 +137,9 @@ func (t *BashTool) Assess(argsJSON string) security.Assessment {
 	if a.Workdir != "" && a.Workdir != "." {
 		summary += "   (dizin: " + a.Workdir + ")"
 	}
+	if a.Background {
+		summary += "   (arka planda)"
+	}
 	if decision == security.PolicyAllowed && touchesOutside(a.Command) {
 		// Salt okunur bir komut bile workspace dışını okumamalı (ör. cat ~/.aws/credentials).
 		decision = security.PolicyRequiresApproval
@@ -148,7 +162,8 @@ func (t *BashTool) Assess(argsJSON string) security.Assessment {
 	} else {
 		as.OnceOnly = true
 	}
-	if check, ok := security.NewTestCheck(a.Command, a.Workdir); ok {
+	// Arka planda başlatılan bir testin sonucu bu çağrıda görülmez.
+	if check, ok := security.NewTestCheck(a.Command, a.Workdir); ok && !a.Background {
 		check.MarkMissingTarget(t.Root)
 		as.Check = &check
 	}
@@ -177,12 +192,24 @@ func (t *BashTool) Execute(ctx context.Context, argsJSON string) (string, error)
 		return "", fmt.Errorf("PERMISSION_DENIED: blocked by the security policy")
 	}
 
+	if a.Background {
+		return t.Jobs.start(ctx, a.Command, dir)
+	}
+
 	sess, err := t.shell()
 	if err != nil {
 		return "", err
 	}
-	return runCommand(ctx, sess, a, dir, t.Output)
+	out, err := runCommand(ctx, sess, a, dir, t.Output)
+	if errors.Is(err, errTimedOut) && t.Jobs != nil {
+		out += backgroundHint
+	}
+	return out, err
 }
+
+const backgroundHint = "\nHINT: if this command never ends by itself (a server, a watcher), run it with background: true.\n"
+
+var errTimedOut = errors.New("command timed out")
 
 const shellRestarted = "(kabuk sonlandı ve yeniden başlatılacak; ortam değişkenleri sıfırlandı)\n"
 
@@ -225,7 +252,7 @@ func runCommand(ctx context.Context, sess *pty.Session, a bashArgs, dir string, 
 
 	switch {
 	case res.TimedOut:
-		return b.String(), fmt.Errorf("command timed out after %ds", timeout)
+		return b.String(), fmt.Errorf("%w after %ds", errTimedOut, timeout)
 	case res.ExitCode != 0:
 		return b.String(), fmt.Errorf("command exited with code %d", res.ExitCode)
 	}
