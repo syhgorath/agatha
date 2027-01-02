@@ -16,6 +16,12 @@ export const bash = (...commands) => ({
   })),
 });
 export const answer = (content) => ({ role: "assistant", content });
+// call, modelin istediği tek bir araç çağrısıdır.
+export const call = (name, args) => ({
+  role: "assistant", content: "", tool_calls: [{ id: "c0", type: "function", function: { name, arguments: JSON.stringify(args) } }],
+});
+// json, plan ve konsey turlarında modelin yazdığı yapılandırılmış cevaptır.
+export const json = (value) => answer(JSON.stringify(value));
 
 // fakeModel, sıradaki hazır cevabı (ya da sözü: gerçekleşince) verir ve kendisine gönderilen konuşmaları saklar.
 async function fakeModel() {
