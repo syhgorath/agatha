@@ -1,3 +1,5 @@
 .DS_Store
 /bin/
 /dist/
+/tests/web/node_modules/
+/tests/web/test-results/
