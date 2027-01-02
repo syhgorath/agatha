@@ -18,6 +18,8 @@ Go tarafı paketlerin kendi testleriyle korunur. Aşağıdakiler web kokpitinin 
 | Görev başlatma ve izleme | Ana kullanım | `tests/web/session.spec.js` | var |
 | Silme, iptal, sürdürme | Silme geri alınamaz | `tests/web/session.spec.js` | var |
 | Arka plan işini durdurma | Yanlış iş kapanabilir | `tests/web/jobs.spec.js` | var |
+| Plan: onay, çalıştırma, değiştirme, görev sohbeti | Hata olursa onaylanmamış görev çalışır | `tests/web/plan.spec.js` | var |
+| Konsey: kararlar, yeni tur, kilitleme | Plan kullanıcının vermediği karara göre yazılabilir | `tests/web/council.spec.js` | var |
 | Güvenilmeyen içerik | Model çıktısı sayfada kod çalıştırabilir | `tests/web/untrusted.spec.js`, kaynak taraması `internal/web/web_test.go` | var |
 
 ## Test verisi
@@ -28,5 +30,5 @@ Testler kendi verisini geçici klasörde üretir; gerçek `~/.agentd`, model ya 
 
 - Sayfa testleri CI'da çalışmaz; yerelde çalıştırılır.
 - Testler Chrome'dadır, Agatha.app ise WebKit kullanır.
-- Plan ve konsey ekranlarının davranış testi yok.
+- Plan ekranında rol değiştirme, kaynak ekleme ve "Bitmiş say" sayfadan sınanmaz; sunucu tarafı `cmd/agentd/desk_test.go` ve `internal/planner` testlerindedir.
 - Agatha.app'in pencere, menü ve kapanış davranışı elle denenir.
