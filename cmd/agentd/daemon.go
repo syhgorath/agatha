@@ -99,12 +99,16 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 			}
 			resume = &ri
 			req.Workspace, req.ReadOnly = ri.Workspace, ri.ReadOnly
+			if req.Goal == "" {
+				req.Goal = ri.Goal
+			}
 			if req.Model == "" {
 				m = ri.Model
 			}
 		}
 		o := common.options(svc)
 		o.SessionID, o.Workspace, o.Model, o.MaxSteps, o.ReadOnly = id, req.Workspace, m, req.MaxSteps, req.ReadOnly
+		o.Goal = req.Goal
 		o.Breaker, o.Approver, o.Bus, o.Terminal, o.Logger = breaker, ap, bus, terminal, logger.With("session", id)
 		sess, err := agent.Build(ctx, o)
 		if err != nil {

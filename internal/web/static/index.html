@@ -51,6 +51,11 @@
       <label for="model">Model</label>
       <select id="model"><option value="">Varsayılan</option></select>
       <p id="model-note" class="hint" role="status" hidden></p>
+      <div id="goal-row">
+        <label for="goal">Hedef komutu (isteğe bağlı)</label>
+        <input id="goal" placeholder="go test ./..." autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="goal-hint">
+        <p id="goal-hint" class="hint">Oturum bu komut geçmeden bitmez. Komut onay sorulmadan çalışır.</p>
+      </div>
       <label class="check" id="readonly-row"><input id="readonly" type="checkbox"> Yalnızca incele, hiçbir şeyi değiştirme</label>
       <button type="submit">Başlat</button>
       <div id="records"></div>

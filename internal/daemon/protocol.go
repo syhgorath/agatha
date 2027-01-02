@@ -109,6 +109,7 @@ type Message struct {
 	Model     string `json:"model,omitempty"`
 	ReadOnly  bool   `json:"read_only,omitempty"`
 	MaxSteps  int    `json:"max_steps,omitempty"`
+	Goal      string `json:"goal,omitempty"` // oturum bu komut geçmeden bitmez; resume'da kayıtlı hedef geçerlidir
 
 	// Op, plan ya da konsey işlemidir; RecordID üzerinde çalıştığı kayıttır.
 	// Son mesajda ikisi, açılacak kaydı gösterir.

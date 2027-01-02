@@ -159,6 +159,8 @@ type Config struct {
 	TokenBudget int // oturum başına en fazla token (prompt + completion); 0: sınırsız
 	// SubAgentTokens, bir alt ajanın en fazla token'ıdır; 0: DefaultSubAgentTokens.
 	SubAgentTokens int
+	// Goal doluysa oturum bu kabuk komutu geçmeden bitmez (bkz. goal.go).
+	Goal string
 	// Tag, model yönlendiricisine bildirilen görev etiketidir (llm.TagSecurity gibi).
 	Tag string
 }
@@ -174,6 +176,7 @@ type Recorder interface {
 	// Faz 3b: kalıcı konuşma geçmişi ve sürdürme.
 	SaveMessages(ctx context.Context, sessionID string, msgs []llm.Message) error
 	ClaimSession(ctx context.Context, id string, pid int, started string) error
+	SetSessionGoal(ctx context.Context, id, goal string) error
 }
 
 // Checkpointer, değişikliklerden önce kurtarma noktası alır ve geri yükler (git.Checkpointer).
@@ -206,6 +209,7 @@ type Engine struct {
 	lastLen    int // o istekte gönderilen mesaj sayısı
 	usage      *llm.Usage
 	probed     map[string]bool // gerçek bağlam penceresi sorulan modeller
+	goalIdle   int             // arada değişiklik olmadan tutmayan hedef denemeleri
 	badReplies int             // art arda kullanılamayan model yanıtları
 	lastEdit   int             // son başarılı düzenlemenin adımı
 	hard       bool            // model takıldı; testler geçene kadar güçlü model istenir
@@ -312,7 +316,7 @@ func (e *Engine) Run(ctx context.Context, prompt string) (*Result, error) {
 		first = notesPrefix + WrapUntrusted("AGENT.md", e.cfg.ProjectNotes) + "\n\n" + first
 	}
 	msgs := []llm.Message{
-		{Role: llm.RoleSystem, Content: e.cfg.SystemPrompt},
+		{Role: llm.RoleSystem, Content: e.systemPrompt()},
 		{Role: llm.RoleUser, Content: first},
 	}
 	return e.run(ctx, msgs, e.createSession)
@@ -329,7 +333,7 @@ func (e *Engine) Resume(ctx context.Context, history []llm.Message, extra string
 	}
 	msgs := RepairInterrupted(history)
 	if msgs[0].Role == llm.RoleSystem {
-		msgs[0].Content = e.cfg.SystemPrompt // güncel kurallar geçerli
+		msgs[0].Content = e.systemPrompt() // güncel kurallar geçerli
 	}
 	note := msgResumed
 	if orig := originalRequest(msgs); orig != "" {
@@ -361,6 +365,9 @@ func (e *Engine) Continue(ctx context.Context, prompt string) (*Result, error) {
 		return e.Run(ctx, prompt)
 	}
 	msgs := append(RepairInterrupted(e.messages), llm.Message{Role: llm.RoleUser, Content: memory.FollowUpPrefix + prompt})
+	if msgs[0].Role == llm.RoleSystem {
+		msgs[0].Content = e.systemPrompt() // hedef değişmiş olabilir
+	}
 	e.spent, e.rejected = 0, 0
 	e.stepFailed, e.failNudged, e.unappliedAsked = false, false, false
 	return e.run(ctx, msgs, func(ctx context.Context) error {
@@ -431,6 +438,9 @@ func RepairInterrupted(history []llm.Message) []llm.Message {
 func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context.Context) error) (res *Result, err error) {
 	e.messages = msgs
 	res = &Result{}
+	if err := e.checkGoal(e.cfg.Goal); err != nil {
+		return res, e.fail(ctx, 0, err)
+	}
 	if err := e.begin(ctx, res, setup); err != nil {
 		return res, err
 	}
@@ -438,13 +448,17 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 
 	empty := 0      // art arda boş yanıt sayısı
 	fabricated := 0 // reddedilen uydurma cevap sayısı
-	limit := e.cfg.MaxSteps
+	limit, maxAuto := e.cfg.MaxSteps, MaxAutoSteps
+	if e.cfg.Goal != "" {
+		maxAuto = MaxGoalSteps
+	}
+	e.goalIdle = 0
 	e.lastEdit, e.hard, e.tried, e.refused, e.sawFail = 0, false, false, false, false
 	e.pushes, e.pushedAt = 0, 0
 	e.repeats = nil
 	for step := 1; ; step++ {
 		if step > limit {
-			if !e.cfg.autoSteps || limit >= MaxAutoSteps || step-1-e.lastEdit >= extraSteps {
+			if !e.cfg.autoSteps || limit >= maxAuto || step-1-e.lastEdit >= extraSteps {
 				break
 			}
 			limit += extraSteps
@@ -539,7 +553,28 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 				e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "unapplied_changes", Detail: pending})
 				continue
 			}
+			goal, met := e.cfg.Goal, false
+			if goal != "" {
+				var note string
+				var err error
+				if met, note, err = e.tryGoal(ctx, step); err != nil {
+					res.Answer = strings.TrimSpace(msg.Content)
+					return res, e.fail(ctx, step, err)
+				}
+				// Kullanıcı son düzenlemeyi reddettiyse model zorlanmaz; cevap
+				// hedefin tutmadığını söyleyen uyarıyla gösterilir.
+				if !met && !e.refused {
+					if e.cfg.autoSteps {
+						limit = min(max(limit, step+extraSteps), maxAuto)
+					}
+					e.messages = append(e.messages, llm.Message{Role: llm.RoleUser, Content: note})
+					continue
+				}
+			}
 			problem, warning := e.verify.question()
+			if goal != "" && !met {
+				problem = "" // reddedilen iş için model zorlanmaz
+			}
 			if warnPending != "" && warning != "" {
 				warnPending += "; "
 			}
@@ -579,7 +614,16 @@ func (e *Engine) run(ctx context.Context, msgs []llm.Message, setup func(context
 				e.audit(audit.Record{Event: audit.EventLLMCall, Step: step, Outcome: "unresolved_failure", Detail: "final answer after a failed tool call; model asked to fix or report"})
 				continue
 			}
+			if goal != "" && !met {
+				if warning != "" {
+					warning += "; "
+				}
+				warning += "hedef tutmadı: `" + goal + "` başarısız"
+			}
 			res.Answer, res.Warning = strings.TrimSpace(msg.Content), e.redact(warning)
+			if met {
+				res.Answer = e.goalMet(ctx, goal)
+			}
 			e.setState(ctx, types.StateCompleted, step)
 			return res, nil
 		}
@@ -624,6 +668,9 @@ func (e *Engine) begin(ctx context.Context, res *Result, setup func(context.Cont
 	if err := setup(ctx); err != nil {
 		e.audit(audit.Record{Event: audit.EventDBWriteFailed, Error: err.Error()})
 		return e.fail(ctx, 0, fmt.Errorf("store: %w", err))
+	}
+	if err := e.saveGoal(ctx); err != nil {
+		e.audit(audit.Record{Event: audit.EventDBWriteFailed, Error: "goal: " + err.Error()})
 	}
 	e.saveMessages(ctx)
 	e.tokensUsed(ctx, "", "")
@@ -841,6 +888,9 @@ func (e *Engine) runTools(ctx context.Context, step int, calls []llm.ToolCall) e
 		}
 		switch {
 		case cs.outcome == "ok" && cs.mutating:
+			if cs.assess.Check == nil {
+				e.goalIdle = 0
+			}
 			clear(e.failures) // çalışma alanı değişti; önceki hatalar artık tekrar sayılmaz
 			if cs.call.Function.Name == editToolName {
 				delete(e.failedEdits, editPath(cs.call.Function.Arguments))
