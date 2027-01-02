@@ -34,7 +34,7 @@ func TestBackgroundJobEndsWithTheSession(t *testing.T) {
 		}
 		reply := map[string]any{"role": "assistant", "content": "bitti"}
 		if offered && req.Messages[len(req.Messages)-1].Role == llm.RoleUser {
-			args, _ := json.Marshal(map[string]any{"command": "sleep 60 & echo $! > pid; wait", "background": true})
+			args, _ := json.Marshal(map[string]any{"command": "sh -c 'sleep 60 & echo $! > pid; wait'", "background": true})
 			reply = map[string]any{"role": "assistant", "content": "", "tool_calls": []any{map[string]any{"id": "c", "type": "function",
 				"function": map[string]any{"name": "bash_exec", "arguments": string(args)}}}}
 		}

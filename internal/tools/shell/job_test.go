@@ -359,7 +359,6 @@ func TestBackgroundDropsTheTrailingAmpersand(t *testing.T) {
 	for in, want := range map[string]string{
 		"npm run dev &":                "npm run dev",
 		"nohup ./s >/dev/null 2>&1 & ": "nohup ./s >/dev/null 2>&1",
-		"a & b &":                      "a & b",
 		"a &&":                         "a &&",
 		`echo a\\&`:                    `echo a\\&`,
 		"&":                            "&",
@@ -375,11 +374,31 @@ func TestBackgroundDropsTheTrailingAmpersand(t *testing.T) {
 	if out, err := b.Execute(context.Background(), args("sleep 60 &", "background", true)); err != nil || !strings.Contains(out, "status: running") {
 		t.Errorf("out=%q err=%v", out, err)
 	}
-	// Ortadaki "&" atılamaz; model nedenini öğrenir.
-	if out, err := b.Execute(context.Background(), args("sleep 60 & echo bitti", "background", true)); err != nil || !strings.Contains(out, "without &") {
-		t.Errorf("out=%q err=%v", out, err)
+	// Birleşik iş kullanıcıya sorulmadan geri çevrilir.
+	for c, refused := range map[string]bool{
+		"python3 -m http.server & sleep 20 && curl localhost": true,
+		"a & b &":                    true,
+		"a&b":                        true,
+		"npm run build && npm start": false,
+		"./s >log 2>&1":              false,
+		"./s &>log":                  false,
+		`./s "http://x/?a=1&b=2"`:    false,
+		`./s 'a & b' "c \" & d"`:     false,
+		`./s a\&b`:                   false,
+	} {
+		if as := b.Assess(args(c, "background", true)); (as.Err != nil) != refused {
+			t.Errorf("%q: err = %v, want refused = %v", c, as.Err, refused)
+		}
+		if as := b.Assess(args(c)); as.Err != nil {
+			t.Errorf("foreground %q: %v", c, as.Err)
+		}
 	}
-	if out, err := b.Execute(context.Background(), args("true && echo bitti 2>&1", "background", true)); err != nil || strings.Contains(out, "without &") {
+	// Kullanıcının kartta yazdığı komut ise çalışır.
+	edited, err := b.Assess(args("sleep 60", "background", true)).Edit("sleep 60 & sleep 61")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := b.Execute(context.Background(), edited); err != nil || !strings.Contains(out, "status: running") {
 		t.Errorf("out=%q err=%v", out, err)
 	}
 }
