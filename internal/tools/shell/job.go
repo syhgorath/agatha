@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,6 +46,8 @@ type job struct {
 	id      int
 	command string
 	stopped string // doluysa bitmedi, durduruldu: modele söylenecek durum
+	told    bool   // model işin artık çalışmadığını öğrendi
+	remind  bool   // başarılı bir komutta öğrendi: ilk hatada yinelenir
 }
 
 func (j *job) running() bool {
@@ -56,15 +59,45 @@ func (j *job) running() bool {
 	}
 }
 
+// status, modele söylenecek durumu döner; bitmiş işi model böylece öğrenmiş
+// olur. Çağıran js.mu'yu tutar.
 func (j *job) status() string {
-	switch {
-	case j.running():
+	if j.running() {
 		return "running"
-	case j.stopped != "":
+	}
+	j.told = true
+	if j.stopped != "" {
 		return j.stopped
 	}
 	return "exited with code " + strconv.Itoa(j.ExitCode())
 }
+
+// news, modelin haberi olmadan duran işleri bir kez söyler. Gerçek denemede
+// qwen3:8b, kullanıcının durdurduğu sunucuya ulaşamayınca onun hiç
+// başlamadığını sandı; durumu kendiliğinden sormadı. Haber başarılı bir komutla
+// geldiyse ilk başarısız komutta bir kez daha söylenir: hatanın nedeni odur.
+func (js *Jobs) news(failed bool) string {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	var b strings.Builder
+	for _, j := range js.list {
+		if j.running() || j.told && !(failed && j.remind) {
+			continue
+		}
+		j.remind = !failed
+		status := j.status()
+		if j.stopped == "" {
+			status += "; read its output with background_job"
+		}
+		fmt.Fprintf(&b, "NOTE: background job %d (%s) is no longer running: %s\n", j.id, j.command, status)
+	}
+	return b.String()
+}
+
+// detached, komutun içinde tek başına duran "&"dir ("&&", "2>&1", "&>" değil).
+var detached = regexp.MustCompile(`[^&>\\]&([^&>]|$)`)
+
+const detachedHint = "HINT: anything this command started with & was stopped when the command ended. Start the server alone with background: true, without &, and run the other commands in separate calls.\n"
 
 func (js *Jobs) start(ctx context.Context, command, dir string) (string, error) {
 	j, err := js.launch(command, dir)
@@ -75,11 +108,15 @@ func (js *Jobs) start(ctx context.Context, command, dir string) (string, error) 
 	case <-j.Done():
 		js.mu.Lock()
 		stopped := j.stopped
+		j.told = true // sonuç aşağıda söyleniyor
 		js.mu.Unlock()
 		if stopped != "" {
 			return fmt.Sprintf("job: %d\nstatus: %s\n%s", j.id, stopped, j.Output()), nil
 		}
 		out := fmt.Sprintf("exit_code: %d\n(the command finished immediately; nothing is running in the background)\n%s", j.ExitCode(), j.Output())
+		if detached.MatchString(command) {
+			out = addLine(out, detachedHint)
+		}
 		if j.ExitCode() != 0 {
 			return out, fmt.Errorf("command exited with code %d", j.ExitCode())
 		}
@@ -257,9 +294,11 @@ func (js *Jobs) Execute(ctx context.Context, argsJSON string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	js.mu.Lock()
-	summary := js.summary()
-	js.mu.Unlock()
+	summary := func() string {
+		js.mu.Lock()
+		defer js.mu.Unlock()
+		return js.summary()
+	}
 	status := ""
 	if a.Action == "stop" {
 		status = "stopped"
@@ -267,9 +306,9 @@ func (js *Jobs) Execute(ctx context.Context, argsJSON string) (string, error) {
 	j := js.stopping(a.ID.String(), status)
 	switch {
 	case j == nil && a.ID == "" && a.Action != "stop":
-		return summary, nil
+		return summary(), nil
 	case j == nil:
-		return "", fmt.Errorf("NOT_FOUND: no background job %q\n%s", a.ID, summary)
+		return "", fmt.Errorf("NOT_FOUND: no background job %q\n%s", a.ID, summary())
 	case a.Action == "stop":
 		j.Stop()
 	case a.WaitSec > 0:

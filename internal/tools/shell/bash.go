@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -106,6 +107,9 @@ func (t *BashTool) parse(argsJSON string) (bashArgs, string, error) {
 	if a.Background && t.Jobs == nil {
 		return a, "", fmt.Errorf("INVALID_ARGS: background commands are not available in this session")
 	}
+	if a.Background {
+		a.Command = trimAmpersand(a.Command)
+	}
 	wd := a.Workdir
 	if wd == "" {
 		wd = "."
@@ -192,19 +196,74 @@ func (t *BashTool) Execute(ctx context.Context, argsJSON string) (string, error)
 		return "", fmt.Errorf("PERMISSION_DENIED: blocked by the security policy")
 	}
 
+	var out string
 	if a.Background {
-		return t.Jobs.start(ctx, a.Command, dir)
+		out, err = t.Jobs.start(ctx, a.Command, dir)
+	} else {
+		sess, serr := t.shell()
+		if serr != nil {
+			return "", serr
+		}
+		out, err = runCommand(ctx, sess, a, dir, t.Output)
+		if errors.Is(err, errTimedOut) && t.Jobs != nil {
+			out += backgroundHint
+		}
 	}
-
-	sess, err := t.shell()
-	if err != nil {
-		return "", err
+	if out == "" { // komut hiç çalışmadı
+		return out, err
 	}
-	out, err := runCommand(ctx, sess, a, dir, t.Output)
-	if errors.Is(err, errTimedOut) && t.Jobs != nil {
-		out += backgroundHint
+	out = addLine(out, missingPython(a.Command, out))
+	if t.Jobs != nil {
+		out = addLine(out, t.Jobs.news(err != nil))
 	}
 	return out, err
+}
+
+// addLine, line doluysa onu çıktının altına ayrı satır olarak ekler.
+func addLine(out, line string) string {
+	if line != "" && !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	return out + line
+}
+
+// trimAmpersand, arka planda başlatılan komutun sonundaki "&"i atar: onunla
+// kabuk hemen biter, iş bitmiş sayılır ve asıl süreç kapatılırdı. Gerçek
+// denemede qwen3:8b ikisini birlikte kullandı.
+func trimAmpersand(command string) string {
+	c, ok := strings.CutSuffix(command, "&")
+	if c = strings.TrimRight(c, " \t"); !ok || c == "" || strings.HasSuffix(c, "&") || strings.HasSuffix(c, `\`) {
+		return command
+	}
+	return c
+}
+
+// noPython, bu makinede olmayan "python" ya da "pip" için kabuğun hatasıdır.
+// Çıktısı /dev/null'a giden komutta hata görünmez; o zaman 127 çıkış koduna ve
+// komuttaki ada (runsPython) bakılır.
+var (
+	noPython   = regexp.MustCompile(`(?m)(?:^|: )(python|pip): command not found\r?$`)
+	runsPython = regexp.MustCompile(`(?:^|[\s;&|(])(python|pip)(?:\s|$)`)
+)
+
+// missingPython, yalnızca python3 kurulu makinede (ör. macOS) modele doğru adı
+// söyler. Gerçek denemede qwen3:14b "python" bulunamayınca çoğu kez Python
+// kurulu değil deyip işi bıraktı.
+func missingPython(command, out string) string {
+	m := noPython.FindStringSubmatch(out)
+	if m == nil && strings.HasPrefix(out, "exit_code: 127\n") {
+		m = runsPython.FindStringSubmatch(command)
+	}
+	if m == nil {
+		return ""
+	}
+	if _, err := exec.LookPath(m[1]); err == nil {
+		return "" // eksik olan başka bir komut
+	}
+	if _, err := exec.LookPath(m[1] + "3"); err != nil {
+		return ""
+	}
+	return fmt.Sprintf("HINT: this machine has no `%[1]s` command, but `%[1]s3` is installed. Run the same command with `%[1]s3`.\n", m[1])
 }
 
 const backgroundHint = "\nHINT: if this command never ends by itself (a server, a watcher), run it with background: true.\n"

@@ -95,7 +95,7 @@ func TestBackgroundJobRunsWhileOthersWork(t *testing.T) {
 func TestBackgroundJobThatFailsAtOnce(t *testing.T) {
 	b := jobTool(t)
 	out, err := b.Execute(context.Background(), args("echo kapı dolu; exit 3", "background", true))
-	if err == nil || !strings.Contains(err.Error(), "code 3") || !strings.Contains(out, "kapı dolu") || strings.Contains(out, "status: running") {
+	if err == nil || !strings.Contains(err.Error(), "code 3") || !strings.Contains(out, "kapı dolu") || strings.Contains(out, "status: running") || strings.Contains(out, "NOTE") {
 		t.Errorf("out=%q err=%v", out, err)
 	}
 	if out := read(t, b.Jobs, `{"id":1}`); !strings.Contains(out, "exited with code 3") {
@@ -304,5 +304,123 @@ func TestStopWhileTheJobIsStarting(t *testing.T) {
 	out, err := b.Execute(context.Background(), args("sleep 60", "background", true))
 	if err != nil || !strings.Contains(out, "status: stopped by the user") {
 		t.Errorf("start = %q %v", out, err)
+	}
+}
+
+// Durdurulan ya da çöken işi model sormadan, sonraki komutun sonucunda ve bir
+// kez öğrenir; kendi durdurduğu iş ona haber verilmez.
+func TestModelIsToldThatAJobEnded(t *testing.T) {
+	b := jobTool(t)
+	run := func(command string, kv ...any) string {
+		t.Helper()
+		out, err := b.Execute(context.Background(), args(command, kv...))
+		if err != nil {
+			t.Fatalf("%s: %q %v", command, out, err)
+		}
+		return out
+	}
+	for _, c := range []string{"sleep 60", "while [ ! -f dur ]; do sleep 0.05; done; exit 3", "sleep 62"} {
+		if out := run(c, "background", true); !strings.Contains(out, "status: running") || strings.Contains(out, "NOTE") {
+			t.Fatalf("start = %q", out)
+		}
+	}
+	if out := run("printf tamam"); strings.Contains(out, "NOTE") {
+		t.Errorf("nothing ended, but: %q", out)
+	}
+	b.Jobs.Stop(1)
+	read(t, b.Jobs, `{"id":3,"action":"stop"}`)
+	out := run("printf tamam")
+	if !strings.HasSuffix(out, "tamam\nNOTE: background job 1 (sleep 60) is no longer running: stopped by the user; do not start it again unless the user asks\n") {
+		t.Errorf("after the user's stop = %q", out)
+	}
+	os.WriteFile(filepath.Join(b.Root, "dur"), nil, 0o600)
+	<-b.Jobs.list[1].Done()
+	// Komut başarısız olsa da, başka bir iş başlatılsa da söylenir.
+	if out := run("sleep 63", "background", true); strings.Count(out, "NOTE") != 1 || !strings.Contains(out, "job 2 (") || !strings.Contains(out, "exited with code 3; read its output") {
+		t.Errorf("after the crash = %q", out)
+	}
+	if out := run("printf tamam"); strings.Contains(out, "NOTE") {
+		t.Errorf("told twice: %q", out)
+	}
+	// Hata çıkınca nedeni olabilecek haber bir kez yinelenir.
+	for i, want := range []int{2, 0} {
+		if out, err := b.Execute(context.Background(), args("false")); err == nil || strings.Count(out, "NOTE") != want {
+			t.Errorf("failure %d = %q %v, want %d notes", i+1, out, err, want)
+		}
+	}
+	b.Jobs.Stop(4)
+	if out, err := b.Execute(context.Background(), args("false")); err == nil || !strings.Contains(out, "job 4 (sleep 63) is no longer running") {
+		t.Errorf("failed command = %q %v", out, err)
+	}
+}
+
+func TestBackgroundDropsTheTrailingAmpersand(t *testing.T) {
+	b := jobTool(t)
+	for in, want := range map[string]string{
+		"npm run dev &":                "npm run dev",
+		"nohup ./s >/dev/null 2>&1 & ": "nohup ./s >/dev/null 2>&1",
+		"a & b &":                      "a & b",
+		"a &&":                         "a &&",
+		`echo a\\&`:                    `echo a\\&`,
+		"&":                            "&",
+	} {
+		// Kart da çalışacak komutu gösterir.
+		if got := b.Assess(args(in, "background", true)).EditValue; got != want {
+			t.Errorf("%q = %q, want %q", in, got, want)
+		}
+	}
+	if got := b.Assess(args("sleep 1 &")).EditValue; got != "sleep 1 &" {
+		t.Errorf("foreground command changed: %q", got)
+	}
+	if out, err := b.Execute(context.Background(), args("sleep 60 &", "background", true)); err != nil || !strings.Contains(out, "status: running") {
+		t.Errorf("out=%q err=%v", out, err)
+	}
+	// Ortadaki "&" atılamaz; model nedenini öğrenir.
+	if out, err := b.Execute(context.Background(), args("sleep 60 & echo bitti", "background", true)); err != nil || !strings.Contains(out, "without &") {
+		t.Errorf("out=%q err=%v", out, err)
+	}
+	if out, err := b.Execute(context.Background(), args("true && echo bitti 2>&1", "background", true)); err != nil || strings.Contains(out, "without &") {
+		t.Errorf("out=%q err=%v", out, err)
+	}
+}
+
+func TestMissingPythonSuggestsPython3(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	b := jobTool(t)
+	try := func(command string, kv ...any) string {
+		out, _ := b.Execute(context.Background(), args(command, kv...))
+		if !strings.Contains(out, "command not found") {
+			t.Fatalf("%s = %q", command, out)
+		}
+		return out
+	}
+	if out := try("python x.py"); strings.Contains(out, "HINT") {
+		t.Errorf("python3 is missing too, but: %q", out)
+	}
+	for _, n := range []string{"python3", "pip3"} {
+		os.WriteFile(filepath.Join(bin, n), []byte("#!/bin/sh\n"), 0o700)
+	}
+	for _, out := range []string{try("python x.py"), try("python x.py", "background", true)} {
+		if !strings.Contains(out, "`python3` is installed") {
+			t.Errorf("no hint: %q", out)
+		}
+	}
+	if out := try("pip install x"); !strings.Contains(out, "`pip3` is installed") {
+		t.Errorf("no hint: %q", out)
+	}
+	if out := try("mypython x"); strings.Contains(out, "HINT") {
+		t.Errorf("wrong hint: %q", out)
+	}
+	// Hata metni görünmese de ipucu çıkar.
+	if out, _ := b.Execute(context.Background(), args("python x.py >/dev/null 2>&1 &", "background", true)); !strings.Contains(out, "`python3` is installed") {
+		t.Errorf("silent failure: %q", out)
+	}
+	if out, _ := b.Execute(context.Background(), args("yok-boyle python >/dev/null 2>&1; true")); strings.Contains(out, "HINT") {
+		t.Errorf("hint for a command that worked: %q", out)
+	}
+	os.WriteFile(filepath.Join(bin, "python"), []byte("#!/bin/sh\n"), 0o700)
+	if out := try("python x.py; yok-boyle"); strings.Contains(out, "HINT") {
+		t.Errorf("python exists, but: %q", out)
 	}
 }
