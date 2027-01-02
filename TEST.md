@@ -20,6 +20,7 @@ Go tarafı paketlerin kendi testleriyle korunur. Aşağıdakiler web kokpitinin 
 | Arka plan işini durdurma | Yanlış iş kapanabilir | `tests/web/jobs.spec.js` | var |
 | Plan: onay, çalıştırma, değiştirme, görev sohbeti | Hata olursa onaylanmamış görev çalışır | `tests/web/plan.spec.js` | var |
 | Konsey: kararlar, yeni tur, kilitleme | Plan kullanıcının vermediği karara göre yazılabilir | `tests/web/council.spec.js` | var |
+| Eklenti açma ve kapatma | Hata olursa kullanıcının güvenmediği program çalışır | `tests/web/plugins.spec.js`, `internal/plugin` | var |
 | Güvenilmeyen içerik | Model çıktısı sayfada kod çalıştırabilir | `tests/web/untrusted.spec.js`, kaynak taraması `internal/web/web_test.go` | var |
 
 ## Test verisi

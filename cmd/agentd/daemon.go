@@ -121,7 +121,7 @@ func runServe(ctx context.Context, args []string, env runEnv) int {
 	}
 
 	srv, err := daemon.Listen(daemon.Config{SocketPath: *socket, Build: build, Board: boardFunc(svc), Store: st, Logger: logger,
-		OwnerAlive: otherOwnerAlive,
+		OwnerAlive: otherOwnerAlive, Plugins: *common.pluginsDir,
 		Models: func(ctx context.Context) ([]string, string, error) {
 			names, err := llm.NewClient(*common.baseURL, svc.apiKey, *common.model, 0).AgentModels(ctx)
 			return names, *common.model, err

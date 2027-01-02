@@ -102,6 +102,7 @@ function clear() {
   $("cancel").hidden = true;
   clearUsage();
   clearJobs();
+  closePlugins();
   notice("");
 }
 

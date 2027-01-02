@@ -18,6 +18,7 @@
 > - `plugin.json` eklenti yazarının, `plugins.json` kullanıcınındır. Yetkiler (açık, onaysız araçlar, ortam değişkenleri, projeler) yalnızca ikincisindedir.
 > - Kurulum klasörü kopyalar; gösterilen ve kurulan dosyalar aynıdır. Sembolik bağ kabul edilmez: bağın gösterdiği yer ajanın yazabildiği bir proje olabilir. Başkalarınca yazılabilen dosyalı eklenti açılmaz.
 > - Kurulu bir eklentinin dosyalarını kullanıcı elle değiştirirse izinleri sürer; `add` ile yenilenirse onaysız çalışma izni sıfırlanır.
+> - Kokpitteki açma isteği, ekranda gösterilen `plugin.json` içeriğinin özetini taşır. Dosya bu arada değiştiyse açılmaz, yeni hali gösterilir.
 
 > **Uygulama notu (Faz 6f — oturum yönetimi):** [`internal/daemon/archive.go`](../../internal/daemon/archive.go), [`internal/store/archive.go`](../../internal/store/archive.go), [`internal/engine/transcript.go`](../../internal/engine/transcript.go).
 >

@@ -37,6 +37,16 @@ test("HTML ve betik içeren metinler düz yazı görünür", async ({ page, agat
   await clean(page);
 });
 
+test("eklentinin yazdığı metinler de düz yazı görünür", async ({ page, agatha }) => {
+  agatha.plugin("kotu", { version: evil("sürüm"), description: evil("eklenti"), tools: [{ name: "t", description: evil("araç"), command: ["sh", "-c", evil("komut")] }] });
+  await page.getByRole("button", { name: "Eklentiler" }).click();
+  const box = page.getByRole("article", { name: "kotu" });
+  await box.getByRole("button", { name: "Aç: kotu" }).click();
+  for (const where of ["sürüm", "eklenti", "araç"]) await expect(box).toContainText(evil(where));
+  await expect(box.getByRole("alertdialog")).toContainText(evil("komut"));
+  await clean(page);
+});
+
 test("plan ve konsey metinleri de düz yazı görünür", async ({ page, agatha }) => {
   const task = (id) => ({ id, module: evil("modül"), title: evil("başlık"), description: evil("açıklama"), done_when: [evil("ölçüt")], depends_on: [], changes_code: false });
   await page.getByLabel("Önce görevlere böl").check();
