@@ -178,3 +178,39 @@ func TestLocaleIsNotForced(t *testing.T) {
 		t.Fatalf("locale overridden: %q", res.Output)
 	}
 }
+
+// macOS terminali yavaş okunan çıktıda satır sonunu "\r\r\n" yazabilir; çıktı
+// nereden bölünürse bölünsün fazladan \r ne modele ne ekrana gider. Satır
+// ortasındaki tek \r (ilerleme çubuğu) korunur.
+func TestRepeatedCarriageReturns(t *testing.T) {
+	marker := newMarker()
+	in := "bir\r\r\n%10\r%20\r\r\r\niki\r\n" + strings.Repeat("uzun satır ", 10) + "\r\r\n\r\r\n" + marker + ":7\r\r\n"
+	want := "bir\n%10\r%20\niki\n" + strings.Repeat("uzun satır ", 10) + "\n"
+	for size := 1; size <= len(in); size++ {
+		chunks := make(chan []byte, len(in))
+		for b := []byte(in); len(b) > 0; {
+			n := min(size, len(b))
+			chunks <- b[:n]
+			b = b[n:]
+		}
+		var live strings.Builder
+		s := &Session{chunks: chunks, opts: Options{OnOutput: func(text string) { live.WriteString(text) }}}
+		out, code, err := s.collect(context.Background(), marker, 1<<20)
+		if err != nil || code != 7 || out.String() != want {
+			t.Fatalf("size %d: code=%d err=%v\n got %q\nwant %q", size, code, err, out.String(), want)
+		}
+		if got := strings.TrimRight(live.String(), "\n"); got != strings.TrimRight(want, "\n") {
+			t.Fatalf("size %d: live = %q", size, got)
+		}
+	}
+}
+
+// Aynı durum gerçek terminalle: okuma bilerek yavaşlatılır.
+func TestSlowReaderGetsCleanLines(t *testing.T) {
+	s := start(t)
+	s.opts.OnOutput = func(string) { time.Sleep(time.Millisecond) }
+	out := run(t, s, "seq 1 40000", t.TempDir(), 20*time.Second).Output
+	if n := strings.Count(out, "\r"); n != 0 || !strings.HasSuffix(out, "\n39999\n40000\n") {
+		t.Errorf("%d stray carriage returns, len=%d", n, len(out))
+	}
+}

@@ -247,7 +247,7 @@ func (s *Session) exchange(ctx context.Context, line string, max int) (*capped, 
 func (s *Session) collect(ctx context.Context, marker string, max int) (*capped, int, error) {
 	out := newCapped(max)
 	// printf'in yazdığı "\n" PTY'de "\r\n" olur; işaretten önceki bu satır sonu da tüketilir.
-	re := regexp.MustCompile(`(?:\r?\n)?` + regexp.QuoteMeta(marker) + `:(\d+)\r?\n`)
+	re := regexp.MustCompile(`(?:\r*\n)?` + regexp.QuoteMeta(marker) + `:(\d+)\r*\n`)
 	live := tap{marker: []byte(marker)}
 	if max > 0 && !s.starting { // kabuğun kendi hazırlık komutları gösterilmez
 		live.out = s.opts.OnOutput
@@ -308,7 +308,7 @@ func (t *tap) write(chunk []byte) {
 		if i := bytes.LastIndexByte(t.buf[:cut], 0x1b); i >= 0 && cut-i < 64 && ansiRe.FindIndex(t.buf[i:cut]) == nil {
 			cut = i
 		}
-		if cut > 0 && t.buf[cut-1] == '\r' {
+		for cut > 0 && t.buf[cut-1] == '\r' {
 			cut--
 		}
 	}
@@ -406,7 +406,7 @@ func safeCut(b []byte, cut int) int {
 	if i := bytes.LastIndexByte(b[:cut], 0x1b); i >= 0 && cut-i < 64 {
 		cut = i
 	}
-	if cut > 0 && b[cut-1] == '\r' {
+	for cut > 0 && b[cut-1] == '\r' {
 		cut--
 	}
 	return cut
@@ -414,10 +414,14 @@ func safeCut(b []byte, cut int) int {
 
 var ansiRe = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]`)
 
+// crlf, terminalin satır sonudur. macOS'ta çıktı yavaş okunursa çekirdek aynı
+// satırın \r'sini birden çok kez yazabilir ("\r\r\n").
+var crlf = regexp.MustCompile(`\r+\n`)
+
 // clean, ANSI kaçış dizilerini ve satır sonlarındaki \r'leri temizler.
 func clean(b []byte) []byte {
 	b = ansiRe.ReplaceAll(b, nil)
-	return bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
+	return crlf.ReplaceAll(b, []byte("\n"))
 }
 
 // capped, en fazla max baytı tutan bir tampondur: ilk yarı baştan, ikinci
