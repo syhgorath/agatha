@@ -2,6 +2,7 @@
 #
 #   make build     bin/agentd
 #   make test      biçim, vet ve testler (CI ile aynı)
+#   make dogrula   make test + kokpitin tarayıcı testleri (TEST.md)
 #   make dist      dist/ altında macOS ve Linux paketleri + SHA256SUMS
 #   make app       bu Mac için dist/ altında Agatha.app ve zip'i
 #   make install-app   ayrıca ~/Applications'a kurar
@@ -19,7 +20,7 @@ export COPYFILE_DISABLE = 1
 
 export CGO_ENABLED = 0
 
-.PHONY: build test dist app install-app clean FORCE
+.PHONY: build test web-test dogrula dist app install-app clean FORCE
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/agentd ./cmd/agentd
@@ -28,6 +29,13 @@ test:
 	@test -z "$$(gofmt -l .)" || { gofmt -l .; echo "gofmt gerekli"; exit 1; }
 	go vet ./...
 	CGO_ENABLED=1 go test -race -count=1 ./...
+
+web-test:
+	@test -d tests/web/node_modules || { echo "Önce bir kez: npm ci --ignore-scripts --prefix tests/web"; exit 1; }
+	cd tests/web && npx --no-install playwright test
+
+# Sayfa testleri önce: kısa sürer, hata varsa hemen görünür.
+dogrula: web-test test
 
 dist: $(PACKAGES)
 	cd dist && shasum -a 256 $(notdir $(PACKAGES)) > SHA256SUMS
