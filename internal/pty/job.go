@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+
+	"github.com/syhgorath/agatha/internal/proc"
 )
 
 const (
@@ -121,6 +123,16 @@ func (j *Job) wait(drained <-chan struct{}, end func(int)) {
 }
 
 func (j *Job) signal(sig syscall.Signal) error { return syscall.Kill(-j.cmd.Process.Pid, sig) }
+
+// Listening, çalışan işin bağlantı beklediği adresleri döner.
+func (j *Job) Listening() []string {
+	select {
+	case <-j.done: // süreç numarası artık başkasının olabilir
+		return nil
+	default:
+		return proc.Listening(j.cmd.Process.Pid)
+	}
+}
 
 // Done, iş bitince kapanan kanaldır.
 func (j *Job) Done() <-chan struct{} { return j.done }

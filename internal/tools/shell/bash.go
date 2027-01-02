@@ -220,7 +220,12 @@ func (t *BashTool) Execute(ctx context.Context, argsJSON string) (string, error)
 	}
 	out = addLine(out, missingPython(a.Command, out))
 	if t.Jobs != nil {
-		out = addLine(out, t.Jobs.news(err != nil))
+		if !a.Background {
+			if wrong := t.Jobs.wrongPort(a.Command); wrong != nil {
+				err = errors.Join(err, wrong)
+			}
+		}
+		out = addLine(out, t.Jobs.news(err != nil)+t.Jobs.opened())
 	}
 	return out, err
 }
