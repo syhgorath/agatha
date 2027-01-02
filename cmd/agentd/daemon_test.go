@@ -143,25 +143,49 @@ func TestDaemonEndToEnd(t *testing.T) {
 
 	// Terminal yokken istemci onay veremez; oturum bekler, iptal edilebilir.
 	os.WriteFile(filepath.Join(ws, "main.go"), []byte("x := 1\n"), 0o644)
-	followCtx, stopFollow := context.WithCancel(context.Background())
-	var followErr syncBuffer
-	followed := make(chan int, 1)
-	go func() {
-		followed <- run(followCtx, []string{"--daemon", "--socket", socket, "--workspace", ws, "x"},
-			runEnv{stdin: strings.NewReader(""), stdout: io.Discard, stderr: &followErr})
-	}()
-	deadline = time.Now().Add(5 * time.Second)
-	for !strings.Contains(followErr.String(), "agentd attach") {
-		if time.Now().After(deadline) {
-			t.Fatalf("no attach hint:\n%s", followErr.String())
+	detached := func() string {
+		t.Helper()
+		followCtx, stopFollow := context.WithCancel(context.Background())
+		defer stopFollow()
+		var followErr syncBuffer
+		followed := make(chan int, 1)
+		go func() {
+			followed <- run(followCtx, []string{"--daemon", "--socket", socket, "--workspace", ws, "x"},
+				runEnv{stdin: strings.NewReader(""), stdout: io.Discard, stderr: &followErr})
+		}()
+		deadline := time.Now().Add(5 * time.Second)
+		for !strings.Contains(followErr.String(), "agentd attach") {
+			if time.Now().After(deadline) {
+				t.Fatalf("no attach hint:\n%s", followErr.String())
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
-		time.Sleep(10 * time.Millisecond)
+		id := strings.Fields(strings.SplitN(followErr.String(), "oturum ", 2)[1])[0]
+		stopFollow()
+		if c := <-followed; c != 130 {
+			t.Fatalf("detach exit = %d", c)
+		}
+		return id
 	}
-	id := strings.Fields(strings.SplitN(followErr.String(), "oturum ", 2)[1])[0]
-	stopFollow()
-	if c := <-followed; c != 130 {
-		t.Fatalf("detach exit = %d", c)
+
+	// Bırakılan oturuma yeniden bağlanan, bekleyen onayı görür ve yanıtlar.
+	id := detached()
+	e, out, errOut = env("a\n", true)
+	attachCtx, stopAttach := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stopAttach()
+	if code := run(attachCtx, []string{"attach", "--socket", socket, id}, e); code != 0 || out.String() != "bitti\n" || !strings.Contains(errOut.String(), "ONAY GEREKİYOR") {
+		t.Fatalf("attach: code=%d out=%q stderr:\n%s", code, out, errOut)
 	}
+	if b, _ := os.ReadFile(filepath.Join(ws, "main.go")); string(b) != "x := 2\n" {
+		t.Fatalf("after attach: content = %q", b)
+	}
+	e, _, errOut = env("", true)
+	if code := run(context.Background(), []string{"attach", "--socket", socket, id}, e); code != 1 || !strings.Contains(errOut.String(), id) {
+		t.Errorf("attach to a finished session: code=%d stderr:\n%s", code, errOut)
+	}
+
+	os.WriteFile(filepath.Join(ws, "main.go"), []byte("x := 1\n"), 0o644)
+	id = detached()
 	e, out, errOut = env("", false)
 	if code := run(context.Background(), []string{"cancel", "--socket", socket, id}, e); code != 0 {
 		t.Fatalf("cancel: %d %s", code, errOut)
