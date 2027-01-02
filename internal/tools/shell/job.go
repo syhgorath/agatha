@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -94,11 +93,6 @@ func (js *Jobs) news(failed bool) string {
 	return b.String()
 }
 
-// detached, komutun içinde tek başına duran "&"dir ("&&", "2>&1", "&>" değil).
-var detached = regexp.MustCompile(`[^&>\\]&([^&>]|$)`)
-
-const detachedHint = "HINT: anything this command started with & was stopped when the command ended. Start the server alone with background: true, without &, and run the other commands in separate calls.\n"
-
 func (js *Jobs) start(ctx context.Context, command, dir string) (string, error) {
 	j, err := js.launch(command, dir)
 	if err != nil {
@@ -114,9 +108,6 @@ func (js *Jobs) start(ctx context.Context, command, dir string) (string, error) 
 			return fmt.Sprintf("job: %d\nstatus: %s\n%s", j.id, stopped, j.Output()), nil
 		}
 		out := fmt.Sprintf("exit_code: %d\n(the command finished immediately; nothing is running in the background)\n%s", j.ExitCode(), j.Output())
-		if detached.MatchString(command) {
-			out = addLine(out, detachedHint)
-		}
 		if j.ExitCode() != 0 {
 			return out, fmt.Errorf("command exited with code %d", j.ExitCode())
 		}

@@ -136,6 +136,12 @@ func (t *BashTool) Assess(argsJSON string) security.Assessment {
 		return security.Assessment{Decision: security.PolicyRequiresApproval, Err: err}
 	}
 
+	// Yalnızca modelin isteği geri çevrilir; kullanıcı kartta böyle bir komut
+	// yazdıysa çalışır.
+	if a.Background && detached.MatchString(quoted.ReplaceAllString(a.Command, "x")) {
+		return security.Assessment{Decision: security.PolicyRequiresApproval, Err: errMixedJob}
+	}
+
 	decision := t.Policy.Evaluate(a.Command)
 	summary := "bash_exec: " + a.Command
 	if a.Workdir != "" && a.Workdir != "." {
@@ -237,6 +243,20 @@ func trimAmpersand(command string) string {
 	}
 	return c
 }
+
+// detached, komutun içinde tek başına duran "&"dir ("&&", "2>&1", "&>" değil).
+var (
+	detached = regexp.MustCompile(`[^&>\\]&([^&>]|$)`)
+	quoted   = regexp.MustCompile(`'[^']*'|"(\\.|[^"\\])*"`)
+)
+
+// errMixedJob, "sunucu & sleep 20 && curl" gibi bir arka plan işini hiç
+// başlatmadan geri çevirir. Gerçek denemede qwen3:14b böyle bir işi başlatıp
+// sonucu beklemeden cevap verdi; iş oturumla kapandı, curl hiç çalışmadı.
+// Başladıktan sonra uyarmak yetmedi: model ya yine bekledi ya da ikinci
+// sunucuyu aynı portta açmaya çalıştı.
+var errMixedJob = errors.New("INVALID_ARGS: nothing was started, because a background job must be a single command and this one runs several with &. " +
+	"Start the server alone with background: true, then run each of the other commands in its own bash_exec call")
 
 // noPython, bu makinede olmayan "python" ya da "pip" için kabuğun hatasıdır.
 // Çıktısı /dev/null'a giden komutta hata görünmez; o zaman 127 çıkış koduna ve
