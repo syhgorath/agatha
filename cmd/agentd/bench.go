@@ -79,7 +79,7 @@ func runBench(ctx context.Context, args []string, env runEnv) int {
 	if !flagSet(fl, "log-level") {
 		*c.logLevel = "error"
 	}
-	*c.mcpConfig, *c.nodesConfig = "", ""
+	*c.mcpConfig, *c.nodesConfig, *c.pluginsDir = "", "", ""
 
 	setups := []string{*c.model}
 	if *c.strongModel != "" {

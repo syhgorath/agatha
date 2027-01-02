@@ -10,7 +10,14 @@
 > - Onay isteğinin kimliği vardır (`approval_id`). Bayat bir sekme, yanıtlanmış bir kartla sonraki isteği onaylayamaz. Komut düzenlenince "bu oturumda hep izin ver" kapanır.
 > - `Replay` isteyen istemciye oturumun geçmişi (son 1000 olay, 3000 çıktı satırı) gönderilir. Biten son 20 oturum bellekte kalır; daha eskilerin konuşması veritabanından okunur (Faz 6f), yarıda kalanlar sürdürülebilir.
 > - Tarayıcı bir adrese en fazla 6 bağlantı açar: aynı anda 6 sekmede oturum izlenirse sonraki istekler bekler.
-> - Aşağıdaki iskelet tasarım taslağıdır; eklenti SDK'sı henüz yazılmadı.
+> - Aşağıdaki iskelet tasarım taslağıdır; `pkg/sdk` yerine klasör tabanlı eklentiler yazıldı (Faz 6d notu).
+
+> **Uygulama notu (Faz 6d — eklentiler):** [`internal/plugin`](../../internal/plugin), komut [`cmd/agentd/plugin.go`](../../cmd/agentd/plugin.go).
+>
+> - Eklenti süreç içinde çalışan Go kodu değil, her çağrıda başlatılan ayrı bir programdır: JSON girdi, metin çıktı. Taslaktaki `SecurityRule` ve `Hook` türleri yazılmadı; eklenti izin kurallarını değiştiremez.
+> - `plugin.json` eklenti yazarının, `plugins.json` kullanıcınındır. Yetkiler (açık, onaysız araçlar, ortam değişkenleri, projeler) yalnızca ikincisindedir.
+> - Kurulum klasörü kopyalar; gösterilen ve kurulan dosyalar aynıdır. Sembolik bağ kabul edilmez: bağın gösterdiği yer ajanın yazabildiği bir proje olabilir. Başkalarınca yazılabilen dosyalı eklenti açılmaz.
+> - Kurulu bir eklentinin dosyalarını kullanıcı elle değiştirirse izinleri sürer; `add` ile yenilenirse onaysız çalışma izni sıfırlanır.
 
 > **Uygulama notu (Faz 6f — oturum yönetimi):** [`internal/daemon/archive.go`](../../internal/daemon/archive.go), [`internal/store/archive.go`](../../internal/store/archive.go), [`internal/engine/transcript.go`](../../internal/engine/transcript.go).
 >

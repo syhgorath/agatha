@@ -15,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/syhgorath/agatha/internal/userconf"
 )
 
 // Protokol sürümleri. İstemci önce güncel sürümü (server/discover) dener;
@@ -87,7 +89,7 @@ func Start(ctx context.Context, s ServerConfig, o StartOptions) (*Client, error)
 	if o.ClientVersion == "" {
 		o.ClientVersion = "dev"
 	}
-	env, missing := s.environ(o.Getenv)
+	env, missing := userconf.Environ(s.Env, o.Getenv)
 	if len(missing) > 0 {
 		o.Logger.Warn("MCP sunucusu için ortam değişkeni tanımlı değil", "server", s.Name, "env", strings.Join(missing, ","))
 	}

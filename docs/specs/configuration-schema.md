@@ -21,7 +21,7 @@ Yukarıdan aşağıya doğru öncelik artar; alt katman üst katmanı yalnızca 
 | `security` (allowlist / ask / denylist / redaction) | **Evet** | Dosya değişiminde atomik doğrulama sonrası canlı uygulanır; geçersiz YAML reddedilir ve eski politika korunur. |
 | `router` (eşikler, model katmanları, fallback zinciri) | **Evet** | Aktif LLM çağrısı etkilenmez; bir sonraki turda yeni rota geçerli olur. |
 | `daemon`, `store`, `concurrency`, `pty`, `web` | **Hayır** | Daemon yeniden başlatması (`SIGTERM` → graceful restart) gerektirir. |
-| `ssh`, `mcp`, `plugins` | **Hayır** | Aktif tünel ve stdio alt süreç güvenliği için yeniden başlatma veya açık `agentd reload --subsystem=...` gerektirir. |
+| `ssh`, `mcp` | **Hayır** | Aktif tünel ve stdio alt süreç güvenliği için yeniden başlatma veya açık `agentd reload --subsystem=...` gerektirir. |
 
 ---
 
@@ -301,9 +301,9 @@ web:
   # denetlenir, WebSocket kullanılmaz (Faz 6a).
 
 plugins:
-  enabled: false
-  dir: "~/.agentd/plugins"
-  sdk_version: "1.0.0"
+  dir: "~/.agentd/plugins"              # AGENTD_PLUGINS_DIR, --plugins-dir; boş: kapalı
+  # Uygulama (Faz 6d): eklenti başına ayarlar (enabled, workspaces, allow, env)
+  # bu dizindeki plugins.json'dadır ve "agentd plugin" ile değiştirilir.
 ```
 
 ---

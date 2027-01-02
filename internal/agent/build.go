@@ -23,6 +23,7 @@ import (
 	"github.com/syhgorath/agatha/internal/mcp"
 	"github.com/syhgorath/agatha/internal/memory"
 	"github.com/syhgorath/agatha/internal/node"
+	"github.com/syhgorath/agatha/internal/plugin"
 	"github.com/syhgorath/agatha/internal/proc"
 	"github.com/syhgorath/agatha/internal/redact"
 	"github.com/syhgorath/agatha/internal/router"
@@ -72,6 +73,9 @@ type Options struct {
 	// MCP, kullanıcının MCP sunucu yapılandırmasıdır; nil: MCP kapalı. Bu
 	// workspace için tanımlı sunucular başlatılır, araçları kaydedilir.
 	MCP *mcp.Config
+	// Plugins, kullanıcının eklentiler dizinidir; "": eklentiler kapalı. Alt
+	// ajanlar eklenti aracı kullanamaz.
+	Plugins string
 	// Nodes, kullanıcının uzak SSH makineleridir; nil: remote_exec yok. Alt
 	// ajanlar ve salt okunur oturumlar uzak makineye erişemez.
 	Nodes   *node.Config
@@ -223,6 +227,10 @@ func Build(ctx context.Context, o Options) (*Session, error) {
 		if len(set.Tools) > 0 {
 			o.Logger.Info("MCP araçları eklendi", "servers", len(set.Servers), "tools", len(set.Tools))
 		}
+	}
+
+	for _, t := range plugin.Open(o.Plugins, root, plugin.OpenOptions{Logger: o.Logger, Redactor: cfg.Redactor, ReadOnly: o.ReadOnly}) {
+		registry.Register(t)
 	}
 
 	client := llm.NewClient(o.BaseURL, o.APIKey, o.Model, o.Timeout)

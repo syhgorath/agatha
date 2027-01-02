@@ -41,7 +41,7 @@ var claudeEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 type commonFlags struct {
 	baseURL, model, apiKeyEnv, reasoning           *string
 	logDir, auditPath, dbPath, logLevel, mcpConfig *string
-	nodesConfig                                    *string
+	nodesConfig, pluginsDir                        *string
 	timeout                                        *time.Duration
 	llmConcurrency, tokenBudget, contextTokens     *int
 	subAgentTokens                                 *int
@@ -75,6 +75,7 @@ func addCommonFlags(fl *flag.FlagSet) *commonFlags {
 		dbPath:         fl.String("db", envOr("AGENTD_DB_PATH", dataPath("agatha.db")), "SQLite veritabanı (boş: kapalı; env AGENTD_DB_PATH)"),
 		logLevel:       fl.String("log-level", envOr("AGENTD_LOG_LEVEL", "info"), "log seviyesi: debug|info|warn|error (env AGENTD_LOG_LEVEL)"),
 		nodesConfig:    fl.String("nodes-config", envOr("AGENTD_NODES_CONFIG", dataPath("nodes.json")), "uzak SSH makineleri (yoksa remote_exec kapalı; env AGENTD_NODES_CONFIG)"),
+		pluginsDir:     pluginsFlag(fl),
 		mcpConfig:      fl.String("mcp-config", envOr("AGENTD_MCP_CONFIG", dataPath("mcp.json")), "MCP sunucu yapılandırması (yoksa MCP kapalı; env AGENTD_MCP_CONFIG). Her oturum kendi sunucu süreçlerini açar"),
 	}
 }
@@ -226,7 +227,7 @@ func (c *commonFlags) options(s *services) agent.Options {
 	return agent.Options{
 		BaseURL: *c.baseURL, APIKey: s.apiKey, Model: *c.model, Timeout: *c.timeout,
 		ContextTokens: *c.contextTokens, LogDir: *c.logDir, ReasoningEffort: *c.reasoning, TokenBudget: c.budget(s.strong), SubAgentTokens: *c.subAgentTokens, Retry: &retryPolicy,
-		MCP: s.mcp, Nodes: s.nodes, Version: Version, NoSubAgents: *c.noSubAgents, LLMLimit: s.limit,
+		MCP: s.mcp, Plugins: *c.pluginsDir, Nodes: s.nodes, Version: Version, NoSubAgents: *c.noSubAgents, LLMLimit: s.limit,
 		Store: s.store, Audit: s.audit, Logger: s.logger, Strong: s.strong, Tier: router.Mode(*c.tier), Tag: *c.tag,
 	}
 }

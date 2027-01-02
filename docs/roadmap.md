@@ -30,7 +30,7 @@
 | Faz 5: Uzak SSH & Model Router | Hafta 5 | LLM Adaptörleri | Anthropic/OpenAI Provider Adaptörleri & Host Key Doğrulama | Çoklu bulut şema adaptörleri ve SSH known_hosts güvenlik doğrulaması | Yüksek | Tamamlandı (5b, 5c; gerçek Anthropic API'siyle henüz denenmedi) |
 | Faz 6: Web & Paketleme | Hafta 6 | API Katmanı | REST/WebSocket Kokpit API Katmanı | Ajan durumu, terminal akışı ve onay mekanizması için iki yönlü WebSocket ve REST uç noktaları | Kritik | Uygulandı (6a; WebSocket yerine akışlı HTTP) |
 | Faz 6: Web & Paketleme | Hafta 6 | Web Arayüzü | Web Tabanlı Görsel Kontrol Paneli ve Canlı Terminal (xterm.js) | xterm.js tabanlı gömülü terminal ve ajan çalışma geçmişini gösteren modern web arayüzü | Yüksek | Kısmen (6a: sohbet, onay, canlı komut çıktısı; elle yazılan terminal yok) |
-| Faz 6: Web & Paketleme | Hafta 6 | Eklenti Sistemi | Modüler Eklenti SDK ve Yapılandırma Paketleme | Özel araçlar geliştirmek için SDK arayüzü ve tek komutla yapılandırma paketleme altyapısı | Orta | Sonraya bırakıldı (MCP aynı ihtiyacı karşılıyor) |
+| Faz 6: Web & Paketleme | Hafta 6 | Eklenti Sistemi | Modüler Eklenti SDK ve Yapılandırma Paketleme | Özel araçlar geliştirmek için SDK arayüzü ve tek komutla yapılandırma paketleme altyapısı | Orta | Uygulandı: `agentd plugin` (klasör + betik; Go SDK'sı yerine) |
 | Faz 6: Web & Paketleme | Hafta 6 | Görsel Planlama (DAG) | Referans Damıtma ve Düğüm İçi İzole Sohbet UI | Ekran görüntüsü/GitHub/Web referans özetleme (digest) ve Web kokpitinde Node-Scoped Chat paneli | Yüksek | Kısmen (6c-2; ekran görüntüsü yok) |
 | Faz 6: Web & Paketleme | Hafta 6 | Kalite & Dağıtım | Eval Harness, agentd doctor & Çapraz Derleme | Scripted fake-model regresyon testleri, sistem tanı komutu ve goreleaser paketleme | Yüksek | Uygulandı (6b: tanı ve paketleme; 6e: `agentd bench` ile gerçek modelle ölçüm) |
 
@@ -46,7 +46,7 @@
 - **6i — yeni görev formu:** model seçimi, klasör seçici ve son projeler (`internal/daemon/form.go`, `internal/web/static/form.js`); uygulandı.
 - **6j — model ve token göstergesi:** oturum ekranında cevap veren model ve harcanan bütçe (`TokensUsed` olayı, `internal/web/static/usage.js`); uygulandı.
 - **6k — oturum arama ve gruplama:** bütün kayıtlarda arama, listede projeye göre gruplama (`internal/daemon/search.go`, `internal/web/static/list.js`); uygulandı.
-- **6d — eklenti SDK (`pkg/sdk`):** sonraya bırakıldı; MCP sunucuları aynı ihtiyacı bugün karşılıyor.
+- **6d — eklentiler:** `~/.agentd/plugins/<ad>/` altında `plugin.json` ve herhangi bir dilde program; `agentd plugin` ile kurulur ve yönetilir (`internal/plugin`). Taslaktaki Go SDK'sının (`pkg/sdk`) yerine seçildi: Go bilmek ve agentd'yi yeniden derlemek gerekmez; uygulandı.
 
 ### Faz 4 dilimleri (sıra önerisi)
 

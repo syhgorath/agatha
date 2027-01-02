@@ -63,14 +63,13 @@ agatha/
 │   ├── tools/               # Yerleşik araçlar
 │   │   ├── fs/              # Dosya araçları: read, edit, list — PTY'den bağımsız
 │   │   └── shell/           # bash_exec — internal/pty'ye bağımlı
+│   ├── plugin/              # Kullanıcının eklentileri: klasör + plugin.json (agentd plugin)
 │   ├── mcp/                 # Model Context Protocol (MCP) istemci yöneticisi
 │   ├── security/            # Komut risk analizi ve izin politikası motoru
 │   ├── bench/               # Gerçek modelle ölçüm: gömülü işler, puanlama, geçmiş (agentd bench)
 │   ├── audit/               # Yapılandırılmış JSON denetim (audit) kayıt motoru
 │   ├── web/                 # Web kokpiti: akışlı HTTP sunucusu ve gömülü sayfa
 │   └── tui/                 # Bölünmüş ekran terminal kokpiti (agentd tui)
-├── pkg/
-│   └── sdk/                 # Harici eklenti/modül arayüzü (planlandı, yazılmadı)
 ├── packaging/
 │   └── macos/               # Agatha.app: Swift pencere kabuğu, simge ve derleme betiği
 ├── configs/
@@ -86,7 +85,7 @@ agatha/
 - **Hibrit Model Yönlendirme (Model Routing):** Basit komutlar ve yerel işlemler için düşük gecikmeli yerel Ollama modelleri kullanılırken, yüksek akıl yürütme gerektiren karmaşık kod analizleri otomatize edilmiş yönlendirici kuralları ile bulut API modellerine (örn. Claude/GPT) aktarılacaktır.
 - **Soyut LLM Sağlayıcı (Provider) ve Adaptör Mimarisi:** Yerel Ollama, OpenAI-uyumlu API'ler ve Anthropic Messages API gibi farklı veri şemalarına sahip bulut sağlayıcıları tek bir soyut `Provider` arayüzü altında toplanacak; çağrı bazlı retry/backoff, circuit-breaker ve dinamik token bütçeleme mekanizmaları ile desteklenecektir.
 - **Platform ve Dağıtım Hedefleri:** PTY çalışma zamanı ve daemon mimarisi için birincil işletim sistemi hedefleri Linux ve macOS olarak belirlenmiştir. Windows platform desteği Faz 6'da WSL2 entegrasyonu veya yerel ConPTY adaptörü üzerinden ele alınacaktır.
-- **Modüler Eklenti Sınırları (SDK):** Sistemi genişletmek isteyen geliştiriciler için core mimariyi bozmadan harici araçlar ve entegrasyonlar yazmayı sağlayan modüler `pkg/sdk/` katmanı sunulacaktır.
+- **Modüler Eklenti Sınırları:** Sistem, çekirdeğe dokunmadan ayrı süreçte çalışan eklentilerle (`internal/plugin`) ve MCP sunucularıyla genişletilir.
 - **3 Halkalı Bağlam Dilimleme (Context Slicing):** Büyük kod tabanlarında ve karmaşık DAG yapılarında token bütçesini korumak adına bağlam; yalnızca çekirdek hedef, doğrudan ebeveyn düğümler ve çıktı üreten bağımlılık halkaları üzerinden dinamik olarak dilimlenecek ve süzülecektir.
 - **İki Modlu İş Akışı (BRAINSTORM vs BUILD):** Sistem, fikirlerin tartışıldığı ve kararların Karar Defteri'ne işlendiği serbest fikir aşaması (BRAINSTORM) ile netleşen görevlerin otonom olarak kodlandığı ve test edildiği yürütme aşamasını (BUILD) kesin hatlarla ayıracaktır.
 - **Bottom-Up Derleme ve İnşa Sırası (v1 Baseline:** `arch-v1`**):** Paket bağımlılık yönü `internal/events/types -> internal/events -> internal/store -> internal/redact -> internal/security -> internal/llm -> internal/tools/fs -> internal/pty -> internal/tools/shell -> internal/engine -> cmd/agentd` sırasıyla ilerler ve mimarinin bu ilk sürümüne belgelerde `arch-v1` denir. Bu ad bir sürüm ya da paket değildir; aynı adlı git etiketi o hâli işaretler ve sürüm yayınlamaz.

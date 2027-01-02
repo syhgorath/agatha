@@ -80,6 +80,8 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			return runTUI(ctx, args[1:], env)
 		case "mcp":
 			return runMCP(ctx, args[1:], env)
+		case "plugin":
+			return runPlugin(ctx, args[1:], env)
 		case "doctor":
 			return runDoctor(ctx, args[1:], env)
 		case "bench":
@@ -105,6 +107,7 @@ func run(ctx context.Context, args []string, env runEnv) int {
 			"         agentd plan new \"<istek>\" | show | approve | run ...   (isteği görevlere böl; ayrıntı: agentd plan -h)\n"+
 			"         agentd memory [--workspace dizin] list | forget <id> | clear --yes   (proje hafızası)\n"+
 			"         agentd mcp [--workspace dizin] list   (bu workspace'te açılan MCP sunucuları ve araçları)\n"+
+			"         agentd plugin list | new <ad> | add <klasör> | enable | disable | run | remove   (kendi araçların; ayrıntı: agentd plugin -h)\n"+
 			"         agentd doctor [--workspace dizin]   (kurulumu denetle: model, araçlar, dosyalar)\n"+
 			"         agentd bench [--models a,b,a+b] [--runs n]   (gerçek modelle ölç ve önceki sürümle karşılaştır)\n"+
 			"         agentd version   (sürümü yazdır)\n"+

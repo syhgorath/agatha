@@ -16,6 +16,7 @@ import (
 	"github.com/syhgorath/agatha/internal/llm"
 	"github.com/syhgorath/agatha/internal/redact"
 	"github.com/syhgorath/agatha/internal/security"
+	"github.com/syhgorath/agatha/internal/tools/external"
 )
 
 // Sınırlar: sunucudan gelen tanımlar güvenilmezdir ve her istekte modele
@@ -25,8 +26,6 @@ const (
 	maxDescriptionRune = 1024
 	maxSchemaBytes     = 16 * 1024
 	maxFuncNameLen     = 64 // OpenAI uyumlu API'lerin fonksiyon adı sınırı
-	maxSummaryArgs     = 120
-	maxDetailBytes     = 4096
 )
 
 // BreakerThreshold ve BreakerCooldown, sunucu başına devre kesici ayarlarıdır
@@ -342,53 +341,20 @@ func (t *Tool) Allowed() bool { return t.allowed }
 
 func (t *Tool) Definition() llm.ToolDef { return t.def }
 
-func parseArgs(argsJSON string) (map[string]any, error) {
-	if strings.TrimSpace(argsJSON) == "" {
-		return map[string]any{}, nil
-	}
-	var args map[string]any
-	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-		return nil, fmt.Errorf("INVALID_ARGS: arguments must be a JSON object: %w", err)
-	}
-	if args == nil {
-		args = map[string]any{}
-	}
-	return args, nil
-}
-
 // Assess: allow listesindeki araçlar onaysız çalışır; diğerleri her çağrıda
 // onay ister ve oturum izni yalnızca bu aracı (mcp:<sunucu>:<araç>) kapsar.
 // Sunucunun bildirdiği readOnlyHint gibi işaretler güvenilmez olduğu için
 // karara katılmaz.
 func (t *Tool) Assess(argsJSON string) security.Assessment {
-	args, err := parseArgs(argsJSON)
+	args, err := external.ParseArgs(argsJSON)
 	if err != nil {
 		return security.Assessment{Decision: security.PolicyRequiresApproval, Err: err}
 	}
-	pretty, _ := json.MarshalIndent(args, "", "  ")
-	compact, _ := json.Marshal(args)
-	detail, _ := t.redactor.Redact(string(pretty))
-	if len(detail) > maxDetailBytes {
-		detail = detail[:maxDetailBytes] + "\n…"
-	}
-	summary, _ := t.redactor.Redact(string(compact))
-	if utf8.RuneCountInString(summary) > maxSummaryArgs {
-		summary = string([]rune(summary)[:maxSummaryArgs]) + "…"
-	}
-	a := security.Assessment{
-		Decision: security.PolicyRequiresApproval,
-		Risk:     security.RiskMedium,
-		Summary:  t.Key() + " " + summary,
-		Detail:   "Harici MCP aracı " + t.Key() + " şu argümanlarla çağrılacak:\n" + detail,
-	}
-	if t.allowed {
-		a.Decision, a.Risk = security.PolicyAllowed, security.RiskLow
-	}
-	return a
+	return external.Assess(t.Key(), "Harici MCP aracı "+t.Key()+" şu argümanlarla çağrılacak:", args, t.allowed, t.redactor)
 }
 
 func (t *Tool) Execute(ctx context.Context, argsJSON string) (string, error) {
-	args, err := parseArgs(argsJSON)
+	args, err := external.ParseArgs(argsJSON)
 	if err != nil {
 		return "", err
 	}
