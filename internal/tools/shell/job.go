@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +40,7 @@ type Jobs struct {
 	mu     sync.Mutex
 	list   []*job
 	closed bool
+	warned map[string]bool // yanlış olduğu söylenen portlar
 }
 
 type job struct {
@@ -47,6 +50,7 @@ type job struct {
 	stopped string // doluysa bitmedi, durduruldu: modele söylenecek durum
 	told    bool   // model işin artık çalışmadığını öğrendi
 	remind  bool   // başarılı bir komutta öğrendi: ilk hatada yinelenir
+	located bool   // model işin dinlediği adresi öğrendi
 }
 
 func (j *job) running() bool {
@@ -69,6 +73,89 @@ func (j *job) status() string {
 		return j.stopped
 	}
 	return "exited with code " + strconv.Itoa(j.ExitCode())
+}
+
+// address, çalışan işin dinlediği adresi modele söyler.
+func (js *Jobs) address(j *job) string {
+	addrs := j.Listening() // kilitsiz: dış komut çalıştırır
+	if len(addrs) == 0 {
+		return ""
+	}
+	js.mu.Lock()
+	j.located = true
+	js.mu.Unlock()
+	return "listening on: " + strings.Join(addrs[:min(len(addrs), 5)], ", ") + "\n"
+}
+
+// opened, işlerin dinlediği adresi açıldıktan sonraki ilk komutta bir kez söyler.
+func (js *Jobs) opened() string {
+	js.mu.Lock()
+	var waiting []*job
+	for _, j := range js.list {
+		if j.running() && !j.located {
+			waiting = append(waiting, j)
+		}
+	}
+	js.mu.Unlock()
+	var b strings.Builder
+	for _, j := range waiting {
+		if a := js.address(j); a != "" {
+			fmt.Fprintf(&b, "NOTE: background job %d (%s) is now %s", j.id, j.command, a)
+		}
+	}
+	return b.String()
+}
+
+var localPort = regexp.MustCompile(`(http://)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?::(\d+))?`)
+var httpClient = regexp.MustCompile(`\b(curl|wget)\b`)
+
+// wrongPort, model kendi sunucusunu ararken hiçbir işinin dinlemediği bir yerel
+// porta istek gönderdiyse doğru adresi söyler. Gerçek denemede qwen3:8b ve 14b
+// kodu okumadan 5000'i denedi; macOS'ta orada başka bir hizmet boş ama başarılı
+// yanıt verdiği için yanıldıklarını anlamadılar. Adresi iş başlarken ya da
+// başarılı sonucun altında söylemek yetmedi: isteği yinelemediler. Bu yüzden
+// hata döner. Her port için bir kez: orada kullanıcının başka bir sunucusu olabilir.
+func (js *Jobs) wrongPort(command string) error {
+	used := localPort.FindAllStringSubmatch(command, -1)
+	if len(used) == 0 || !httpClient.MatchString(command) {
+		return nil
+	}
+	js.mu.Lock()
+	running := slices.DeleteFunc(slices.Clone(js.list), func(j *job) bool { return !j.running() })
+	js.mu.Unlock()
+	var open []string
+	var jobs strings.Builder
+	for _, j := range running {
+		if a := js.address(j); a != "" {
+			open = append(open, a)
+			fmt.Fprintf(&jobs, " Background job %d (%s) is %s.", j.id, j.command, strings.TrimSpace(a))
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	for _, m := range used {
+		port := m[2]
+		if port == "" && m[1] != "" {
+			port = "80"
+		}
+		if port != "" && !regexp.MustCompile(`:`+port+`\b`).MatchString(strings.Join(open, " ")) && js.warn(port) {
+			return fmt.Errorf("WRONG_PORT: this request did not reach your server: none of your background jobs uses port %s.%s Send the request again to that address", port, jobs.String())
+		}
+	}
+	return nil
+}
+
+// warn, port için ilk çağrıda true döner.
+func (js *Jobs) warn(port string) bool {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	if js.warned == nil {
+		js.warned = map[string]bool{}
+	}
+	first := !js.warned[port]
+	js.warned[port] = true
+	return first
 }
 
 // news, modelin haberi olmadan duran işleri bir kez söyler. Gerçek denemede
@@ -314,5 +401,5 @@ func (js *Jobs) Execute(ctx context.Context, argsJSON string) (string, error) {
 	js.mu.Lock()
 	status = j.status()
 	js.mu.Unlock()
-	return fmt.Sprintf("job: %d\ncommand: %s\nstatus: %s\n%s", j.id, j.command, status, j.Output()), nil
+	return fmt.Sprintf("job: %d\ncommand: %s\nstatus: %s\n%s%s", j.id, j.command, status, js.address(j), j.Output()), nil
 }
